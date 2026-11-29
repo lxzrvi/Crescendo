@@ -166,6 +166,14 @@ internal fun MiniPlayer(
     val scope = rememberCoroutineScope()
     val latestNext by rememberUpdatedState(onNext)
     val latestPrevious by rememberUpdatedState(onPrevious)
+    val latestNextSong by rememberUpdatedState(nextSong)
+    val latestPreviousSong by rememberUpdatedState(previousSong)
+    val latestCompact by rememberUpdatedState(fraction)
+    val previewSizePx = with(density) { 48.dp.roundToPx() }
+    LaunchedEffect(previousSong?.id, nextSong?.id, artwork, previewSizePx) {
+        // The adjacent real covers are ready before a swipe reveals them.
+        listOfNotNull(previousSong, nextSong).distinctBy { it.id }.forEach { artwork.load(it, previewSizePx) }
+    }
     var drag by remember { mutableFloatStateOf(0f) }
     var trackWidth by remember { mutableIntStateOf(1) }
     var swipeJob by remember { mutableStateOf<Job?>(null) }
@@ -173,18 +181,29 @@ internal fun MiniPlayer(
     val minimumTravel = with(density) { 100.dp.toPx() }
     fun finishSwipe(commit: Boolean) {
         swipeJob?.cancel()
-        val direction = if (commit) miniSwipeDirection(drag, threshold, rtl) else 0
+        val requested = if (commit) miniSwipeDirection(drag, threshold, rtl) else 0
+        val direction = when {
+            requested > 0 && latestNextSong == null -> 0
+            requested < 0 && latestPreviousSong == null -> 0
+            else -> requested
+        }
         val start = drag
         swipeJob = scope.launch {
             val animation = Animatable(start)
             if (direction != 0) {
                 val sign = if (start < 0f) -1f else 1f
-                val travel = maxOf(trackWidth.toFloat() + threshold, minimumTravel)
+                val compactSwipe = latestCompact > 0.56f
+                // In the expanded player, finish exactly when the preview is
+                // centered. Switching to the same real song at x=0 avoids the
+                // old cover flashing back in from the opposite side.
+                val travel = if (compactSwipe) threshold * 1.3f else trackWidth.toFloat().coerceAtLeast(1f)
                 animation.animateTo(sign * travel, tween(155, easing = FastOutSlowInEasing)) { drag = value }
                 if (direction > 0) latestNext() else latestPrevious()
-                animation.snapTo(-sign * travel)
-                drag = animation.value
-                animation.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 280f)) { drag = value }
+                if (compactSwipe) {
+                    animation.snapTo(-sign * threshold * 0.35f)
+                    drag = animation.value
+                    animation.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 280f)) { drag = value }
+                } else drag = 0f
             } else {
                 animation.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 300f)) { drag = value }
             }

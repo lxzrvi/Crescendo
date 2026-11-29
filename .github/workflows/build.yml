@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  assemble:
     name: Assemble signed release APK
     runs-on: ubuntu-latest
     steps:
@@ -43,7 +43,8 @@ jobs:
             "$manager" "${packages[@]}"
           fi
 
-      # Reuse the prior Gradle cache without a post-job upload on the APK critical path.
+      # Restore a recent Gradle cache (including the checks job's) without a
+      # post-job upload on the APK critical path.
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -66,7 +67,7 @@ jobs:
           printf '%s' "$SIGNING_KEY_B64" | base64 --decode > "$CRESCENDO_RELEASE_STORE_FILE"
           unset SIGNING_KEY_B64
           chmod +x ./gradlew
-          if ! ./gradlew assembleRelease -x lintVitalRelease --no-daemon --parallel --build-cache -Pkotlin.compiler.execution.strategy=in-process 2>&1 | tee "$RUNNER_TEMP/crescendo-build.log"; then
+          if ! ./gradlew assembleRelease -x lintVitalRelease --no-daemon --parallel --build-cache 2>&1 | tee "$RUNNER_TEMP/crescendo-build.log"; then
             python3 .github/scripts/annotate-build.py "$RUNNER_TEMP/crescendo-build.log"
             exit 1
           fi
@@ -138,7 +139,7 @@ jobs:
 
       # Release host tests reuse release compilation, keeping checks alongside assembly.
       - name: Analyze fatal release lint and run unit tests
-        run: ./gradlew lintVitalRelease testReleaseUnitTest --no-daemon --parallel --build-cache -Pkotlin.compiler.execution.strategy=in-process
+        run: ./gradlew lintVitalRelease testReleaseUnitTest --no-daemon --parallel --build-cache
 
       - name: Summarize unit tests
         run: python3 .github/scripts/summarize-tests.py app/build/test-results/testReleaseUnitTest
