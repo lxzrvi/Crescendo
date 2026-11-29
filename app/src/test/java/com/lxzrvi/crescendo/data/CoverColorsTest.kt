@@ -34,6 +34,23 @@ class CoverColorsTest {
     }
 
     @Test
+    fun expandedPaletteKeepsSeveralRealProminentColorsButRejectsTinyFlecks() {
+        val green = 0xff25a45c.toInt()
+        val yellow = 0xffdfb82a.toInt()
+        val fleck = 0xffe02bdc.toInt()
+        val picked = selectProminentCoverColors(listOf(
+            CoverColorCandidate(red, 500), CoverColorCandidate(blue, 400),
+            CoverColorCandidate(green, 300), CoverColorCandidate(yellow, 250),
+            CoverColorCandidate(fleck, 1),
+        ), maxColors = 5)
+        assertTrue(picked.size >= 4)
+        assertTrue(picked.containsAll(listOf(red, blue, green, yellow)))
+        assertTrue(!picked.contains(fleck))
+        assertEquals(1, selectProminentCoverColors(listOf(CoverColorCandidate(red, 5),
+            CoverColorCandidate(blue, 5)), maxColors = 1).size)
+    }
+
+    @Test
     fun missingAndMonochromeCoversStaySafe() {
         assertTrue(selectProminentCoverColors(emptyList()).isEmpty())
         assertEquals(listOf(red), selectProminentCoverColors(listOf(CoverColorCandidate(red, 200))))

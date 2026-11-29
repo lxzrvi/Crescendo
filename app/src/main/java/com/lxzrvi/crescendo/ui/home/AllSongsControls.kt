@@ -70,14 +70,16 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.lxzrvi.crescendo.R
 import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import kotlin.math.roundToInt
 
 private enum class AllSongsMenu { Columns, Sort }
 private data class GlassChoice<T>(val value: T, val label: String)
-private val MenuPillHeight = 48.dp
-private val MenuShape = RoundedCornerShape(24.dp)
+private val MenuPillHeight = 40.dp
+private val MenuShape = RoundedCornerShape(20.dp)
 
 /** Two independent pills, each of which grows into one continuous glass surface. */
 @Composable
@@ -157,16 +159,20 @@ private fun <T> GlassDropdown(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    val glassTint = if (dark) Color(0xFF252A34).copy(alpha = 0.78f) else Color(0xFFF8F8FC).copy(alpha = 0.78f)
-    val glass = remember(glassTint) {
-        GlassStyle.regular.then {
-            shape(MenuShape)
-            tint(glassTint)
-            // Subtle optical light, without a drawn outline or rim.
-            edgeShadow(Color.Transparent)
-            specularIntensity(0.10f)
-            ambientResponse(0.10f)
-            edgeSoftness(1.dp)
+    // The former 78% opaque gray hid the sampled page. A light tint over a
+    // source-backed blur keeps artwork and scrolling content visibly alive.
+    val glassTint = if (dark) Color(0xFF202630).copy(alpha = 0.25f)
+        else Color(0xFFF8F8FC).copy(alpha = 0.28f)
+    val fallback = if (dark) Color(0xFF252A34).copy(alpha = 0.92f)
+        else Color(0xFFF8F8FC).copy(alpha = 0.94f)
+    val glass = remember(fallback) {
+        HazeBlurStyle {
+            blurEnabled(true)
+            blurRadius(22.dp)
+            backgroundColor(Color.Transparent)
+            noiseFactor(0f)
+            colorEffects(emptyList())
+            fallbackColorEffect(HazeColorEffect.tint(fallback))
         }
     }
     val sheen = remember(dark) {
@@ -204,62 +210,71 @@ private fun <T> GlassDropdown(
     val animatedHeight = MenuPillHeight + (panelHeight - MenuPillHeight) * progress
     val provider = remember(placement.opensAbove) { ConnectedMenuPositionProvider(placement.opensAbove) }
 
-    Box(
-        modifier = Modifier.width(triggerWidth).height(MenuPillHeight)
-            .onGloballyPositioned { anchor = it.boundsInWindow(clipBounds = false) },
-    ) {
-        if (!popupShowing) {
-            Box(
-                modifier = Modifier.matchParentSize().glassSurface(heroInput, glass, glassTint, sheen, liveBlur)
-                    .clickable(role = Role.Button) { onExpandedChange(true) }
-                    .semantics {
-                        contentDescription = description
-                        stateDescription = "$selectedLabel, collapsed"
-                    },
-                contentAlignment = Alignment.Center,
-            ) { GlassTriggerIcon(icon, triggerValue, opensAbove = false, expanded = false) }
-        }
-        if (popupShowing) {
-            Popup(
-                popupPositionProvider = provider,
-                onDismissRequest = { if (expanded) onExpandedChange(false) },
-                properties = PopupProperties(focusable = true, dismissOnBackPress = true,
-                    dismissOnClickOutside = true, clippingEnabled = false),
-            ) {
-                Column(
-                    Modifier.width(animatedWidth).height(animatedHeight)
-                        .glassSurface(pageInput, glass, glassTint, sheen, liveBlur),
+    // Keep a 48dp touch target even though the visible pill is shorter.
+    Box(modifier = Modifier.width(triggerWidth).height(48.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.width(triggerWidth).height(MenuPillHeight)
+                .onGloballyPositioned { anchor = it.boundsInWindow(clipBounds = false) },
+        ) {
+            if (!popupShowing) {
+                Box(
+                    modifier = Modifier.matchParentSize().glassSurface(heroInput, glass, glassTint, fallback, sheen, liveBlur)
+                        .clickable(role = Role.Button) { onExpandedChange(true) }
+                        .semantics {
+                            contentDescription = description
+                            stateDescription = "$selectedLabel, collapsed"
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { GlassTriggerIcon(icon, triggerValue, opensAbove = false, expanded = false) }
+            }
+            if (popupShowing) {
+                Popup(
+                    popupPositionProvider = provider,
+                    onDismissRequest = { if (expanded) onExpandedChange(false) },
+                    properties = PopupProperties(focusable = true, dismissOnBackPress = true,
+                        dismissOnClickOutside = true, clippingEnabled = false),
                 ) {
-                    if (placement.opensAbove) {
-                        MenuChoices(choices, selected, expanded, progress, onSelect = { value ->
-                            onSelect(value); onExpandedChange(false)
-                        }, modifier = Modifier.weight(1f))
-                    }
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(MenuPillHeight)
-                            .clickable(role = Role.Button) { onExpandedChange(false) }
-                            .semantics {
-                                contentDescription = description
-                                stateDescription = "$selectedLabel, expanded"
-                            },
-                    ) {
-                        if (progress > 0.45f) {
-                            Text(title, color = colors.onBackground.copy(alpha = 0.74f),
-                                fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.align(Alignment.CenterStart)
-                                    .padding(start = 16.dp, end = triggerWidth)
-                                    .graphicsLayer { alpha = ((progress - 0.45f) / 0.35f).coerceIn(0f, 1f) })
+                    // The platform Popup window stays at its final size. Only its
+                    // anchored contents grow, avoiding window reposition jitter.
+                    Box(Modifier.width(panelWidth).height(panelHeight)) {
+                        // End follows the trigger edge in both LTR and RTL.
+                        val origin = if (placement.opensAbove) Alignment.BottomEnd else Alignment.TopEnd
+                        Column(
+                            Modifier.align(origin).width(animatedWidth).height(animatedHeight)
+                                .glassSurface(pageInput, glass, glassTint, fallback, sheen, liveBlur),
+                        ) {
+                            if (placement.opensAbove) {
+                                MenuChoices(choices, selected, expanded, progress, onSelect = { value ->
+                                    onSelect(value); onExpandedChange(false)
+                                }, modifier = Modifier.weight(1f))
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(MenuPillHeight)
+                                    .clickable(role = Role.Button) { onExpandedChange(false) }
+                                    .semantics {
+                                        contentDescription = description
+                                        stateDescription = "$selectedLabel, expanded"
+                                    },
+                            ) {
+                                if (progress > 0.45f) {
+                                    Text(title, color = colors.onBackground.copy(alpha = 0.74f),
+                                        fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.align(Alignment.CenterStart)
+                                            .padding(start = 16.dp, end = triggerWidth)
+                                            .graphicsLayer { alpha = ((progress - 0.45f) / 0.35f).coerceIn(0f, 1f) })
+                                }
+                                Box(Modifier.align(Alignment.CenterEnd).width(triggerWidth).fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {
+                                    GlassTriggerIcon(icon, triggerValue, placement.opensAbove, expanded = true)
+                                }
+                            }
+                            if (!placement.opensAbove) {
+                                MenuChoices(choices, selected, expanded, progress, onSelect = { value ->
+                                    onSelect(value); onExpandedChange(false)
+                                }, modifier = Modifier.weight(1f))
+                            }
                         }
-                        Box(Modifier.align(Alignment.CenterEnd).width(triggerWidth).fillMaxHeight(),
-                            contentAlignment = Alignment.Center) {
-                            GlassTriggerIcon(icon, triggerValue, placement.opensAbove, expanded = true)
-                        }
-                    }
-                    if (!placement.opensAbove) {
-                        MenuChoices(choices, selected, expanded, progress, onSelect = { value ->
-                            onSelect(value); onExpandedChange(false)
-                        }, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -269,12 +284,15 @@ private fun <T> GlassDropdown(
 
 private fun Modifier.glassSurface(
     input: HazeInput.Sources,
-    style: GlassStyle,
+    style: HazeBlurStyle,
+    tint: Color,
     fallback: Color,
     sheen: Brush,
     liveBlur: Boolean,
 ): Modifier = clip(MenuShape)
-    .then(if (liveBlur) Modifier.hazeGlass(input = input, style = style) else Modifier.background(fallback))
+    .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
+        performanceMode = HazePerformanceMode.Balanced) else Modifier)
+    .background(if (liveBlur) tint else fallback)
     .background(sheen)
 
 @Composable

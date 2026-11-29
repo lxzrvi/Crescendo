@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +92,8 @@ import com.styropyr0.prismal.PrismalBackdrop
 import dev.chrisbanes.haze.HazeInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -153,8 +157,12 @@ internal fun HomeMusicPage(
     val sortedSongs = sortedState.value
     val topSongs = featuredSongs
     val topIds = remember(topSongs) { topSongs.map { it.id } }
-    var featuredIndex by remember(topIds) { androidx.compose.runtime.mutableIntStateOf(0) }
-    val featured = topSongs.getOrNull(featuredIndex.coerceAtMost((topSongs.size - 1).coerceAtLeast(0)))
+    val carousel = remember(topIds, scope) { HeroCarouselState(scope) }
+    val carouselPosition = remember(carousel) { derivedStateOf { carousel.position } }
+    val featuredIndex by remember(carousel, topIds) {
+        derivedStateOf { carouselIndex(carousel.position, topIds.size) }
+    }
+    val featured = topSongs.getOrNull(featuredIndex)
     val quickPages = remember(quickSongs) { quickPickPages(quickSongs) }
     val heroPixels = with(LocalDensity.current) { 300.dp.roundToPx() }
 
@@ -193,16 +201,20 @@ internal fun HomeMusicPage(
         }
     }
 
-    // Restart the slower timer after a manual swipe; never change an off-screen cover.
-    LaunchedEffect(topIds, animateHero, featuredIndex) {
-        if (animateHero && topIds.size > 1) {
-            while (true) {
-                delay(10_000)
-                if (listState.layoutInfo.visibleItemsInfo.any { it.key == "home-hero" }) {
-                    featuredIndex = (featuredIndex + 1) % topIds.size
-                    break
+    // One minute of visible, idle time; a gesture restarts the clock. Turning
+    // off hero animation retains the existing preference and disables auto-advance.
+    LaunchedEffect(topIds, animateHero, carousel.interaction, carousel.dragging) {
+        if (animateHero && topIds.size > 1 && !carousel.dragging) {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "home-hero" } }
+                .distinctUntilChanged().collectLatest { visible ->
+                    if (visible) {
+                        carousel.settleIfNeeded()
+                        while (true) {
+                            delay(HERO_AUTO_ADVANCE_MS)
+                            carousel.advanceAutomatically()
+                        }
+                    }
                 }
-            }
         }
     }
 
@@ -223,6 +235,8 @@ internal fun HomeMusicPage(
             item(key = "home-hero") {
                 HomeHero(
                     song = featured,
+                    songs = topSongs,
+                    carouselPosition = carouselPosition,
                     artwork = artwork,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
@@ -234,10 +248,10 @@ internal fun HomeMusicPage(
                     canSwipe = topSongs.size > 1,
                     onPlay = onSongClick,
                     onShuffle = onShuffle,
-                    onSwipe = { direction ->
-                        if (topSongs.size > 1) featuredIndex =
-                            (featuredIndex + direction + topSongs.size) % topSongs.size
-                    },
+                    onDragStart = carousel::beginDrag,
+                    onDragBy = carousel::dragBy,
+                    onDragEnd = carousel::endDrag,
+                    onSwipe = carousel::advance,
                     quickContent = { heroInput ->
                         if (library is MusicLibraryState.Ready && songs.isNotEmpty()) {
                             if (quickPages.isNotEmpty()) {

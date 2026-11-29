@@ -12,11 +12,11 @@ class HeroColorsTest {
         val white = 0xffffffff.toInt()
         val black = 0xff000000.toInt()
         repeat(2000) {
-            val swatches = List(2) { (0xff000000L or random.nextInt(0x1000000).toLong()).toInt() }
+            val swatches = List(5) { (0xff000000L or random.nextInt(0x1000000).toLong()).toInt() }
             val edge = (0xff000000L or random.nextInt(0x1000000).toLong()).toInt()
             listOf(true, false).forEach { dark ->
                 val palette = heroColors(swatches, edge, swatches.first(), dark)
-                listOf(palette.main, palette.second, palette.lower).forEach { background ->
+                listOf(palette.main, palette.second, palette.third, palette.fourth, palette.fifth, palette.lower).forEach { background ->
                     assertTrue("wordmark contrast", colorContrast(palette.title, background) >= 4.5)
                     assertTrue("default text contrast", colorContrast(if (dark) white else black, background) >= 4.5)
                 }

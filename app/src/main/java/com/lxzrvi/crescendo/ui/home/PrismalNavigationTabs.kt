@@ -33,13 +33,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.styropyr0.prismal.PrismalBackdrop
-import com.styropyr0.prismal.components.PrismalGlassBottomTab
-import com.styropyr0.prismal.components.PrismalGlassBottomTabs
 
 /**
- * Use PrismalAGSL's actual bottom-tabs component: its own spring, drag, lens,
- * haptics, and nested glass remain untouched. Crescendo supplies only its tabs,
- * current destination and accent, and observes touches for the separate bridge.
+ * Prismal's glass, haptics and nested droplet, with a compact, equal-inset bar.
+ * The small local v1.0.7 adaptation tracks drag deltas directly and lets a shared
+ * liquid surface replace the base while Search joins it.
  */
 @Composable
 internal fun PrismalNavigationTabs(
@@ -50,6 +48,7 @@ internal fun PrismalNavigationTabs(
     isLightTheme: Boolean,
     controlsEnabled: Boolean,
     alpha: Float,
+    sharedSurfaceProgress: Float,
     onPressProgress: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -97,7 +96,7 @@ internal fun PrismalNavigationTabs(
     ) {
         val showLabels = (maxWidth - 8.dp) / tabs.size.toFloat() >= 42.dp
         CompositionLocalProvider(LocalConfiguration provides themedConfiguration) {
-            PrismalGlassBottomTabs(
+            CrescendoGlassBottomTabs(
                 selectedTabIndex = selectedAccessor,
                 onTabSelected = { if (enabledState.value) selectedCallback.value(it) },
                 backdrop = backdrop,
@@ -106,9 +105,10 @@ internal fun PrismalNavigationTabs(
                 dropletContentTint = accent,
                 pressGlow = if (isLightTheme) 0.7f else 0.25f,
                 renderWithLowOverhead = true,
+                baseSurfaceAlpha = { 1f - sharedSurfaceProgress.coerceIn(0f, 1f) },
             ) {
                 tabs.forEachIndexed { index, destination ->
-                    PrismalGlassBottomTab(
+                    CrescendoGlassBottomTab(
                         onClick = { if (enabledState.value) selectedCallback.value(index) },
                         modifier = Modifier.semantics {
                             contentDescription = destination.label

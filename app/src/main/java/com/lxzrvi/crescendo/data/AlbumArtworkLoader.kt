@@ -107,6 +107,7 @@ internal class AlbumArtworkLoader(context: Context) {
                 val swatches = selectProminentCoverColors(
                     Palette.from(coverSample).clearFilters().maximumColorCount(24).generate().swatches
                         .map { CoverColorCandidate(it.rgb, it.population) },
+                    maxColors = 5,
                 )
                 if (swatches.isEmpty()) null else {
                     fun average(side: Int): Int = if (alpha[side] == 0L) swatches.first() else android.graphics.Color.rgb(

@@ -9,14 +9,15 @@ import kotlin.math.sqrt
 internal data class CoverColorCandidate(val color: Int, val population: Int)
 
 /**
- * Pick two independently prominent, perceptually different cover colors when possible.
+ * Pick independently prominent, perceptually different cover colors when possible.
  * Palette often produces several near-identical shades of its largest color; sorting by
  * population alone made both halves of the hero look the same. Very tiny color flecks
  * are not allowed to beat a genuinely prominent swatch merely for being different.
  *
  * A monochrome cover has only one truthful color, so callers may derive a second tone.
  */
-internal fun selectProminentCoverColors(candidates: List<CoverColorCandidate>): List<Int> {
+internal fun selectProminentCoverColors(candidates: List<CoverColorCandidate>, maxColors: Int = 2): List<Int> {
+    if (maxColors <= 0) return emptyList()
     val colors = candidates.filter { it.population > 0 }
         .distinctBy { it.color and 0x00ffffff }
     if (colors.isEmpty()) return emptyList()
@@ -36,7 +37,7 @@ internal fun selectProminentCoverColors(candidates: List<CoverColorCandidate>): 
     }
     val first = colors.maxBy { score(it) }
     val remaining = colors.filter { it !== first }
-    if (remaining.isEmpty()) return listOf(first.color)
+    if (remaining.isEmpty() || maxColors == 1) return listOf(first.color)
     val firstLab = colorLab(first.color)
     val separated = remaining.filter {
         it.population / totalPopulation >= 0.025 && labDistance(firstLab, colorLab(it.color)) >= 18.0
@@ -46,7 +47,19 @@ internal fun selectProminentCoverColors(candidates: List<CoverColorCandidate>): 
         val difference = (labDistance(firstLab, colorLab(it.color)) / 55.0).coerceIn(0.0, 1.0)
         score(it) * (0.35 + 0.65 * difference)
     }
-    return listOf(first.color, second.color)
+    val selected = mutableListOf(first, second)
+    while (selected.size < maxColors) {
+        val labs = selected.map { colorLab(it.color) }
+        val next = colors.asSequence().filter { candidate ->
+            candidate !in selected && candidate.population / totalPopulation >= 0.025 &&
+                labs.all { labDistance(it, colorLab(candidate.color)) >= 18.0 }
+        }.maxByOrNull { candidate ->
+            val distance = labs.minOf { labDistance(it, colorLab(candidate.color)) }
+            score(candidate) * (0.35 + 0.65 * (distance / 55.0).coerceIn(0.0, 1.0))
+        } ?: break
+        selected.add(next)
+    }
+    return selected.map { it.color }
 }
 
 private data class Lab(val l: Double, val a: Double, val b: Double)

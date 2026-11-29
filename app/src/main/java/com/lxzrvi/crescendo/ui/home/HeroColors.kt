@@ -6,7 +6,10 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Opaque, cover-derived hero tones and a readable cover-derived wordmark color. */
-internal data class HeroColors(val main: Int, val second: Int, val lower: Int, val title: Int)
+internal data class HeroColors(
+    val main: Int, val second: Int, val third: Int, val fourth: Int, val fifth: Int,
+    val lower: Int, val title: Int,
+)
 
 /**
  * Preserve the cover hues while keeping the dark hero dark enough for light text,
@@ -17,6 +20,9 @@ internal fun heroColors(swatches: List<Int>, lowerEdge: Int?, fallback: Int, dar
     val second = swatches.getOrNull(1) ?: first
     val mainTone = richHeroTone(first, dark)
     val secondTone = richHeroTone(second, dark)
+    val thirdTone = richHeroTone(swatches.getOrNull(2) ?: first, dark)
+    val fourthTone = richHeroTone(swatches.getOrNull(3) ?: second, dark)
+    val fifthTone = richHeroTone(swatches.getOrNull(4) ?: (lowerEdge ?: first), dark)
     val lowerTone = richHeroTone(lowerEdge ?: second, dark)
     val hsl = toHsl(first)
     val titleSaturation = if (hsl.saturation < 0.10) hsl.saturation
@@ -25,8 +31,8 @@ internal fun heroColors(swatches: List<Int>, lowerEdge: Int?, fallback: Int, dar
     // Include a conservative bound for other covers encountered mid-crossfade, so
     // the animated wordmark stays readable between palette endpoints as well.
     val worstCase = if (dark) 0xff666666.toInt() else 0xffd2d2d2.toInt()
-    val title = ensureTitleContrast(titleCandidate, listOf(mainTone, secondTone, lowerTone, worstCase), dark)
-    return HeroColors(mainTone, secondTone, lowerTone, title)
+    val title = ensureTitleContrast(titleCandidate, listOf(mainTone, secondTone, thirdTone, fourthTone, fifthTone, lowerTone, worstCase), dark)
+    return HeroColors(mainTone, secondTone, thirdTone, fourthTone, fifthTone, lowerTone, title)
 }
 
 private fun richHeroTone(color: Int, dark: Boolean): Int {

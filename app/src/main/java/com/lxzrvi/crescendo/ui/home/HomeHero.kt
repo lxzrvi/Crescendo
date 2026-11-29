@@ -4,6 +4,7 @@ package com.lxzrvi.crescendo.ui.home
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -37,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,13 +48,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -72,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.zIndex
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.ArtworkEdgePalette
@@ -101,6 +110,8 @@ private data class HeroCover(val song: Song, val bitmap: Bitmap?, val edges: Art
 @Composable
 internal fun HomeHero(
     song: Song?,
+    songs: List<Song>,
+    carouselPosition: State<Float>,
     artwork: AlbumArtworkLoader,
     currentSong: Song?,
     isPlaying: Boolean,
@@ -112,6 +123,9 @@ internal fun HomeHero(
     canSwipe: Boolean,
     onPlay: (Song) -> Unit,
     onShuffle: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragBy: (Float) -> Unit,
+    onDragEnd: () -> Unit,
     onSwipe: (Int) -> Unit,
     quickContent: @Composable (HazeInput.Sources) -> Unit,
 ) {
@@ -132,13 +146,17 @@ internal fun HomeHero(
     }
     val edges = cover?.edges
     val mood = remember(edges, colors.primary, dark) {
-        heroColors(edges?.swatches.orEmpty(), edges?.bottom, colors.primary.toArgb(), dark)
+        val samples = edges?.let { it.swatches + listOf(it.left, it.right, it.top, it.bottom) }.orEmpty()
+        heroColors(samples.distinct(), edges?.bottom, colors.primary.toArgb(), dark)
     }
     val colorSpec = tween<Color>(HERO_FADE_MS, easing = FastOutSlowInEasing)
     // Read background colors in drawing, and the wordmark color in its own
     // small composable, instead of recomposing the whole hero on every frame.
     val ambientMain = animateColorAsState(Color(mood.main), colorSpec, label = "heroCoverMain")
     val ambientSecond = animateColorAsState(Color(mood.second), colorSpec, label = "heroCoverSecond")
+    val ambientThird = animateColorAsState(Color(mood.third), colorSpec, label = "heroCoverThird")
+    val ambientFourth = animateColorAsState(Color(mood.fourth), colorSpec, label = "heroCoverFourth")
+    val ambientFifth = animateColorAsState(Color(mood.fifth), colorSpec, label = "heroCoverFifth")
     val ambientLower = animateColorAsState(Color(mood.lower), colorSpec, label = "heroCoverLower")
     val titleColor = animateColorAsState(Color(mood.title), colorSpec, label = "heroCoverTitle")
     val phase = remember { mutableFloatStateOf(0f) }
@@ -166,9 +184,10 @@ internal fun HomeHero(
         }
     }
     val density = LocalDensity.current
-    val threshold = with(density) { 40.dp.toPx() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val latestSwipe by rememberUpdatedState(onSwipe)
+    val latestDragStart by rememberUpdatedState(onDragStart)
+    val latestDragBy by rememberUpdatedState(onDragBy)
+    val latestDragEnd by rememberUpdatedState(onDragEnd)
     var hour by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -190,12 +209,16 @@ internal fun HomeHero(
         val playWidth = (textWidth - 50.dp).coerceIn(68.dp, 112.dp)
         val heroHeight = status + maxOf(330.dp, coverSize + 138.dp)
         Box(Modifier.fillMaxWidth()) {
-            // Only the background and cover are captured. The buttons never sample themselves.
+            // The single source captures the blurred color field and the six real
+            // covers, but never the buttons that sample it.
             Box(
                 Modifier.matchParentSize()
-                    .then(if (liveBlur) Modifier.hazeSource(state = heroHaze, zIndex = 0f, key = HERO_SOURCE_KEY) else Modifier)
-                    .ambientCoverGlow(ambientMain, ambientSecond, ambientLower, phase),
+                    .then(if (liveBlur) Modifier.hazeSource(state = heroHaze, zIndex = 0f, key = HERO_SOURCE_KEY) else Modifier),
             ) {
+                Box(Modifier.matchParentSize().ambientCoverGlow(
+                    ambientMain, ambientSecond, ambientThird, ambientFourth, ambientFifth, ambientLower, phase,
+                ))
+                val coverPx = with(density) { coverSize.toPx() }.coerceAtLeast(1f)
                 Box(
                     Modifier.align(Alignment.TopEnd)
                         .padding(top = status + 112.dp)
@@ -209,36 +232,22 @@ internal fun HomeHero(
                                 CustomAccessibilityAction("Previous featured song") { onSwipe(-1); true },
                             )
                         }
-                        .pointerInput(canSwipe, rtl, threshold) {
-                            var dragged = 0f
+                        .pointerInput(canSwipe, rtl, coverPx) {
                             detectHorizontalDragGestures(
-                                onDragStart = { dragged = 0f },
+                                onDragStart = { if (canSwipe) latestDragStart() },
                                 onHorizontalDrag = { change, amount ->
-                                    if (canSwipe) { dragged += amount; change.consume() }
-                                },
-                                onDragCancel = { dragged = 0f },
-                                onDragEnd = {
-                                    if (canSwipe && abs(dragged) >= threshold) {
-                                        val direction = if (dragged < 0f) 1 else -1
-                                        latestSwipe(if (rtl) -direction else direction)
+                                    if (canSwipe) {
+                                        val direction = if (rtl) 1f else -1f
+                                        latestDragBy(direction * amount / coverPx)
+                                        change.consume()
                                     }
-                                    dragged = 0f
                                 },
+                                onDragCancel = { if (canSwipe) latestDragEnd() },
+                                onDragEnd = { if (canSwipe) latestDragEnd() },
                             )
                         },
                 ) {
-                    AnimatedContent(
-                        targetState = cover,
-                        transitionSpec = {
-                            fadeIn(tween(HERO_FADE_MS, easing = FastOutSlowInEasing)) togetherWith
-                                fadeOut(tween(HERO_FADE_MS, easing = FastOutSlowInEasing))
-                        },
-                        modifier = Modifier.fillMaxSize(), label = "featuredArtwork",
-                    ) { visual ->
-                        if (visual != null) {
-                            ArtworkImage(visual.bitmap, Modifier.fillMaxSize().featheredArtwork(visual.edges))
-                        }
-                    }
+                    HeroCylinder(songs, artwork, carouselPosition, coverSize, rtl)
                 }
             }
             Column(Modifier.fillMaxWidth()) {
@@ -328,6 +337,47 @@ internal fun HomeHero(
     }
 }
 
+/** Six equal angular slots on a perspective cylinder, spring-snapped between real songs. */
+@Composable
+private fun HeroCylinder(
+    songs: List<Song>,
+    artwork: AlbumArtworkLoader,
+    position: State<Float>,
+    coverSize: Dp,
+    rtl: Boolean,
+) {
+    val count = songs.size
+    if (count == 0) return
+    val density = LocalDensity.current
+    val coverPx = with(density) { coverSize.toPx() }
+    val radius = if (count > 1) coverPx / (2f * sin(PI.toFloat() / count)) else 0f
+    val roundedCard = remember { RoundedCornerShape(14.dp) }
+    songs.forEachIndexed { index, song ->
+        key(song.id) {
+            // zIndex follows depth so a rear card can never paint over the front.
+            val depth = carouselCardMotion(index, position.value, count).depth
+            Box(
+                Modifier.fillMaxSize().zIndex(depth).graphicsLayer {
+                    val motion = carouselCardMotion(index, position.value, count)
+                    val mirror = if (rtl) -1f else 1f
+                    translationX = sin(motion.angleRadians) * radius * mirror
+                    rotationY = -motion.angleRadians * 180f / PI.toFloat() * mirror
+                    cameraDistance = coverPx * 8f
+                    val scale = 0.70f + 0.30f * motion.depth
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = motion.alpha
+                    val blurPx = with(density) { 9.dp.toPx() } * (1f - motion.depth)
+                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f)
+                        BlurEffect(blurPx, blurPx, TileMode.Decal) else null
+                    shape = roundedCard
+                    clip = true
+                },
+            ) { SongArtwork(song, artwork, Modifier.fillMaxSize(), coverSize) }
+        }
+    }
+}
+
 @Composable
 private fun HeroWordmark(color: State<Color>, modifier: Modifier = Modifier) {
     Text(
@@ -394,78 +444,88 @@ internal fun homeGreetings(hour: Int): List<Pair<String, String>> {
     return anytime + timely
 }
 
-/** Wide, eased fades make the cover emerge from the surrounding color without a hard start. */
-private fun Modifier.featheredArtwork(edges: ArtworkEdgePalette?): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
-        // Multiple stops approximate smoothstep rather than a conspicuous linear frame.
-        val fade = arrayOf(
-            0f to Color.Transparent, 0.04f to Color.Black.copy(alpha = 0.015f),
-            0.10f to Color.Black.copy(alpha = 0.10f), 0.18f to Color.Black.copy(alpha = 0.34f),
-            0.28f to Color.Black.copy(alpha = 0.78f), 0.38f to Color.Black,
-            0.62f to Color.Black, 0.72f to Color.Black.copy(alpha = 0.78f),
-            0.82f to Color.Black.copy(alpha = 0.34f), 0.90f to Color.Black.copy(alpha = 0.10f),
-            0.96f to Color.Black.copy(alpha = 0.015f), 1f to Color.Transparent,
-        )
-        val horizontalMask = Brush.horizontalGradient(colorStops = fade)
-        val verticalMask = Brush.verticalGradient(colorStops = fade)
-        val horizontalTint = edges?.let {
-            Brush.horizontalGradient(0f to Color(it.left).copy(alpha = 0.12f),
-                0.32f to Color.Transparent, 0.68f to Color.Transparent, 1f to Color(it.right).copy(alpha = 0.12f))
-        }
-        val verticalTint = edges?.let {
-            Brush.verticalGradient(0f to Color(it.top).copy(alpha = 0.09f),
-                0.32f to Color.Transparent, 0.68f to Color.Transparent, 1f to Color(it.bottom).copy(alpha = 0.09f))
-        }
-        onDrawWithContent {
-            drawContent()
-            if (horizontalTint != null) drawRect(horizontalTint)
-            if (verticalTint != null) drawRect(verticalTint)
-            drawRect(horizontalMask, blendMode = BlendMode.DstIn)
-            drawRect(verticalMask, blendMode = BlendMode.DstIn)
-        }
-    }
-
-/** Rich at the top, then fully transparent by the All Songs heading's bottom. */
+/** A many-hued, soft organic field that fades unevenly through Quick Picks. */
 private fun Modifier.ambientCoverGlow(
     main: State<Color>,
     second: State<Color>,
+    third: State<Color>,
+    fourth: State<Color>,
+    fifth: State<Color>,
     lower: State<Color>,
     phase: State<Float>,
-): Modifier = drawWithCache {
-    val first = main.value
-    val next = second.value
-    val bottom = lower.value
-    // The underlying app background (including a user photo) is revealed naturally.
-    // At the bottom every field is exactly transparent, so the next lazy item cannot
-    // introduce a horizontal color cut.
-    val solidToClear = Brush.verticalGradient(
-        0f to first, 0.31f to first, 0.55f to first.copy(alpha = 0.82f),
-        0.78f to first.copy(alpha = 0.36f), 1f to first.copy(alpha = 0f),
-        endY = size.height.coerceAtLeast(1f),
-    )
-    fun glow(color: Color, alpha: Float, center: Offset, radius: Float): Brush = Brush.radialGradient(
-        0f to color.copy(alpha = alpha),
-        0.30f to color.copy(alpha = alpha * 0.84f),
-        0.68f to color.copy(alpha = alpha * 0.30f),
-        1f to color.copy(alpha = 0f),
-        center = center, radius = radius.coerceAtLeast(1f),
-    )
-    val secondGlow = glow(next, 0.98f, Offset(size.width * 0.88f, size.height * 0.12f), size.height * 0.70f)
-    val lowerGlow = glow(bottom, 0.62f, Offset(size.width * 0.26f, size.height * 0.43f), size.height * 0.48f)
-    val driftSpan = minOf(size.width, size.height)
-    // The translated gradients must overdraw their old bounds. Otherwise their
-    // movement leaves a narrow, straight strip at one edge of the screen.
-    val overscan = driftSpan * 0.025f
-    val glowOrigin = Offset(-overscan, -overscan)
-    val glowSize = Size(size.width + overscan * 2f, size.height + overscan * 2f)
-    onDrawBehind {
-        drawRect(solidToClear)
-        val drift = sin(phase.value * 2f * PI.toFloat())
-        translate(left = drift * driftSpan * 0.018f, top = drift * driftSpan * 0.012f) {
-            drawRect(secondGlow, topLeft = glowOrigin, size = glowSize)
+): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithCache {
+        // The bottom varies smoothly across the width instead of ending at one
+        // horizontal line. Every strip still reaches zero before the next item.
+        val strips = 48
+        val stripWidth = size.width / strips
+        val masks = List(strips) { index ->
+            val x = (index + 0.5f) / strips
+            val end = (0.91f + 0.045f * sin(x * 2f * PI.toFloat() + 0.7f) +
+                0.022f * sin(x * 4f * PI.toFloat() - 0.3f)).coerceIn(0.80f, 0.98f)
+            val start = (end - 0.35f).coerceAtLeast(0.38f)
+            Brush.verticalGradient(
+                0f to Color.Black,
+                start to Color.Black,
+                (start + (end - start) * 0.48f) to Color.Black.copy(alpha = 0.74f),
+                (start + (end - start) * 0.78f) to Color.Black.copy(alpha = 0.18f),
+                end to Color.Transparent,
+                1f to Color.Transparent,
+                endY = size.height.coerceAtLeast(1f),
+            )
         }
-        translate(left = -drift * driftSpan * 0.018f, top = -drift * driftSpan * 0.012f) {
-            drawRect(lowerGlow, topLeft = glowOrigin, size = glowSize)
+        onDrawWithContent {
+            drawContent()
+            masks.forEachIndexed { index, mask ->
+                drawRect(mask, topLeft = Offset(index * stripWidth, 0f),
+                    size = Size(if (index == strips - 1) size.width - index * stripWidth else stripWidth, size.height),
+                    blendMode = BlendMode.DstIn)
+            }
         }
     }
-}
+    .blur(52.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    .drawWithCache {
+        val colors = listOf(main.value, second.value, third.value, fourth.value, fifth.value, lower.value)
+        val base = Brush.linearGradient(
+            listOf(colors[0], colors[4], colors[5]),
+            start = Offset(size.width * 0.05f, 0f), end = Offset(size.width * 0.78f, size.height),
+        )
+        fun blob(cx: Float, cy: Float, rx: Float, ry: Float, lean: Float): Path {
+            val x = cx * size.width; val y = cy * size.height
+            val w = rx * size.width; val h = ry * size.height
+            return Path().apply {
+                moveTo(x - w, y)
+                cubicTo(x - w * 1.05f, y - h * 0.72f, x - w * 0.36f + lean * w, y - h * 1.05f, x, y - h)
+                cubicTo(x + w * 0.60f, y - h * 1.02f, x + w * 1.08f, y - h * 0.30f, x + w, y + h * 0.08f)
+                cubicTo(x + w * 0.90f, y + h * 0.80f, x + w * 0.20f - lean * w, y + h * 1.12f, x - w * 0.10f, y + h)
+                cubicTo(x - w * 0.75f, y + h * 0.98f, x - w * 1.10f, y + h * 0.46f, x - w, y)
+                close()
+            }
+        }
+        data class Field(val path: Path, val brush: Brush, val direction: Float)
+        fun field(index: Int, cx: Float, cy: Float, rx: Float, ry: Float, lean: Float, direction: Float): Field {
+            val center = Offset(cx * size.width, cy * size.height)
+            val extent = maxOf(rx * size.width, ry * size.height).coerceAtLeast(1f)
+            return Field(blob(cx, cy, rx, ry, lean), Brush.radialGradient(
+                0f to colors[index].copy(alpha = 0.98f),
+                0.48f to colors[index].copy(alpha = 0.80f),
+                1f to colors[index].copy(alpha = 0f), center = center, radius = extent,
+            ), direction)
+        }
+        val fields = listOf(
+            field(1, 0.88f, 0.10f, 0.76f, 0.30f, 0.12f, 1f),
+            field(2, 0.15f, 0.23f, 0.64f, 0.28f, -0.10f, -1f),
+            field(3, 0.68f, 0.38f, 0.75f, 0.29f, 0.14f, 0.7f),
+            field(4, 0.22f, 0.54f, 0.67f, 0.27f, -0.08f, -0.7f),
+            field(5, 0.78f, 0.66f, 0.66f, 0.25f, 0.10f, 0.5f),
+        )
+        onDrawBehind {
+            drawRect(base)
+            val drift = sin(phase.value * 2f * PI.toFloat()) * minOf(size.width, size.height) * 0.018f
+            fields.forEach { field ->
+                translate(left = drift * field.direction, top = drift * field.direction * 0.6f) {
+                    drawPath(field.path, field.brush)
+                }
+            }
+        }
+    }
