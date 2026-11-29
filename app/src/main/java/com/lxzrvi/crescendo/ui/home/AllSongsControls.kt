@@ -34,6 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -188,6 +190,14 @@ private fun <T> GlassDropdown(
         label = "${title}GlassGrowth",
     ) { if (it) 1f else 0f }
     val popupShowing = expanded || transition.currentState || progress > 0f
+    var popupAttached by remember { mutableStateOf(false) }
+    LaunchedEffect(popupShowing) {
+        if (popupShowing) {
+            // Do not hide the in-page trigger before Android attaches the popup.
+            withFrameNanos { }
+            popupAttached = true
+        } else popupAttached = false
+    }
     val density = LocalDensity.current
     val window = LocalWindowInfo.current.containerSize
     val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -219,12 +229,11 @@ private fun <T> GlassDropdown(
             modifier = Modifier.width(triggerWidth).height(MenuPillHeight)
                 .onGloballyPositioned { anchor = it.boundsInWindow(clipBounds = false) },
         ) {
-            // Never remove the in-page trigger in the opening frame: the popup
-            // is a separate Android window and may attach a frame later. Crossfade
-            // the two instead of swapping them, so neither pill nor icon flashes.
+            // The two copies must never cross-fade over one another: their live
+            // blur sources differ. Hand off only after the popup has a frame.
             Box(
                 modifier = Modifier.matchParentSize()
-                    .graphicsLayer { alpha = (1f - progress * 2f).coerceIn(0f, 1f) }
+                    .graphicsLayer { alpha = if (popupShowing && popupAttached) 0f else 1f }
                     .glassSurface(heroInput, glass, glassTint, fallback, sheen, liveBlur)
                     .clickable(enabled = !popupShowing, role = Role.Button) { onExpandedChange(true) }
                     .semantics {
@@ -247,7 +256,6 @@ private fun <T> GlassDropdown(
                         val origin = if (placement.opensAbove) Alignment.BottomEnd else Alignment.TopEnd
                         Column(
                             Modifier.align(origin).width(animatedWidth).height(animatedHeight)
-                                .graphicsLayer { alpha = (progress * 2f).coerceIn(0f, 1f) }
                                 .glassSurface(pageInput, glass, glassTint, fallback, sheen, liveBlur),
                         ) {
                             if (placement.opensAbove) {
@@ -273,7 +281,7 @@ private fun <T> GlassDropdown(
                                 }
                                 Box(Modifier.align(Alignment.CenterEnd).width(triggerWidth).fillMaxHeight(),
                                     contentAlignment = Alignment.Center) {
-                                    GlassTriggerIcon(icon, triggerValue, placement.opensAbove, expanded = true)
+                                    GlassTriggerIcon(icon, triggerValue, placement.opensAbove, expanded = progress > 0.5f)
                                 }
                             }
                             if (!placement.opensAbove) {

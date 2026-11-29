@@ -130,8 +130,8 @@ internal fun FloatingNavigation(
     val backdrop = if (liveBlur) pageBackdrop else solidBackdrop
     val legacySearchStyle = remember {
         HazeBlurStyle {
-            // Prismal's Android 11-and-earlier tier samples glass but cannot blur it.
-            // Haze uses its slower asynchronous RenderScript path on those devices.
+            // Prismal's legacy tier cannot use RenderEffect. Haze supplies its
+            // platform-appropriate fallback; blur support varies on older devices.
             blurEnabled(true)
             blurRadius(10.dp)
             backgroundColor(Color.Transparent)
@@ -154,7 +154,9 @@ internal fun FloatingNavigation(
     )
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val imeSearch = searching && imeVisible
-        val geometry = navigationGeometry(maxWidth.value, compact, morph, miniSong != null, imeSearch)
+        // Below this width a dock would make the tabs unusably narrow.
+        val dockFraction = if (imeSearch || navigationCanDock(maxWidth.value)) compact else 0f
+        val geometry = navigationGeometry(maxWidth.value, dockFraction, morph, miniSong != null, imeSearch)
         val barHeight = geometry.barHeight.dp
         val navWidth = geometry.navWidth.dp
         val searchWidth = geometry.searchWidth.dp
@@ -169,7 +171,7 @@ internal fun FloatingNavigation(
             tabs = navTabs,
             selectedIndex = activeIndex,
             onTabSelected = { index -> onSelectTab(navTabs[index.coerceIn(0, navTabs.lastIndex)]) },
-            backdrop = backdrop,
+            backdrop = backdrop, legacyInput = pageInput, legacyStyle = legacySearchStyle, liveBlur = liveBlur,
             isLightTheme = isLightTheme,
             controlsEnabled = controlsEnabled,
             alpha = tabsAlpha,
@@ -209,8 +211,8 @@ internal fun FloatingNavigation(
         if (miniSong != null) {
             val miniWidth = geometry.miniWidth.dp
             val miniStart = geometry.miniStart.dp
-            // Both the 56dp circle and the wider capsule share the bar's center line.
-            val miniBottom = (barHeight + 24.dp) * (1f - compact) + 14.dp * compact
+            // Both controls use the same height and therefore the same baseline.
+            val miniBottom = (barHeight + 24.dp) * (1f - dockFraction) + 14.dp * dockFraction
             MiniPlayer(
                 song = miniSong, previousSong = miniPreviousSong, nextSong = miniNextSong,
                 artwork = artwork,
@@ -218,7 +220,8 @@ internal fun FloatingNavigation(
                 loading = miniLoading,
                 error = miniError,
                 progress = miniProgress,
-                compact = compact,
+                compact = dockFraction,
+                barHeight = barHeight,
                 onToggle = onMiniToggle,
                 onPrevious = onMiniPrevious,
                 onNext = onMiniNext,

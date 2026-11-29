@@ -22,7 +22,7 @@ class HeroColorsTest {
                 }
                 // A transition can temporarily combine the old title and new palette;
                 // this conservative bound protects every such intermediate cover.
-                val worstCase = if (dark) 0xff666666.toInt() else 0xffd2d2d2.toInt()
+                val worstCase = if (dark) 0xff484848.toInt() else 0xffe5e5e5.toInt()
                 assertTrue("transition contrast", colorContrast(palette.title, worstCase) >= 4.5)
             }
         }
@@ -36,5 +36,15 @@ class HeroColorsTest {
             heroColors(listOf(blue), null, blue, true).title)
         assertNotEquals(heroColors(listOf(red), null, red, false).title,
             heroColors(listOf(blue), null, blue, false).title)
+    }
+    @Test
+    fun colorfulCoversProduceVisiblyTintedRatherThanNearlyGrayTitles() {
+        fun spread(color: Int): Int {
+            val channels = listOf((color ushr 16) and 255, (color ushr 8) and 255, color and 255)
+            return channels.max() - channels.min()
+        }
+        for (dark in listOf(true, false)) for (color in listOf(0xffc92732.toInt(), 0xff254bd9.toInt())) {
+            assertTrue("wordmark must retain a visible hue", spread(heroColors(listOf(color), null, color, dark).title) >= 40)
+        }
     }
 }

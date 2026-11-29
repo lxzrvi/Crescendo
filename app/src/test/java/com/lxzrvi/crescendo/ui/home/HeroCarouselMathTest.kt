@@ -48,4 +48,28 @@ class HeroCarouselMathTest {
         assertEquals(0f, carouselCardMotion(3, 0.001f, 6).alpha, 0.0001f)
         assertEquals(0f, carouselCardMotion(3, -0.001f, 6).alpha, 0.0001f)
     }
+    @Test
+    fun noAlphaJumpAtTheHalfSlotOrWhenReversingDirection() {
+        for (count in 2..6) for (index in 0 until count) {
+            val before = carouselCardMotion(index, 0.5f - 0.0001f, count).alpha
+            val after = carouselCardMotion(index, 0.5f + 0.0001f, count).alpha
+            assertTrue("count=$count index=$index: $before -> $after", kotlin.math.abs(before - after) < 0.01f)
+        }
+    }
+
+    @Test
+    fun progressEndpointsAndSeekAgreeInLtrAndRtl() {
+        val width = 120f
+        val thumb = 14f
+        for (rtl in listOf(false, true)) {
+            val first = heroThumbStart(0f, 6, width, thumb, 0, rtl)
+            val last = heroThumbStart(5f, 6, width, thumb, 0, rtl)
+            assertEquals(if (rtl) width - thumb else 0f, first, 0.001f)
+            assertEquals(if (rtl) 0f else width - thumb, last, 0.001f)
+            assertEquals(0f, heroTrackFraction(first + thumb / 2f, width, thumb, rtl), 0.001f)
+            assertEquals(1f, heroTrackFraction(last + thumb / 2f, width, thumb, rtl), 0.001f)
+            assertEquals(heroThumbStart(6f, 6, width, thumb, 0, rtl),
+                heroThumbStart(5.9999f, 6, width, thumb, -1, rtl), 0.01f)
+        }
+    }
 }

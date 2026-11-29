@@ -12,4 +12,10 @@ class MiniSwipeMathTest {
         assertEquals(1, miniSwipeDirection(50f, 36f, true))
         assertEquals(0, miniSwipeDirection(0f, 0f, false))
     }
+    @Test fun gesturesLockToOneAxisRatherThanOpeningAndSkippingTogether() {
+        assertEquals(SwipeAxis.Horizontal, swipeAxis(-24f, -10f))
+        assertEquals(SwipeAxis.Vertical, swipeAxis(-10f, -24f))
+        assertEquals(SwipeAxis.Vertical, swipeAxis(10f, 10f))
+        assertEquals(SwipeAxis.Undecided, swipeAxis(0f, 0f))
+    }
 }

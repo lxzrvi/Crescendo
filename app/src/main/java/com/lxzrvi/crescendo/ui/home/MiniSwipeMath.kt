@@ -8,3 +8,12 @@ internal fun miniSwipeDirection(distance: Float, threshold: Float, rtl: Boolean)
     val physical = if (distance < 0f) 1 else -1
     return if (rtl) -physical else physical
 }
+
+/** Lock an entire gesture to its first decisive axis, so opening never skips a track. */
+internal enum class SwipeAxis { Undecided, Horizontal, Vertical }
+
+internal fun swipeAxis(x: Float, y: Float): SwipeAxis = when {
+    x == 0f && y == 0f -> SwipeAxis.Undecided
+    abs(x) > abs(y) -> SwipeAxis.Horizontal
+    else -> SwipeAxis.Vertical
+}

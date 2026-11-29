@@ -90,9 +90,6 @@ import kotlin.random.Random
 internal const val PAGE_SOURCE_KEY = "page"
 private const val PLAYER_SOURCE_KEY = "now-playing"
 
-// Scroll deltas are transient gesture bookkeeping, not UI state.
-private class HomeScrollDistance(var down: Float = 0f, var up: Float = 0f)
-
 internal enum class Destination(val label: String, @param:DrawableRes val icon: Int) {
     Home("Home", R.drawable.ic_nav_home),
     Playlist("Playlist", R.drawable.ic_nav_playlist),
@@ -266,6 +263,10 @@ private fun HomeScreenContent(
         val key = if (showNowPlaying) PLAYER_SOURCE_KEY else PAGE_SOURCE_KEY
         HazeInput.Sources(state = hazeState, selection = HazeSourceSelection.All.where { it.key == key })
     }
+    val wallpaperHaze = rememberHazeState()
+    val wallpaperInput = remember(wallpaperHaze) {
+        HazeInput.Sources(state = wallpaperHaze, selection = HazeSourceSelection.All.where { it.key == "wallpaper" })
+    }
     val pageBackdrop = rememberPrismalGlassLayer()
     val wallpaperBackdrop = rememberPrismalGlassLayer()
     val homeState = rememberLazyListState()
@@ -285,38 +286,28 @@ private fun HomeScreenContent(
     LaunchedEffect(query) { searchState.scrollToItem(0) }
     LaunchedEffect(sessionSeed) { quickState.scrollToPage(0) }
     // Match the reference's persistent dock: enough downward Home scroll collapses;
-    // upward movement, reaching the top, tapping the disc, or leaving Home expands it.
+    // sufficient upward movement, reaching the top, or leaving Home expands it.
     val density = LocalDensity.current
-    val downThreshold = with(density) { 70.dp.toPx() }
-    val deepThreshold = with(density) { 120.dp.toPx() }
-    val topThreshold = with(density) { 80.dp.toPx() }
-    val upwardThreshold = with(density) { 4.dp.toPx() }
-    val scrollDistance = remember { HomeScrollDistance() }
+    val dockScroll = remember(density) {
+        MiniDockScrollState(
+            downThreshold = with(density) { 70.dp.toPx() },
+            upThreshold = with(density) { 42.dp.toPx() },
+            deepThreshold = with(density) { 120.dp.toPx() },
+            topThreshold = with(density) { 80.dp.toPx() },
+        )
+    }
     var miniDocked by remember { mutableStateOf(false) }
-    LaunchedEffect(destination, currentSong?.id) {
+    LaunchedEffect(destination, currentSong?.id, dockScroll) {
         if (destination != Destination.Home || currentSong == null) {
             miniDocked = false
-            scrollDistance.down = 0f
-            scrollDistance.up = 0f
+            dockScroll.reset()
         }
     }
     fun onHomeScroll(consumedY: Float) {
         if (destination != Destination.Home || currentSong == null) return
-        val firstItem = homeState.firstVisibleItemIndex == 0
-        val offset = homeState.firstVisibleItemScrollOffset.toFloat()
-        when {
-            firstItem && offset < topThreshold -> { miniDocked = false; scrollDistance.down = 0f; scrollDistance.up = 0f }
-            consumedY > 0f -> {
-                // Accumulate small high-refresh deltas too, so a gentle upward scroll expands.
-                scrollDistance.up += consumedY
-                if (scrollDistance.up > upwardThreshold) { miniDocked = false; scrollDistance.down = 0f }
-            }
-            consumedY < 0f -> {
-                scrollDistance.up = 0f
-                scrollDistance.down = (scrollDistance.down - consumedY).coerceAtMost(deepThreshold * 2f)
-                if (scrollDistance.down > downThreshold && (!firstItem || offset > deepThreshold)) miniDocked = true
-            }
-        }
+        miniDocked = dockScroll.onScroll(consumedY,
+            firstItem = homeState.firstVisibleItemIndex == 0,
+            firstOffset = homeState.firstVisibleItemScrollOffset.toFloat())
     }
     val miniCollapsed = destination == Destination.Home && miniDocked
     val homeReveal by animateFloatAsState(
@@ -378,7 +369,9 @@ private fun HomeScreenContent(
                         .background(colors.background),
                 ) {
                     // A separate source for in-page glass avoids sampling the page into itself.
-                    Box(Modifier.fillMaxSize().prismalGlassLayer(wallpaperBackdrop).background(colors.background)) {
+                    Box(Modifier.fillMaxSize()
+                        .then(if (appearance.liveBlur) Modifier.hazeSource(state = wallpaperHaze, zIndex = 0f, key = "wallpaper") else Modifier)
+                        .prismalGlassLayer(wallpaperBackdrop).background(colors.background)) {
                         AppPhotoBackground(appearance)
                     }
                     AnimatedContent(
@@ -404,7 +397,7 @@ private fun HomeScreenContent(
                                 profileName = profileName, greetingSeed = sessionSeed, artwork = artwork,
                                 currentSong = currentSong, isPlaying = playback.isPlaying,
                                 shuffleEnabled = playback.shuffleEnabled, animateHero = appearance.animateHero, liveBlur = appearance.liveBlur,
-                                pageInput = pageInput, openAllSongsMenu = allSongsMenu,
+                                pageInput = pageInput, wallpaperInput = wallpaperInput, openAllSongsMenu = allSongsMenu,
                                 onAllSongsMenuChange = { allSongsMenu = it }, onSongClick = playback::select,
                                 onShuffle = { playback.toggleShuffle((library as? MusicLibraryState.Ready)?.songs.orEmpty()) },
                                 onVerticalScroll = ::onHomeScroll,

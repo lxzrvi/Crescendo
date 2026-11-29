@@ -64,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
@@ -91,6 +92,10 @@ import com.lxzrvi.crescendo.data.Song
 import com.lxzrvi.crescendo.ui.theme.SfProFamily
 import com.styropyr0.prismal.PrismalBackdrop
 import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -115,6 +120,7 @@ internal fun HomeMusicPage(
     animateHero: Boolean,
     liveBlur: Boolean,
     pageInput: HazeInput.Sources,
+    wallpaperInput: HazeInput.Sources,
     openAllSongsMenu: AllSongsMenu?,
     onAllSongsMenuChange: (AllSongsMenu?) -> Unit,
     onSongClick: (Song) -> Unit,
@@ -126,6 +132,18 @@ internal fun HomeMusicPage(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    // This independent background source is a sibling of the page, so an
+    // in-page blur cannot recursively capture itself.
+    val showMoreGlass = remember {
+        HazeBlurStyle {
+            blurEnabled(true)
+            blurRadius(16.dp)
+            backgroundColor(Color.Transparent)
+            noiseFactor(0f)
+            colorEffects(emptyList())
+            fallbackColorEffect(HazeColorEffect.tint(Color.Transparent))
+        }
+    }
     val latestVerticalScroll by rememberUpdatedState(onVerticalScroll)
     val scrollConnection = remember {
         object : NestedScrollConnection {
@@ -276,7 +294,7 @@ internal fun HomeMusicPage(
                                         quickPages[page].forEach { song ->
                                             SongListRow(song = song, artwork = artwork,
                                                 playing = isPlaying && currentSong?.id == song.id,
-                                                showDuration = true, artworkCorner = 7.dp,
+                                                showDuration = true, artworkCorner = 12.dp,
                                                 onClick = { onSongClick(song) })
                                         }
                                     }
@@ -343,11 +361,13 @@ internal fun HomeMusicPage(
                                         placementSpec = tween(320, easing = FastOutSlowInEasing),
                                     ).fillMaxWidth().padding(horizontal = ContentSidePadding, vertical = 14.dp)
                                         .heightIn(min = 46.dp).clip(RoundedCornerShape(24.dp))
-                                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.07f))
+                                        .then(if (liveBlur) Modifier.hazeBlur(input = wallpaperInput,
+                                            style = showMoreGlass, performanceMode = HazePerformanceMode.Performance) else Modifier)
+                                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.09f))
                                         .clickable(enabled = !collapsing, role = Role.Button, onClick = ::toggleAllSongs),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(if (showAll) "Show Less" else "Show All",
+                                    Text(if (showAll) "Show Less" else "Show More",
                                         color = MaterialTheme.colorScheme.onBackground, fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold)
                                 }

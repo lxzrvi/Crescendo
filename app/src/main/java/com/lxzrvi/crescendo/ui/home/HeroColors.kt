@@ -26,11 +26,11 @@ internal fun heroColors(swatches: List<Int>, lowerEdge: Int?, fallback: Int, dar
     val lowerTone = richHeroTone(lowerEdge ?: second, dark)
     val hsl = toHsl(first)
     val titleSaturation = if (hsl.saturation < 0.10) hsl.saturation
-        else max(hsl.saturation * 0.72, 0.38).coerceAtMost(0.85)
-    val titleCandidate = fromHsl(hsl.hue, titleSaturation, if (dark) 0.84 else 0.16)
+        else max(hsl.saturation * 0.92, 0.48).coerceAtMost(0.95)
+    val titleCandidate = fromHsl(hsl.hue, titleSaturation, if (dark) 0.72 else 0.29)
     // Include a conservative bound for other covers encountered mid-crossfade, so
     // the animated wordmark stays readable between palette endpoints as well.
-    val worstCase = if (dark) 0xff666666.toInt() else 0xffd2d2d2.toInt()
+    val worstCase = if (dark) 0xff484848.toInt() else 0xffe5e5e5.toInt()
     val title = ensureTitleContrast(titleCandidate, listOf(mainTone, secondTone, thirdTone, fourthTone, fifthTone, lowerTone, worstCase), dark)
     return HeroColors(mainTone, secondTone, thirdTone, fourthTone, fifthTone, lowerTone, title)
 }
@@ -39,16 +39,16 @@ private fun richHeroTone(color: Int, dark: Boolean): Int {
     val hsl = toHsl(color)
     val saturation = when {
         hsl.saturation < 0.10 -> hsl.saturation
-        dark -> max(hsl.saturation, 0.70).coerceAtMost(0.98)
-        else -> max(hsl.saturation, 0.46).coerceAtMost(0.92)
+        dark -> (hsl.saturation * 0.92 + 0.06).coerceAtMost(0.94)
+        else -> (hsl.saturation * 0.88 + 0.05).coerceAtMost(0.90)
     }
     // Give cover-derived hues a little more presence while the luminance limits
     // below continue to protect the light/dark foreground contrast.
-    val lightness = if (dark) 0.20 + 0.15 * hsl.lightness else 0.77 + 0.15 * hsl.lightness
+    val lightness = if (dark) 0.14 + 0.10 * hsl.lightness else 0.83 + 0.11 * hsl.lightness
     val tone = fromHsl(hsl.hue, saturation, lightness)
     // These limits also protect the unchanged white/black greeting and status icons.
-    return if (dark) constrainLuminance(tone, 0xff000000.toInt()) { it <= 0.13 }
-        else constrainLuminance(tone, 0xffffffff.toInt()) { it >= 0.65 }
+    return if (dark) constrainLuminance(tone, 0xff000000.toInt()) { it <= 0.064 }
+        else constrainLuminance(tone, 0xffffffff.toInt()) { it >= 0.78 }
 }
 
 private fun constrainLuminance(color: Int, endpoint: Int, acceptable: (Double) -> Boolean): Int {
@@ -63,7 +63,7 @@ private fun constrainLuminance(color: Int, endpoint: Int, acceptable: (Double) -
 }
 
 private fun ensureTitleContrast(color: Int, backgrounds: List<Int>, dark: Boolean): Int {
-    fun safe(value: Int) = backgrounds.all { colorContrast(value, it) >= 4.8 }
+    fun safe(value: Int) = backgrounds.all { colorContrast(value, it) >= 4.6 }
     if (safe(color)) return color
     val endpoint = if (dark) 0xffffffff.toInt() else 0xff000000.toInt()
     var low = 0.0

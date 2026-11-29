@@ -219,7 +219,7 @@ internal fun HomeHero(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Leave a small breathing space at the right of the featured cover.
         val coverSize = (maxWidth * 0.54f).coerceIn(148.dp, 242.dp)
-        val textWidth = (maxWidth - coverSize - ContentSidePadding * 2 - 4.dp).coerceAtLeast(100.dp)
+        val textWidth = (maxWidth - coverSize - ContentSidePadding * 2 - 12.dp).coerceAtLeast(100.dp)
         val playWidth = (textWidth - 50.dp).coerceIn(68.dp, 112.dp)
         val heroHeight = status + maxOf(350.dp, coverSize + 158.dp)
         Box(Modifier.fillMaxWidth()) {
@@ -291,7 +291,7 @@ internal fun HomeHero(
                     }
                     Box(
                         Modifier.align(Alignment.TopStart)
-                            .padding(start = ContentSidePadding, top = status + 139.dp)
+                            .padding(start = ContentSidePadding + 8.dp, top = status + 139.dp)
                             .width(textWidth).height(126.dp),
                     ) {
                         AnimatedContent(
@@ -332,14 +332,14 @@ internal fun HomeHero(
                             // while retaining a much taller finger target.
                             modifier = Modifier.align(Alignment.TopEnd)
                                 .padding(top = status + 116.dp + coverSize,
-                                    end = 8.dp + coverSize * 0.14f)
-                                .width(coverSize * 0.72f).height(30.dp),
+                                    end = 8.dp + coverSize * 0.20f)
+                                .width(coverSize * 0.60f).height(30.dp),
                         )
                     }
                     if (displayedSong != null) {
                         Row(
                             Modifier.align(Alignment.TopStart)
-                                .padding(start = ContentSidePadding, top = status + 274.dp),
+                                .padding(start = ContentSidePadding + 8.dp, top = status + 274.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -453,8 +453,8 @@ private fun HeroProgressPill(
                 pressed = true
                 latestStart()
                 fun seek(x: Float) {
-                    val fraction = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    latestDrag(if (rtl) 1f - fraction else fraction)
+                    val thumb = size.width / count.toFloat() * 0.68f
+                    latestDrag(heroTrackFraction(x, size.width.toFloat(), thumb, rtl))
                 }
                 seek(down.position.x)
                 down.consume()
@@ -475,18 +475,21 @@ private fun HeroProgressPill(
     ) {
         val density = LocalDensity.current
         val trackWidthPx = with(density) { maxWidth.toPx() }
-        val thumbWidth = maxWidth / count.coerceAtLeast(1).toFloat() * 0.68f
+        val thumbWidth = if (count <= 1) maxWidth else maxWidth / count.toFloat() * 0.68f
         val thumbPx = with(density) { thumbWidth.toPx() }
         Box(Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(50))
             .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
                 performanceMode = HazePerformanceMode.Performance) else Modifier)
             .background(foreground.copy(alpha = 0.15f)).clipToBounds()) {
-            val wrapped = ((position.value % count + count) % count + 0.5f) / count
-            val center = if (rtl) 1f - wrapped else wrapped
-            // Copies at both edges let the indicator wrap without a flash.
-            listOf(-1f, 0f, 1f).forEach { shift ->
+            // The first and last slots touch the actual ends. Copies make the
+            // last-to-first turn continuous instead of snapping across the bar.
+            val copies = if (count > 1) listOf(-1, 0, 1) else listOf(0)
+            copies.forEach { copy ->
                 Box(Modifier.width(thumbWidth).fillMaxSize().graphicsLayer {
-                    translationX = (center + shift) * trackWidthPx - thumbPx / 2f
+                    val absolute = heroThumbStart(position.value, count, trackWidthPx, thumbPx, copy, rtl)
+                    // Box's Start is already on the right in RTL; convert the
+                    // absolute physical position into a layer translation.
+                    translationX = absolute - if (rtl) (trackWidthPx - thumbPx) else 0f
                 }.clip(RoundedCornerShape(50)).background(foreground.copy(alpha = 0.58f)))
             }
         }

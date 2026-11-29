@@ -7,7 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +25,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -52,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lxzrvi.crescendo.R
 import com.styropyr0.prismal.PrismalBackdrop
 import com.styropyr0.prismal.components.PrismalGlassButton
 import com.styropyr0.prismal.drawPrismalGlass
@@ -142,6 +144,7 @@ internal fun NavigationBlurSettings(
                         height = 40.dp, contentPadding = PaddingValues(horizontal = 2.dp),
                         tint = if (selectedMode) colors.primary else Color.Unspecified,
                         tintAlpha = 0.28f, surfaceColor = colors.onBackground.copy(alpha = 0.06f),
+                        specular = null, depthShadow = null,
                     ) { Text(mode.label, maxLines = 1, color = colors.onBackground, fontSize = 12.sp) }
                 }
             }
@@ -152,9 +155,13 @@ internal fun NavigationBlurSettings(
                 AccentChoice.entries.forEach { accent ->
                     val selectedAccent = appearance.accent == accent
                     Box(Modifier.size(35.dp).clip(CircleShape).background(accent.color)
-                        .border(if (selectedAccent) 3.dp else 0.dp, colors.onBackground, CircleShape)
                         .clickable(role = Role.RadioButton) { onChange(appearance.copy(accent = accent)) }
-                        .semantics { contentDescription = accent.label; this.selected = selectedAccent })
+                        .semantics { contentDescription = accent.label; this.selected = selectedAccent },
+                        contentAlignment = Alignment.Center) {
+                        if (selectedAccent) Icon(painterResource(R.drawable.ic_home_check), contentDescription = null,
+                            tint = if (accent.color.luminance() > 0.45f) Color.Black else Color.White,
+                            modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             GlassDivider()
@@ -204,7 +211,7 @@ private fun GlassSettingsGroup(backdrop: PrismalBackdrop, dark: Boolean, content
     val density = LocalDensity.current
     val shape = remember { PrismalRoundedRectangle(22.dp) }
     Column(Modifier.fillMaxWidth().drawPrismalGlass(
-        backdrop = backdrop, shape = { shape },
+        backdrop = backdrop, shape = { shape }, specular = null, depthShadow = null,
         effects = { applyPrismalGlassEffects(density = density, adaptiveLuminance = false, luminance = 0.5f,
             blurRadiusPx = with(density) { 10.dp.toPx() }, refractionHeightPx = with(density) { 16.dp.toPx() },
             refractionAmountPx = with(density) { 25.dp.toPx() }) },
@@ -233,7 +240,7 @@ private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, bac
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .semantics { contentDescription = title }, contentAlignment = Alignment.CenterStart) {
             Box(Modifier.offset(x = thumbX).size(28.dp).drawPrismalGlass(
-                backdrop = backdrop, shape = { PrismalCapsule() },
+                backdrop = backdrop, shape = { PrismalCapsule() }, specular = null, depthShadow = null,
                 effects = { applyPrismalGlassEffects(density = density, adaptiveLuminance = false, luminance = 0.5f,
                     blurRadiusPx = with(density) { 6.dp.toPx() }, refractionHeightPx = with(density) { 9.dp.toPx() },
                     refractionAmountPx = with(density) { 16.dp.toPx() }) },

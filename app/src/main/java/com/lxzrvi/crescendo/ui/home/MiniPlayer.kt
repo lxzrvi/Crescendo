@@ -1,6 +1,7 @@
 package com.lxzrvi.crescendo.ui.home
 
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -10,7 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -69,6 +71,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
@@ -102,6 +105,7 @@ internal fun MiniPlayer(
     error: String?,
     progress: State<Float>,
     compact: Float,
+    barHeight: Dp,
     onToggle: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -115,7 +119,7 @@ internal fun MiniPlayer(
     val dark = colors.background.luminance() < 0.5f
     val density = LocalDensity.current
     val fraction = compact.coerceIn(0f, 1f)
-    val radius = 20.dp + 8.dp * fraction
+    val radius = 22.dp + (barHeight / 2f - 22.dp) * fraction
     val shape = remember(radius) { PrismalRoundedRectangle(radius) }
     val solidColor = navigationSolidColor(dark)
     val solidDraw: DrawScope.() -> Unit = remember(solidColor) { { drawRect(solidColor) } }
@@ -170,6 +174,8 @@ internal fun MiniPlayer(
     val scope = rememberCoroutineScope()
     val latestNext by rememberUpdatedState(onNext)
     val latestPrevious by rememberUpdatedState(onPrevious)
+    val latestOpen by rememberUpdatedState(onOpen)
+    val view = LocalView.current
     val latestNextSong by rememberUpdatedState(nextSong)
     val latestPreviousSong by rememberUpdatedState(previousSong)
     val latestCompact by rememberUpdatedState(fraction)
@@ -179,9 +185,11 @@ internal fun MiniPlayer(
         listOfNotNull(previousSong, nextSong).distinctBy { it.id }.forEach { artwork.load(it, previewSizePx) }
     }
     var drag by remember { mutableFloatStateOf(0f) }
+    var upwardDrag by remember { mutableFloatStateOf(0f) }
     var trackWidth by remember { mutableIntStateOf(1) }
     var swipeJob by remember { mutableStateOf<Job?>(null) }
     val threshold = with(density) { 36.dp.toPx() }
+    val openThreshold = with(density) { 54.dp.toPx() }
     val minimumTravel = with(density) { 100.dp.toPx() }
     fun finishSwipe(commit: Boolean) {
         swipeJob?.cancel()
@@ -215,26 +223,76 @@ internal fun MiniPlayer(
     }
 
     Box(
-        modifier = modifier.fillMaxWidth().height(56.dp).graphicsLayer {
+        modifier = modifier.fillMaxWidth().height(barHeight).graphicsLayer {
             val stretch = (abs(drag) / minimumTravel).coerceIn(0f, 1f)
-            scaleX = 1f + 0.035f * stretch
-            scaleY = 1f - 0.025f * stretch
+            val opening = (upwardDrag / openThreshold).coerceIn(0f, 1f)
+            scaleX = 1f + 0.035f * stretch - 0.025f * opening
+            scaleY = 1f - 0.025f * stretch + 0.035f * opening
+            translationY = -upwardDrag * 0.35f
         }.blockTouchThrough().then(glass)
-            .pointerInput(rtl, threshold) {
-                detectHorizontalDragGestures(
-                    onDragStart = { swipeJob?.cancel() },
-                    onHorizontalDrag = { change, amount ->
-                        val max = maxOf(trackWidth.toFloat(), minimumTravel)
-                        drag = (drag + amount).coerceIn(-max, max)
-                        change.consume()
+            .pointerInput(rtl, threshold, openThreshold) {
+                var axis = SwipeAxis.Undecided
+                var armedDirection = 0
+                var openArmed = false
+                fun tick() {
+                    view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                        HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
+                }
+                fun settleUp(open: Boolean) {
+                    val released = upwardDrag
+                    swipeJob?.cancel()
+                    swipeJob = scope.launch {
+                        if (open && released >= openThreshold) latestOpen()
+                        Animatable(released).animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 320f)) {
+                            upwardDrag = value
+                        }
+                    }
+                }
+                detectDragGestures(
+                    onDragStart = {
+                        swipeJob?.cancel()
+                        axis = SwipeAxis.Undecided
+                        armedDirection = 0
+                        openArmed = false
+                        upwardDrag = 0f
                     },
-                    onDragEnd = { finishSwipe(true) },
-                    onDragCancel = { finishSwipe(false) },
+                    onDrag = { change, amount ->
+                        if (axis == SwipeAxis.Undecided) axis = swipeAxis(amount.x, amount.y)
+                        when (axis) {
+                            SwipeAxis.Horizontal -> {
+                                val max = maxOf(trackWidth.toFloat(), minimumTravel)
+                                drag = (drag + amount.x).coerceIn(-max, max)
+                                val requested = miniSwipeDirection(drag, threshold, rtl)
+                                val available = (requested > 0 && latestNextSong != null) ||
+                                    (requested < 0 && latestPreviousSong != null)
+                                val armed = if (available) requested else 0
+                                if (armed != 0 && armed != armedDirection) tick()
+                                armedDirection = armed
+                                change.consume()
+                            }
+                            SwipeAxis.Vertical -> {
+                                upwardDrag = (upwardDrag - amount.y).coerceIn(0f, openThreshold * 1.5f)
+                                val armed = upwardDrag >= openThreshold
+                                if (armed && !openArmed) tick()
+                                openArmed = armed
+                                change.consume()
+                            }
+                            SwipeAxis.Undecided -> Unit
+                        }
+                    },
+                    onDragEnd = {
+                        if (axis == SwipeAxis.Horizontal) finishSwipe(true)
+                        else if (axis == SwipeAxis.Vertical) settleUp(true)
+                    },
+                    onDragCancel = {
+                        if (axis == SwipeAxis.Horizontal) finishSwipe(false)
+                        else if (axis == SwipeAxis.Vertical) settleUp(false)
+                    },
                 )
             }
             .clickable(role = Role.Button, onClick = onOpen)
             .semantics {
-                contentDescription = "Now playing ${song.title}. Tap to open. Swipe for the previous or next song."
+                contentDescription = "Now playing ${song.title}. Tap or swipe up to open. Swipe sideways to change songs."
                 customActions = listOf(
                     CustomAccessibilityAction("Next song") { onNext(); true },
                     CustomAccessibilityAction("Previous song") { onPrevious(); true },
