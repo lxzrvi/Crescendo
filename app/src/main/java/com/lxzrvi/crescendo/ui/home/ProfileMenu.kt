@@ -159,7 +159,7 @@ internal fun ProfileMenu(
     val editProgress = edit.value
     val settingsProgress = settings.value
     val feedbackProgress = feedback.value
-    val shape = remember(avatarProgress, editProgress, settingsProgress, rtl, density) {
+    val shape = remember(avatarProgress, editProgress, settingsProgress, feedbackProgress, rtl, density) {
         val unit = density.density
         val anchorX = (if (rtl) 34f else 116f) * unit
         val anchorY = 34f * unit
@@ -175,8 +175,25 @@ internal fun ProfileMenu(
         }
         node(editProgress, PROFILE_STEP_DP, 0f)
         node(settingsProgress, PROFILE_STEP_DP, PROFILE_STEP_DP)
-        // Feedback has its own glass circle, deliberately not joined to the avatar.
-        GooShape(nodes, 2.2f * unit)
+        val fp = feedbackProgress.coerceIn(0f, 1.18f)
+        val sp = settingsProgress.coerceIn(0f, 1.18f)
+        if (fp > 0.001f) {
+            val radius = 25f * unit * fp.coerceAtMost(1f)
+            // A separate union (without a vertical neck) preserves the open
+            // side of Crescendo's mark instead of making a closed four-node ring.
+            nodes.add(GooPrimitive(anchorX, anchorY + PROFILE_STEP_DP * unit * fp,
+                radius, radius, radius, 0f))
+            val connection = minOf(fp, sp).coerceAtMost(1f)
+            if (connection > 0.001f) {
+                val bridgeRadius = 12f * unit * connection
+                val settingsX = anchorX + sign * PROFILE_STEP_DP * unit * sp
+                val settingsY = anchorY + PROFILE_STEP_DP * unit * sp
+                val feedbackY = anchorY + PROFILE_STEP_DP * unit * fp
+                nodes.add(GooPrimitive((settingsX + anchorX) / 2f, (settingsY + feedbackY) / 2f,
+                    bridgeRadius, bridgeRadius, bridgeRadius, 10f * unit * connection))
+            }
+        }
+        GooShape(nodes, 2.6f * unit)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -205,12 +222,8 @@ internal fun ProfileMenu(
                 onExpandedChange(false)
                 onSettings()
             }
-            val feedbackSurface = Modifier.clip(CircleShape)
-                .then(if (liveBlur) Modifier.hazeBlur(input = pageInput, style = style,
-                    performanceMode = HazePerformanceMode.Balanced) else Modifier)
-                .background(if (liveBlur) tint else fallback).background(sheen)
             ProfileAction("Feedback", R.drawable.ic_feedback, feedbackProgress, 0f, PROFILE_STEP_DP,
-                expanded, surface = feedbackSurface) {
+                expanded) {
                 onExpandedChange(false)
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/lxzrvi/Crescendo/issues/new")))

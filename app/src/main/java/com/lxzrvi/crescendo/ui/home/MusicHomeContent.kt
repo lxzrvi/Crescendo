@@ -428,7 +428,7 @@ private fun SongGridCard(
     Column(
         modifier = modifier.songAnchor(anchor).combinedClickable(
             role = Role.Button, onClick = onClick, onLongClickLabel = "Song options",
-            onLongClick = if (songOptions == null) null else { { songOptions.open(song, anchor.bounds) } },
+            onLongClick = if (songOptions == null) null else { { songOptions.open(song, anchor) } },
         ).semantics {
                 contentDescription = listOfNotNull(song.title, song.artist,
                     duration ?: "Duration unavailable", if (playing) "Playing" else null).joinToString(", ")
@@ -503,7 +503,7 @@ internal fun SongListRow(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(12.dp))
                 .combinedClickable(role = Role.Button, onClick = onClick, onLongClickLabel = "Song options",
-                    onLongClick = if (songOptions == null) null else { { songOptions.open(song, anchor.bounds) } })
+                    onLongClick = if (songOptions == null) null else { { songOptions.open(song, anchor) } })
                 .semantics {
                     contentDescription = listOfNotNull(song.title, song.artist,
                         if (showDuration) formatSongDuration(song.durationMs) else null,
@@ -558,7 +558,7 @@ internal fun SongListRow(
             }
         } else if (showMore && songOptions != null) {
             Box(Modifier.size(42.dp).clip(CircleShape)
-                .clickable(role = Role.Button) { songOptions.open(song, anchor.bounds) }
+                .clickable(role = Role.Button) { songOptions.open(song, anchor) }
                 .semantics { contentDescription = "Options for ${song.title}" }, contentAlignment = Alignment.Center) {
                 Icon(
                     painter = painterResource(R.drawable.ic_more_vert),

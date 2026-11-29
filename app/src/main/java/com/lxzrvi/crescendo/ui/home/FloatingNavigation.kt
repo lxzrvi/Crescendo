@@ -153,21 +153,13 @@ internal fun FloatingNavigation(
         label = "miniPlayerDock",
     )
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // A slightly narrower bar leaves breathing room beside Search. As the
-        // player docks, both outer controls shift toward their respective edges.
-        val edge = ContentSidePadding + 8.dp - 6.dp * compact
-        val gap = 6.dp
-        val barHeight = 56.dp
-        val miniSize = 52.dp
-        val availableWidth = (maxWidth - edge * 2).coerceAtLeast(barHeight * 2 + gap)
-        val miniSpace = if (miniSong != null) (miniSize + gap) * compact else 0.dp
-        val wideWidth = (availableWidth - barHeight - gap - 18.dp - miniSpace).coerceAtLeast(barHeight)
-        val navWidth = wideWidth * (1f - morph) + barHeight * morph
         val imeSearch = searching && imeVisible
-        // Search stays circular at rest; it expands only while entering Search.
-        val expandedSearchWidth = (availableWidth - (if (imeSearch) 0.dp else navWidth + gap) - miniSpace)
-            .coerceAtLeast(barHeight)
-        val searchWidth = barHeight + (expandedSearchWidth - barHeight) * morph
+        val geometry = navigationGeometry(maxWidth.value, compact, morph, miniSong != null, imeSearch)
+        val barHeight = geometry.barHeight.dp
+        val navWidth = geometry.navWidth.dp
+        val searchWidth = geometry.searchWidth.dp
+        val navStart = geometry.navStart.dp
+        val searchStart = geometry.searchStart.dp
         val searchImeModifier = if (imeSearch) Modifier.imePadding() else Modifier
         val tabsAlpha = (1f - morph).coerceIn(0f, 1f)
         val returnAlpha = morph.coerceIn(0f, 1f)
@@ -184,7 +176,7 @@ internal fun FloatingNavigation(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(start = edge, bottom = 14.dp)
+                .padding(start = navStart, bottom = 14.dp)
                 .width(navWidth)
                 .height(barHeight),
         )
@@ -194,7 +186,7 @@ internal fun FloatingNavigation(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = edge, bottom = 14.dp)
+                    .padding(start = navStart, bottom = 14.dp)
                     .width(navWidth)
                     .height(barHeight)
                     .graphicsLayer { alpha = returnAlpha }
@@ -215,11 +207,10 @@ internal fun FloatingNavigation(
         }
 
         if (miniSong != null) {
-            val miniWidth = availableWidth * (1f - compact) + miniSize * compact
-            val miniStart = if (imeSearch) edge else edge + (navWidth + gap) * compact
-            // The bubble stays centered beside the compact navigation or keyboard Search bar.
-            val miniBottom = (barHeight + 24.dp) * (1f - compact) +
-                (14.dp + (barHeight - miniSize) / 2) * compact
+            val miniWidth = geometry.miniWidth.dp
+            val miniStart = geometry.miniStart.dp
+            // Both the 56dp circle and the wider capsule share the bar's center line.
+            val miniBottom = (barHeight + 24.dp) * (1f - compact) + 14.dp * compact
             MiniPlayer(
                 song = miniSong, previousSong = miniPreviousSong, nextSong = miniNextSong,
                 artwork = artwork,
@@ -258,10 +249,10 @@ internal fun FloatingNavigation(
         }
         Box(
             modifier = Modifier
-                .align(Alignment.BottomEnd)
+                .align(Alignment.BottomStart)
                 .then(searchImeModifier)
                 .navigationBarsPadding()
-                .padding(end = edge, bottom = 14.dp)
+                .padding(start = searchStart, bottom = 14.dp)
                 .width(searchWidth)
                 .height(barHeight)
                 .blockTouchThrough(),

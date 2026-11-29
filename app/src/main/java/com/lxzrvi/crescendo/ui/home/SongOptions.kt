@@ -6,7 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,11 +45,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -69,17 +74,17 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlin.math.roundToInt
 
-internal data class SongOptionsTarget(val song: Song, val anchor: Rect)
+internal data class SongOptionsTarget(val song: Song, val bounds: Rect, val anchor: SongAnchor)
 
-/** Central host lets a menu remain anchored without moving or replacing its original row. */
-internal class SongOptionsController {
+/** One shared layer captures only the selected item, never every visible row. */
+internal class SongOptionsController(val selectionLayer: GraphicsLayer) {
     var target by mutableStateOf<SongOptionsTarget?>(null)
         private set
     var visible by mutableStateOf(false)
         private set
 
-    fun open(song: Song, anchor: Rect) {
-        target = SongOptionsTarget(song, anchor)
+    fun open(song: Song, anchor: SongAnchor) {
+        target = SongOptionsTarget(song, anchor.bounds, anchor)
         visible = true
     }
 
@@ -89,10 +94,21 @@ internal class SongOptionsController {
 internal val LocalSongOptions = staticCompositionLocalOf<SongOptionsController?> { null }
 
 /** Geometry changes during scroll without forcing each song row to recompose. */
-internal class SongAnchor { var bounds: Rect = Rect.Zero }
+internal class SongAnchor {
+    var bounds: Rect = Rect.Zero
+}
 
-internal fun Modifier.songAnchor(anchor: SongAnchor): Modifier = onGloballyPositioned {
-    anchor.bounds = it.boundsInRoot()
+@Composable
+internal fun Modifier.songAnchor(anchor: SongAnchor): Modifier {
+    val controller = LocalSongOptions.current
+    return onGloballyPositioned { anchor.bounds = it.boundsInRoot() }.drawWithContent {
+        if (controller?.visible == true && controller.target?.anchor === anchor) {
+            // Record before the parent blur is applied, then reuse the same
+            // display list above the dimmed backdrop. No bitmap readback.
+            controller.selectionLayer.record { this@drawWithContent.drawContent() }
+            drawLayer(controller.selectionLayer)
+        } else drawContent()
+    }
 }
 
 @Composable
@@ -111,7 +127,8 @@ internal fun SongOptionsHost(
 ) {
     val progress by animateFloatAsState(
         targetValue = if (controller.visible) 1f else 0f,
-        animationSpec = tween(if (controller.visible) 290 else 190, easing = FastOutSlowInEasing),
+        animationSpec = if (controller.visible) spring(dampingRatio = 0.80f, stiffness = 480f)
+            else tween(180, easing = FastOutSlowInEasing),
         label = "songOptionsGrowth",
     )
     val target = controller.target
@@ -140,7 +157,7 @@ internal fun SongOptionsHost(
         val density = LocalDensity.current
         val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val bounds = target.anchor
+        val bounds = target.bounds
         val placement = with(density) {
             placeSongMenu(
                 anchorLeft = bounds.left.roundToInt(), anchorTop = bounds.top.roundToInt(),
@@ -152,19 +169,28 @@ internal fun SongOptionsHost(
             )
         }
         val originX = ((bounds.center.x - placement.x) / placement.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress * 0.28f }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.coerceIn(0f, 1f) * 0.28f }
             .background(Color.Black)
             .clickable(interactionSource = interaction, indication = null, enabled = controller.visible,
                 role = Role.Button) { controller.dismiss() }
             .semantics { contentDescription = "Dismiss song options" })
+        if (bounds.width > 0f && bounds.height > 0f) {
+            Canvas(Modifier.offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
+                .size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
+                .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }) {
+                drawLayer(controller.selectionLayer)
+            }
+        }
         Column(
             Modifier.offset { IntOffset(placement.x, placement.y) }
                 .width(with(density) { placement.width.toDp() }).height(with(density) { placement.height.toDp() })
                 .graphicsLayer {
+                    val p = progress.coerceIn(0f, 1.08f)
                     transformOrigin = TransformOrigin(originX, if (placement.above) 1f else 0f)
-                    scaleX = 0.82f + 0.18f * progress
-                    scaleY = 0.18f + 0.82f * progress
-                    alpha = (progress * 3f).coerceIn(0f, 1f)
+                    scaleX = 0.90f + 0.10f * p
+                    scaleY = 0.86f + 0.14f * p
+                    translationY = (if (placement.above) 6.dp.toPx() else -6.dp.toPx()) * (1f - p)
+                    alpha = (p * 2.4f).coerceIn(0f, 1f)
                 }
                 .clip(RoundedCornerShape(22.dp)).blockTouchThrough()
                 .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
@@ -183,7 +209,7 @@ internal fun SongOptionsHost(
                 MenuIcon("Share ${song.title}", R.drawable.ic_share, foreground, controller.visible) {
                     controller.dismiss(); onShare(song)
                 }
-                MenuIcon("Delete ${song.title}", R.drawable.ic_delete, foreground, controller.visible) {
+                MenuIcon("Delete ${song.title}", R.drawable.ic_delete, Color(0xFFFF5A5F), controller.visible) {
                     controller.dismiss(); onDelete(song)
                 }
             }

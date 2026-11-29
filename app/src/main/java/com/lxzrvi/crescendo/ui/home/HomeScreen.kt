@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -149,7 +150,8 @@ private fun HomeScreenContent(
     var showProfile by rememberSaveable { mutableStateOf(false) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var allSongsMenu by remember { mutableStateOf<AllSongsMenu?>(null) }
-    val songOptions = remember { SongOptionsController() }
+    val songSelectionLayer = rememberGraphicsLayer()
+    val songOptions = remember(songSelectionLayer) { SongOptionsController(songSelectionLayer) }
     val songActions = remember { SongActionsController() }
     val profilePrefs = remember(context) { context.getSharedPreferences("profile", android.content.Context.MODE_PRIVATE) }
     var profileName by remember(profilePrefs) {

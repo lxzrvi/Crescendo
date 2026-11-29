@@ -66,7 +66,7 @@ internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean) {
                 if (liveBlur) Modifier.hazeBlur(
                     input = input,
                     style = style,
-                    performanceMode = HazePerformanceMode.Quality,
+                    performanceMode = HazePerformanceMode.Balanced,
                 ) else Modifier.background(solidFade),
             ),
     )

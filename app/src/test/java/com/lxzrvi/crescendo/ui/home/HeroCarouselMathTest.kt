@@ -33,6 +33,7 @@ class HeroCarouselMathTest {
         val rear = carouselCardMotion(3, 0.5f, 6)
         assertTrue(outgoing.alpha > 0.7f && incoming.alpha > 0.7f)
         assertTrue(rear.alpha < outgoing.alpha)
+        assertTrue("A flipped rear face should remain visible during the turn", rear.alpha > 0.2f)
         assertEquals(carouselCardMotion(0, -0.2f, 6).angleRadians,
             carouselCardMotion(0, 5.8f, 6).angleRadians, 0.0001f)
         assertEquals(1f, carouselCardMotion(0, 0f, 1).alpha, 0.0001f)

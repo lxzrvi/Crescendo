@@ -11,6 +11,8 @@ import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -55,8 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -67,7 +67,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -243,7 +242,7 @@ internal fun HomeHero(
                             role = Role.Button, onClickLabel = "Play featured song", onLongClickLabel = "Song options",
                             onClick = { song?.let(onPlay) },
                             onLongClick = if (songOptions == null || song == null) null
-                                else { { songOptions.open(song, coverAnchor.bounds) } },
+                                else { { songOptions.open(song, coverAnchor) } },
                         )
                         .semantics {
                             contentDescription = displayedSong?.let {
@@ -329,9 +328,12 @@ internal fun HomeHero(
                             style = buttonBlurStyle, liveBlur = liveBlur, rtl = rtl,
                             onDragStart = onDragStart, onTrackDrag = onTrackDrag, onDragEnd = onDragEnd,
                             onSwipe = onSwipe,
+                            // Keep the short track centered under the actual artwork,
+                            // while retaining a much taller finger target.
                             modifier = Modifier.align(Alignment.TopEnd)
-                                .padding(top = status + 116.dp + coverSize, end = 8.dp)
-                                .width(coverSize + 12.dp).height(30.dp),
+                                .padding(top = status + 116.dp + coverSize,
+                                    end = 8.dp + coverSize * 0.14f)
+                                .width(coverSize * 0.72f).height(30.dp),
                         )
                     }
                     if (displayedSong != null) {
@@ -400,11 +402,11 @@ private fun HeroCylinder(
                     scaleX = scale
                     scaleY = scale
                     alpha = motion.alpha
-                    val blurPx = with(density) { 9.dp.toPx() } * (1f - motion.depth)
-                    // Keep the effect present throughout the turn; toggling it at a
-                    // threshold can briefly flash a sharp side card.
-                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-                        BlurEffect(blurPx.coerceAtLeast(0.01f), blurPx.coerceAtLeast(0.01f), TileMode.Decal) else null
+                    val blurPx = with(density) { 4.dp.toPx() } * (1f - motion.depth)
+                    // A fully hidden face and the sharp front need no GPU blur layer.
+                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        motion.alpha > 0.01f && blurPx > 0.05f)
+                        BlurEffect(blurPx, blurPx, TileMode.Decal) else null
                     shape = roundedCard
                     clip = true
                 },
@@ -432,6 +434,12 @@ private fun HeroProgressPill(
     val latestDrag by rememberUpdatedState(onTrackDrag)
     val latestEnd by rememberUpdatedState(onDragEnd)
     val foreground = MaterialTheme.colorScheme.onBackground
+    var pressed by remember { mutableStateOf(false) }
+    val trackHeight by animateDpAsState(
+        targetValue = if (pressed) 12.dp else 7.dp,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+        label = "featuredProgressThickness",
+    )
     BoxWithConstraints(
         modifier = modifier.semantics {
             contentDescription = "Featured songs progress, drag to change"
@@ -442,6 +450,7 @@ private fun HeroProgressPill(
         }.pointerInput(count, rtl) {
             if (count > 1) awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                pressed = true
                 latestStart()
                 fun seek(x: Float) {
                     val fraction = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -456,7 +465,10 @@ private fun HeroProgressPill(
                         seek(change.position.x)
                         change.consume()
                     }
-                } finally { latestEnd() }
+                } finally {
+                    pressed = false
+                    latestEnd()
+                }
             }
         },
         contentAlignment = Alignment.Center,
@@ -465,9 +477,9 @@ private fun HeroProgressPill(
         val trackWidthPx = with(density) { maxWidth.toPx() }
         val thumbWidth = maxWidth / count.coerceAtLeast(1).toFloat() * 0.68f
         val thumbPx = with(density) { thumbWidth.toPx() }
-        Box(Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(50))
+        Box(Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(50))
             .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
-                performanceMode = HazePerformanceMode.Balanced) else Modifier)
+                performanceMode = HazePerformanceMode.Performance) else Modifier)
             .background(foreground.copy(alpha = 0.15f)).clipToBounds()) {
             val wrapped = ((position.value % count + count) % count + 0.5f) / count
             val center = if (rtl) 1f - wrapped else wrapped
@@ -508,7 +520,7 @@ private fun HeroBlurButton(
     Box(
         modifier = modifier.clip(RoundedCornerShape(50))
             .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
-                performanceMode = HazePerformanceMode.Quality) else Modifier)
+                performanceMode = HazePerformanceMode.Performance) else Modifier)
             .background(tint)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
@@ -574,49 +586,41 @@ private fun Modifier.ambientCoverGlow(
             drawImage(mask, dstSize = destination, blendMode = BlendMode.DstIn, filterQuality = FilterQuality.Low)
         }
     }
-    // Clamp source edges instead of blurring toward transparency at screen edges.
-    .blur(52.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+    // Broad radial color fields are already soft: avoid a full-screen 52dp
+    // RenderEffect on every animated frame, especially under live glass.
     .drawWithCache {
         val colors = listOf(main.value, second.value, third.value, fourth.value, fifth.value, lower.value)
         val base = Brush.linearGradient(
             listOf(colors[0], colors[4], colors[5]),
             start = Offset(size.width * 0.05f, 0f), end = Offset(size.width * 0.78f, size.height),
         )
-        fun blob(cx: Float, cy: Float, rx: Float, ry: Float, lean: Float): Path {
-            val x = cx * size.width; val y = cy * size.height
-            val w = rx * size.width; val h = ry * size.height
-            return Path().apply {
-                moveTo(x - w, y)
-                cubicTo(x - w * 1.05f, y - h * 0.72f, x - w * 0.36f + lean * w, y - h * 1.05f, x, y - h)
-                cubicTo(x + w * 0.60f, y - h * 1.02f, x + w * 1.08f, y - h * 0.30f, x + w, y + h * 0.08f)
-                cubicTo(x + w * 0.90f, y + h * 0.80f, x + w * 0.20f - lean * w, y + h * 1.12f, x - w * 0.10f, y + h)
-                cubicTo(x - w * 0.75f, y + h * 0.98f, x - w * 1.10f, y + h * 0.46f, x - w, y)
-                close()
-            }
-        }
-        data class Field(val path: Path, val brush: Brush, val direction: Float)
-        fun field(index: Int, cx: Float, cy: Float, rx: Float, ry: Float, lean: Float, direction: Float): Field {
-            val center = Offset(cx * size.width, cy * size.height)
-            val extent = maxOf(rx * size.width, ry * size.height).coerceAtLeast(1f)
-            return Field(blob(cx, cy, rx, ry, lean), Brush.radialGradient(
-                0f to colors[index].copy(alpha = 0.98f),
-                0.48f to colors[index].copy(alpha = 0.80f),
-                1f to colors[index].copy(alpha = 0f), center = center, radius = extent,
+        data class Field(val brush: Brush, val direction: Float)
+        fun field(index: Int, cx: Float, cy: Float, radius: Float, direction: Float): Field {
+            val color = colors[index]
+            return Field(Brush.radialGradient(
+                0f to color.copy(alpha = 0.84f),
+                0.38f to color.copy(alpha = 0.58f),
+                0.74f to color.copy(alpha = 0.16f),
+                1f to color.copy(alpha = 0f),
+                center = Offset(cx * size.width, cy * size.height),
+                radius = (maxOf(size.width, size.height * 0.68f) * radius).coerceAtLeast(1f),
             ), direction)
         }
         val fields = listOf(
-            field(1, 0.88f, 0.10f, 0.76f, 0.30f, 0.12f, 1f),
-            field(2, 0.15f, 0.23f, 0.64f, 0.28f, -0.10f, -1f),
-            field(3, 0.68f, 0.38f, 0.75f, 0.29f, 0.14f, 0.7f),
-            field(4, 0.22f, 0.54f, 0.67f, 0.27f, -0.08f, -0.7f),
-            field(5, 0.78f, 0.66f, 0.66f, 0.25f, 0.10f, 0.5f),
+            field(1, 0.90f, 0.08f, 0.90f, 1f),
+            field(2, 0.08f, 0.23f, 0.82f, -1f),
+            field(3, 0.75f, 0.39f, 0.92f, 0.7f),
+            field(4, 0.12f, 0.54f, 0.86f, -0.7f),
+            field(5, 0.78f, 0.69f, 0.83f, 0.5f),
         )
         onDrawBehind {
             drawRect(base)
             val drift = sin(phase.value * 2f * PI.toFloat()) * minOf(size.width, size.height) * 0.018f
             fields.forEach { field ->
                 translate(left = drift * field.direction, top = drift * field.direction * 0.6f) {
-                    drawPath(field.path, field.brush)
+                    // Overscan so moving a gradient never exposes a hard screen edge.
+                    drawRect(field.brush, topLeft = Offset(-size.width, -size.height),
+                        size = Size(size.width * 3f, size.height * 3f))
                 }
             }
         }

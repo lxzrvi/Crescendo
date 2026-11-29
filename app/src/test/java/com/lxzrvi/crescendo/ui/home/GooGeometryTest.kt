@@ -30,13 +30,14 @@ class GooGeometryTest {
     }
 
     @Test
-    fun profileAndFeedbackHaveNoSharedGooNeck() {
-        val profileAndActions = listOf(circle(116f, 34f, 26f), circle(54f, 34f, 25f, 32f),
-            circle(54f, 96f, 25f, 32f))
-        val feedback = listOf(circle(116f, 96f, 25f))
-        // Each surface leaves the middle of the vertical gap transparent.
-        assertTrue(gooDistance(profileAndActions, 116f, 65f) > 0f)
-        assertTrue(gooDistance(feedback, 116f, 65f) > 0f)
+    fun profileJoinsFeedbackToSettingsButKeepsTheLogoOpening() {
+        val mark = listOf(circle(116f, 34f, 26f), circle(54f, 34f, 25f, 32f),
+            circle(54f, 96f, 25f, 32f), circle(116f, 96f, 25f),
+            circle(85f, 96f, 12f, 10f))
+        assertTrue("Settings and feedback need a shared glass neck", gooDistance(mark, 85f, 96f) < 0f)
+        assertTrue("The right opening keeps the mark from becoming a closed ring", gooDistance(mark, 116f, 65f) > 0f)
+        assertTrue("The center should remain open", gooDistance(mark, 85f, 65f) > 0f)
+        assertEquals(1, gooContours(150f, 150f, 2.6f, mark).size)
     }
 
     @Test

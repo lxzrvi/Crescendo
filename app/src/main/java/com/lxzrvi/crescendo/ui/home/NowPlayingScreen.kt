@@ -3,10 +3,18 @@
 package com.lxzrvi.crescendo.ui.home
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,10 +47,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +62,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -68,9 +80,11 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -95,6 +109,7 @@ import com.lxzrvi.crescendo.data.PlaybackRepeatMode
 import com.lxzrvi.crescendo.data.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -134,6 +149,7 @@ internal fun NowPlayingScreen(
         }
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = showQueue) { showQueue = false }
     var position by remember(song.id) { mutableStateOf(PlayerPosition(0L, song.durationMs)) }
     LaunchedEffect(song.id, playback.isPlaying) {
@@ -156,8 +172,44 @@ internal fun NowPlayingScreen(
         (position.elapsed.toDouble() / position.duration).toFloat().coerceIn(0f, 1f) else 0f
     val options = LocalSongOptions.current
     val moreAnchor = remember(song.id) { SongAnchor() }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissThreshold = with(density) { 84.dp.toPx() }
+    val settleOffset = remember { Animatable(0f) }
+    var dismissDrag by remember { mutableFloatStateOf(0f) }
+    var draggingDown by remember { mutableStateOf(false) }
+    val dismissNow by rememberUpdatedState(onDismiss)
+    fun finishDismissGesture(commit: Boolean) {
+        val released = dismissDrag
+        scope.launch {
+            settleOffset.snapTo(released)
+            draggingDown = false
+            if (commit && released >= dismissThreshold) {
+                dismissNow()
+                settleOffset.animateTo(released + dismissThreshold, tween(240, easing = FastOutSlowInEasing))
+            } else settleOffset.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 350f))
+        }
+    }
 
-    BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF172126))) {
+    BoxWithConstraints(modifier.fillMaxSize().pointerInput(showQueue, dismissThreshold) {
+        if (!showQueue) detectVerticalDragGestures(
+            onDragStart = {
+                dismissDrag = settleOffset.value.coerceAtLeast(0f)
+                draggingDown = true
+            },
+            onVerticalDrag = { change, amount ->
+                if (amount > 0f || dismissDrag > 0f) {
+                    dismissDrag = (dismissDrag + amount).coerceIn(0f, size.height * 0.6f)
+                    change.consume()
+                }
+            },
+            onDragEnd = { finishDismissGesture(true) },
+            onDragCancel = { finishDismissGesture(false) },
+        )
+    }.graphicsLayer {
+        // Keep pointer coordinates in the stationary parent while the sheet follows the finger.
+        translationY = if (draggingDown) dismissDrag else settleOffset.value
+    }.background(Color(0xFF172126))) {
         val screenHeight = maxHeight
         val artHeight = screenHeight * 0.64f
         val tight = screenHeight < 680.dp
@@ -170,7 +222,7 @@ internal fun NowPlayingScreen(
             label = "playerBackdrop",
             modifier = Modifier.fillMaxSize(),
         ) { track ->
-            SoftPlayerBackdrop(track, artwork, maxWidth, Modifier.fillMaxSize())
+            SoftPlayerBackdrop(track, artwork, maxWidth, artHeight, Modifier.fillMaxSize())
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = 0.08f),
@@ -187,21 +239,28 @@ internal fun NowPlayingScreen(
                 Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
-                        drawRect(Brush.verticalGradient(0f to Color.White, 0.70f to Color.White,
-                            1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                        drawRect(Brush.verticalGradient(0f to Color.White, 0.62f to Color.White,
+                            0.83f to Color.White.copy(alpha = 0.75f), 1f to Color.Transparent),
+                            blendMode = BlendMode.DstIn)
                     }, maxWidth)
         }
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(artHeight)
-            .background(Brush.verticalGradient(0f to Color.Transparent, 0.58f to Color.Transparent,
-                1f to Color.Black.copy(alpha = 0.26f))))
+        // A continuous full-height shade protects white labels without creating
+        // the old dark horizontal line where the artwork layer ended.
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color.Transparent, 0.45f to Color.Transparent,
+            0.68f to Color.Black.copy(alpha = 0.16f), 1f to Color.Black.copy(alpha = 0.12f),
+        )))
         // White status icons and readable labels over even the brightest cover.
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp)
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.28f), Color.Transparent))))
-        PlayerIconButton(
-            icon = R.drawable.ic_chevron_down, description = "Close now playing", size = 44.dp,
-            background = Color.Black.copy(alpha = 0.18f), onClick = onDismiss,
-            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 16.dp, top = 6.dp),
-        )
+        Box(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 4.dp)
+            .width(72.dp).height(40.dp).clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onDismiss)
+            .semantics { contentDescription = "Close now playing. Swipe down or tap." },
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.width(38.dp).height(5.dp).clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.82f)))
+        }
 
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
@@ -234,7 +293,7 @@ internal fun NowPlayingScreen(
                     icon = R.drawable.ic_more_horizontal, description = "Song options", size = 42.dp,
                     background = Color.White.copy(alpha = 0.13f),
                     modifier = Modifier.songAnchor(moreAnchor),
-                    onClick = { options?.open(song, moreAnchor.bounds) },
+                    onClick = { options?.open(song, moreAnchor) },
                 )
             }
             Spacer(Modifier.height(if (tight) 10.dp else 17.dp))
@@ -268,7 +327,7 @@ internal fun NowPlayingScreen(
                     playback.next(songs)
                 }
             }
-            Spacer(Modifier.height(if (tight) 8.dp else 20.dp))
+            Spacer(Modifier.height(if (tight) 8.dp else 28.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_volume_low), contentDescription = null,
                     tint = Color.White.copy(alpha = 0.58f), modifier = Modifier.size(19.dp))
@@ -280,25 +339,15 @@ internal fun NowPlayingScreen(
                 Icon(painterResource(R.drawable.ic_volume_up), contentDescription = null,
                     tint = Color.White.copy(alpha = 0.58f), modifier = Modifier.size(21.dp))
             }
-            Spacer(Modifier.height(if (tight) 5.dp else 13.dp))
+            Spacer(Modifier.height(if (tight) 5.dp else 20.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                PlayerIconButton(R.drawable.ic_shuffle,
-                    if (playback.shuffleEnabled) "Turn shuffle off" else "Turn shuffle on",
-                    tint = if (playback.shuffleEnabled) Color.White else Color.White.copy(alpha = 0.58f)) {
-                    playback.toggleShuffle(songs, startRandom = false)
-                }
-                Box(contentAlignment = Alignment.Center) {
-                    PlayerIconButton(R.drawable.ic_repeat, "Repeat: ${playback.repeatMode.name}",
-                        tint = if (playback.repeatMode != PlaybackRepeatMode.Off) Color.White else Color.White.copy(alpha = 0.58f)) {
-                        playback.cycleRepeat()
-                    }
-                    if (playback.repeatMode == PlaybackRepeatMode.One) Text("1", color = Color.White,
-                        fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
-                }
-                PlayerIconButton(R.drawable.ic_queue, "Show play queue", tint = Color.White.copy(alpha = 0.58f)) {
-                    showQueue = true
-                }
+                PlayerIconButton(R.drawable.ic_lyrics, "Lyrics", iconSize = 24.dp,
+                    tint = Color.White.copy(alpha = 0.62f)) { showLyrics = true }
+                PlayerIconButton(R.drawable.ic_audio_output, "Choose audio output", iconSize = 24.dp,
+                    tint = Color.White.copy(alpha = 0.62f)) { openAudioOutput(context) }
+                PlayerIconButton(R.drawable.ic_player_queue, "Show play queue", iconSize = 24.dp,
+                    tint = Color.White.copy(alpha = 0.62f)) { showQueue = true }
             }
         }
 
@@ -311,7 +360,20 @@ internal fun NowPlayingScreen(
                 .background(Color(0xFF202A30)).blockTouchThrough().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Up next", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f))
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    PlayerIconButton(R.drawable.ic_shuffle,
+                        if (playback.shuffleEnabled) "Turn shuffle off" else "Turn shuffle on", size = 42.dp,
+                        tint = if (playback.shuffleEnabled) Color.White else Color.White.copy(alpha = 0.58f)) {
+                        playback.toggleShuffle(songs, startRandom = false)
+                    }
+                    Box(contentAlignment = Alignment.Center) {
+                        PlayerIconButton(R.drawable.ic_repeat, "Repeat: ${playback.repeatMode.name}", size = 42.dp,
+                            tint = if (playback.repeatMode != PlaybackRepeatMode.Off) Color.White else Color.White.copy(alpha = 0.58f)) {
+                            playback.cycleRepeat()
+                        }
+                        if (playback.repeatMode == PlaybackRepeatMode.One) Text("1", color = Color.White,
+                            fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+                    }
                     PlayerIconButton(R.drawable.ic_close, "Close queue", size = 42.dp) { showQueue = false }
                 }
                 val queue = playback.queue(songs)
@@ -325,25 +387,75 @@ internal fun NowPlayingScreen(
             }
         }
     }
+    if (showLyrics) AlertDialog(
+        onDismissRequest = { showLyrics = false },
+        title = { Text("Lyrics") },
+        text = { Text("Lyrics are not available for local songs yet.") },
+        confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("OK") } },
+    )
 }
 
+private data class PlayerBackdrop(val thumbnail: Bitmap?, val bottomColor: Int?)
+
 @Composable
-private fun SoftPlayerBackdrop(song: Song, artwork: AlbumArtworkLoader, requestedSize: Dp, modifier: Modifier) {
-    val requestedPx = with(androidx.compose.ui.platform.LocalDensity.current) { requestedSize.roundToPx() }
-    val bitmap by produceState<Bitmap?>(null, song.id, song.dateModified, artwork) {
+private fun SoftPlayerBackdrop(song: Song, artwork: AlbumArtworkLoader, requestedSize: Dp, artHeight: Dp, modifier: Modifier) {
+    val requestedPx = with(LocalDensity.current) { requestedSize.roundToPx() }
+    val visual by produceState<PlayerBackdrop?>(null, song.id, song.dateModified, requestedPx, artwork) {
         val cover = artwork.load(song, requestedPx)
-        value = if (cover == null) null else withContext(Dispatchers.Default) {
+        val palette = cover?.let { artwork.edgePalette(song, it) }
+        val thumbnail = if (cover == null) null else withContext(Dispatchers.Default) {
             try {
                 val software = if (cover.config == Bitmap.Config.HARDWARE) cover.copy(Bitmap.Config.ARGB_8888, false) else cover
                 if (software == null) null else {
-                    val result = Bitmap.createScaledBitmap(software, 16, 16, true)
+                    val longest = maxOf(software.width, software.height).coerceAtLeast(1)
+                    val w = (software.width * 24 / longest).coerceAtLeast(1)
+                    val h = (software.height * 24 / longest).coerceAtLeast(1)
+                    val result = Bitmap.createScaledBitmap(software, w, h, true)
                     if (software !== cover && software !== result) software.recycle()
                     result
                 }
             } catch (_: Exception) { null }
         }
+        value = PlayerBackdrop(thumbnail, palette?.bottom ?: palette?.swatches?.firstOrNull())
     }
-    ArtworkImage(bitmap, modifier.blur(38.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle))
+    val edge = visual?.bottomColor?.let { Color(it) } ?: Color(0xFF34454C)
+    val lower = lerp(edge, Color(0xFF172126), 0.55f)
+    val bottom = lerp(lower, Color(0xFF10191D), 0.62f)
+    Box(modifier.background(Brush.verticalGradient(
+        0f to lower, 0.55f to lower, 1f to bottom,
+    ))) {
+        visual?.thumbnail?.let { thumbnail ->
+            // The blurred copy has the same crop/position as the sharp cover.
+            // Its bottom fades into the sampled edge color, with no hard seam.
+            ArtworkImage(thumbnail, Modifier.align(Alignment.TopCenter).fillMaxWidth().height(artHeight)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(Brush.verticalGradient(0f to Color.White, 0.72f to Color.White,
+                        1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                }
+                .blur(32.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle))
+        }
+    }
+}
+
+/** Prefer the system media-output panel; older/OEM devices fall back gracefully. */
+private fun openAudioOutput(context: Context) {
+    val candidates = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            add(Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
+                .putExtra("com.android.settings.panel.extra.PACKAGE_NAME", context.packageName))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(Intent(Settings.Panel.ACTION_VOLUME))
+        add(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    }
+    for (intent in candidates) {
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (_: Exception) { /* Try the next system-provided panel. */ }
+    }
+    Toast.makeText(context, "Open your device's audio settings to change output", Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -369,7 +481,7 @@ private fun QueueSongRow(song: Song, artwork: AlbumArtworkLoader, onClick: () ->
     val anchor = remember(song.id) { SongAnchor() }
     Row(Modifier.fillMaxWidth().height(64.dp).songAnchor(anchor).clip(RoundedCornerShape(12.dp))
         .combinedClickable(role = Role.Button, onClick = onClick, onLongClickLabel = "Song options",
-            onLongClick = if (options == null) null else { { options.open(song, anchor.bounds) } }),
+            onLongClick = if (options == null) null else { { options.open(song, anchor) } }),
         verticalAlignment = Alignment.CenterVertically) {
         SongArtwork(song, artwork, Modifier.size(50.dp).clip(RoundedCornerShape(8.dp)), 50.dp)
         Spacer(Modifier.width(10.dp))
@@ -396,6 +508,9 @@ private fun ThinPlayerSlider(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val latestChange by rememberUpdatedState(onChange)
     val latestFinish by rememberUpdatedState(onFinish)
+    var pressed by remember { mutableStateOf(false) }
+    val trackHeight by animateDpAsState(if (pressed) 9.dp else 5.dp,
+        spring(dampingRatio = 0.82f, stiffness = 500f), label = "playerSliderThickness")
     Canvas(modifier.height(28.dp).semantics {
         contentDescription = description
         progressBarRangeInfo = ProgressBarRangeInfo(current, 0f..1f)
@@ -406,6 +521,7 @@ private fun ThinPlayerSlider(
     }.pointerInput(enabled, rtl) {
         if (enabled) awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            pressed = true
             fun update(x: Float) {
                 val fraction = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                 latestChange(if (rtl) 1f - fraction else fraction)
@@ -419,14 +535,17 @@ private fun ThinPlayerSlider(
                     update(change.position.x)
                     change.consume()
                 }
-            } finally { latestFinish() }
+            } finally {
+                pressed = false
+                latestFinish()
+            }
         }
     }) {
         val inset = 2.dp.toPx()
         val left = inset
         val right = (size.width - inset).coerceAtLeast(left)
         val y = size.height / 2f
-        val stroke = 5.dp.toPx()
+        val stroke = trackHeight.toPx()
         drawLine(Color.White.copy(alpha = 0.26f), Offset(left, y), Offset(right, y), stroke, cap = StrokeCap.Round)
         val from = if (rtl) right else left
         val to = if (rtl) right - (right - left) * current else left + (right - left) * current

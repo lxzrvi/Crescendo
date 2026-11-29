@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.home
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -11,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,9 +47,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -211,7 +215,11 @@ internal fun MiniPlayer(
     }
 
     Box(
-        modifier = modifier.fillMaxWidth().height(56.dp).blockTouchThrough().then(glass)
+        modifier = modifier.fillMaxWidth().height(56.dp).graphicsLayer {
+            val stretch = (abs(drag) / minimumTravel).coerceIn(0f, 1f)
+            scaleX = 1f + 0.035f * stretch
+            scaleY = 1f - 0.025f * stretch
+        }.blockTouchThrough().then(glass)
             .pointerInput(rtl, threshold) {
                 detectHorizontalDragGestures(
                     onDragStart = { swipeJob?.cancel() },
@@ -253,64 +261,80 @@ internal fun MiniPlayer(
     ) {
         val expandedAlpha = (1f - fraction * 1.8f).coerceIn(0f, 1f)
         if (expandedAlpha > 0.01f) {
-            Row(
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = expandedAlpha }
-                    .padding(start = 4.dp, end = 3.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // The actual cover and labels move together, with the real adjacent
-                // song arriving from the opposite edge while the finger stretches them.
-                Box(Modifier.weight(1f).fillMaxHeight().clipToBounds().onSizeChanged { trackWidth = it.width },
-                    contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = expandedAlpha }
+                .padding(start = 4.dp, end = 3.dp, top = 4.dp, bottom = 4.dp).clipToBounds()) {
+                // Track content is clipped at the OUTER edge, not at the buttons.
+                // It therefore passes underneath the stationary controls on a swipe.
+                Box(Modifier.fillMaxSize().onSizeChanged {
+                    trackWidth = (it.width - with(density) { 80.dp.roundToPx() }).coerceAtLeast(1)
+                }) {
                     val width = trackWidth.toFloat().coerceAtLeast(1f)
+                    val contentWidth = with(density) { trackWidth.toDp() }
                     val amount = (abs(drag) / width).coerceIn(0f, 1f)
                     val preview = if (miniSwipeDirection(drag, 0f, rtl) > 0) nextSong else previousSong
                     if (abs(drag) > 0.5f && preview != null && preview.id != song.id) {
-                        MiniTrackContent(preview, artwork, null, radius, Modifier.fillMaxSize().graphicsLayer {
-                            translationX = (if (drag < 0f) width else -width) + drag
-                            alpha = (amount * 2f).coerceIn(0f, 1f)
-                        })
+                        MiniTrackContent(preview, artwork, null, radius,
+                            Modifier.width(contentWidth).fillMaxHeight().graphicsLayer {
+                                translationX = (if (drag < 0f) width else -width) + drag
+                                alpha = (amount * 2f).coerceIn(0f, 1f)
+                            })
                     }
-                    MiniTrackContent(song, artwork, error, radius, Modifier.fillMaxSize().graphicsLayer {
-                        translationX = drag
-                        scaleX = 1f + 0.08f * amount
-                        alpha = (1f - amount * 0.45f).coerceIn(0f, 1f)
-                    })
+                    MiniTrackContent(song, artwork, error, radius,
+                        Modifier.width(contentWidth).fillMaxHeight().graphicsLayer {
+                            translationX = drag
+                            scaleX = 1f + 0.08f * amount
+                            scaleY = 1f - 0.035f * amount
+                            alpha = (1f - amount * 1.12f).coerceIn(0f, 1f)
+                            val blurPx = with(density) { 6.dp.toPx() } * amount
+                            renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.05f)
+                                BlurEffect(blurPx, blurPx, TileMode.Decal) else null
+                        })
                 }
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onToggle)
-                    .semantics { contentDescription = if (playing) "Pause" else "Play" }, contentAlignment = Alignment.Center) {
-                    if (loading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.primary)
-                    else Icon(painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
-                        contentDescription = null, tint = colors.primary, modifier = Modifier.size(23.dp))
-                }
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNext)
-                    .semantics { contentDescription = "Next song" }, contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_next), contentDescription = null,
-                        tint = colors.onBackground, modifier = Modifier.size(23.dp))
+                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onToggle)
+                        .semantics { contentDescription = if (playing) "Pause" else "Play" }, contentAlignment = Alignment.Center) {
+                        if (loading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.primary)
+                        else Icon(painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                            contentDescription = null, tint = colors.primary, modifier = Modifier.size(23.dp))
+                    }
+                    Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNext)
+                        .semantics { contentDescription = "Next song" }, contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_next), contentDescription = null,
+                            tint = colors.onBackground, modifier = Modifier.size(23.dp))
+                    }
                 }
             }
         }
         val bubbleAlpha = ((fraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
         if (bubbleAlpha > 0.01f) {
-            Box(
-                modifier = Modifier.size(52.dp).graphicsLayer {
-                    alpha = bubbleAlpha
-                    translationX = drag * 0.18f
-                    scaleX = 1f + (abs(drag) / minimumTravel).coerceIn(0f, 1f) * 0.08f
-                }.clip(CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                SongArtwork(song, artwork, Modifier.size(42.dp)
-                    .graphicsLayer { rotationZ = rotation.value }.clip(CircleShape), 42.dp)
-                Canvas(Modifier.fillMaxSize()) {
-                    val trackProgress = progress.value.coerceIn(0f, 1f)
-                    val stroke = 2.dp.toPx()
-                    val inset = stroke / 2f + 1.dp.toPx()
-                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                    drawArc(colors.onBackground.copy(alpha = 0.14f), -90f, 360f, false,
-                        topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
-                    if (trackProgress > 0f) drawArc(colors.primary, -90f, trackProgress * 360f, false,
-                        topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
+                alpha = bubbleAlpha
+                translationX = drag * 0.18f
+            }, contentAlignment = Alignment.Center) {
+                val showLabel = maxWidth > 72.dp
+                val labelAlpha = ((maxWidth.value - 72f) / 24f).coerceIn(0f, 1f)
+                Row(Modifier.fillMaxSize().padding(horizontal = 2.dp),
+                    horizontalArrangement = if (showLabel) androidx.compose.foundation.layout.Arrangement.Start
+                        else androidx.compose.foundation.layout.Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                        SongArtwork(song, artwork, Modifier.size(42.dp)
+                            .graphicsLayer { rotationZ = rotation.value }.clip(CircleShape), 42.dp)
+                        Canvas(Modifier.fillMaxSize()) {
+                            val trackProgress = progress.value.coerceIn(0f, 1f)
+                            val stroke = 2.dp.toPx()
+                            val inset = stroke / 2f + 1.dp.toPx()
+                            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                            drawArc(colors.onBackground.copy(alpha = 0.14f), -90f, 360f, false,
+                                topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
+                            if (trackProgress > 0f) drawArc(colors.primary, -90f, trackProgress * 360f, false,
+                                topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+                        }
+                    }
+                    if (showLabel) Text(song.title, color = colors.onBackground,
+                        fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 7.dp).graphicsLayer { alpha = labelAlpha })
                 }
             }
         }
