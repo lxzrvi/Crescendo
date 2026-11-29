@@ -36,8 +36,8 @@ import com.styropyr0.prismal.PrismalBackdrop
 
 /**
  * Prismal's glass, haptics and nested droplet, with a compact, equal-inset bar.
- * The small local v1.0.7 adaptation tracks drag deltas directly and lets a shared
- * liquid surface replace the base while Search joins it.
+ * The local v1.0.7 adaptation tracks finger drag deltas directly; Search is a
+ * separate glass capsule and never joins the navigation bar.
  */
 @Composable
 internal fun PrismalNavigationTabs(
@@ -48,14 +48,11 @@ internal fun PrismalNavigationTabs(
     isLightTheme: Boolean,
     controlsEnabled: Boolean,
     alpha: Float,
-    sharedSurfaceProgress: Float,
-    onPressProgress: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val indexState = rememberUpdatedState(selectedIndex)
     val enabledState = rememberUpdatedState(controlsEnabled)
     val selectedCallback = rememberUpdatedState(onTabSelected)
-    val pressCallback = rememberUpdatedState(onPressProgress)
     // A stable accessor lets upstream observe state changes instead of resetting its spring.
     val selectedAccessor = remember { { indexState.value } }
     val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
@@ -71,28 +68,7 @@ internal fun PrismalNavigationTabs(
     val accent = MaterialTheme.colorScheme.primary
 
     BoxWithConstraints(
-        modifier = modifier.blockTouchThrough().graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
-            .pointerInput(controlsEnabled, ltr, tabs.size) {
-                // Observe without consuming: Prismal owns all taps and drag gestures.
-                if (controlsEnabled) awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    fun report(x: Float) {
-                        val logical = if (ltr) x / size.width.coerceAtLeast(1) else 1f - x / size.width.coerceAtLeast(1)
-                        pressCallback.value(((logical - 0.70f) / 0.20f).coerceIn(0f, 1f))
-                    }
-                    report(down.position.x)
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            report(change.position.x)
-                        }
-                    } finally {
-                        pressCallback.value(0f)
-                    }
-                }
-            },
+        modifier = modifier.blockTouchThrough().graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) },
     ) {
         val showLabels = (maxWidth - 8.dp) / tabs.size.toFloat() >= 42.dp
         CompositionLocalProvider(LocalConfiguration provides themedConfiguration) {
@@ -105,7 +81,6 @@ internal fun PrismalNavigationTabs(
                 dropletContentTint = accent,
                 pressGlow = if (isLightTheme) 0.7f else 0.25f,
                 renderWithLowOverhead = true,
-                baseSurfaceAlpha = { 1f - sharedSurfaceProgress.coerceIn(0f, 1f) },
             ) {
                 tabs.forEachIndexed { index, destination ->
                     CrescendoGlassBottomTab(

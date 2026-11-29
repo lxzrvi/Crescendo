@@ -76,7 +76,7 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlin.math.roundToInt
 
-private enum class AllSongsMenu { Columns, Sort }
+internal enum class AllSongsMenu { Columns, Sort }
 private data class GlassChoice<T>(val value: T, val label: String)
 private val MenuPillHeight = 40.dp
 private val MenuShape = RoundedCornerShape(20.dp)
@@ -92,8 +92,9 @@ internal fun AllSongsHeading(
     heroInput: HazeInput.Sources,
     pageInput: HazeInput.Sources,
     liveBlur: Boolean,
+    openMenu: AllSongsMenu?,
+    onOpenMenuChange: (AllSongsMenu?) -> Unit,
 ) {
-    var openMenu by remember { mutableStateOf<AllSongsMenu?>(null) }
     val colors = MaterialTheme.colorScheme
     val columnChoices = remember { (2..5).map { GlassChoice(it, "$it columns") } }
     val sortChoices = remember { AllSongsSort.entries.map { GlassChoice(it, it.label) } }
@@ -117,7 +118,8 @@ internal fun AllSongsHeading(
             choices = columnChoices, selected = columns, onSelect = onColumnsChange,
             expanded = openMenu == AllSongsMenu.Columns,
             onExpandedChange = { open ->
-                if (open) openMenu = AllSongsMenu.Columns else if (openMenu == AllSongsMenu.Columns) openMenu = null
+                if (open) onOpenMenuChange(AllSongsMenu.Columns)
+                else if (openMenu == AllSongsMenu.Columns) onOpenMenuChange(null)
             },
             heroInput = heroInput, pageInput = pageInput, liveBlur = liveBlur,
         )
@@ -128,7 +130,8 @@ internal fun AllSongsHeading(
             choices = sortChoices, selected = sort, onSelect = onSortChange,
             expanded = openMenu == AllSongsMenu.Sort,
             onExpandedChange = { open ->
-                if (open) openMenu = AllSongsMenu.Sort else if (openMenu == AllSongsMenu.Sort) openMenu = null
+                if (open) onOpenMenuChange(AllSongsMenu.Sort)
+                else if (openMenu == AllSongsMenu.Sort) onOpenMenuChange(null)
             },
             heroInput = heroInput, pageInput = pageInput, liveBlur = liveBlur,
         )
@@ -216,17 +219,20 @@ private fun <T> GlassDropdown(
             modifier = Modifier.width(triggerWidth).height(MenuPillHeight)
                 .onGloballyPositioned { anchor = it.boundsInWindow(clipBounds = false) },
         ) {
-            if (!popupShowing) {
-                Box(
-                    modifier = Modifier.matchParentSize().glassSurface(heroInput, glass, glassTint, fallback, sheen, liveBlur)
-                        .clickable(role = Role.Button) { onExpandedChange(true) }
-                        .semantics {
-                            contentDescription = description
-                            stateDescription = "$selectedLabel, collapsed"
-                        },
-                    contentAlignment = Alignment.Center,
-                ) { GlassTriggerIcon(icon, triggerValue, opensAbove = false, expanded = false) }
-            }
+            // Never remove the in-page trigger in the opening frame: the popup
+            // is a separate Android window and may attach a frame later. Crossfade
+            // the two instead of swapping them, so neither pill nor icon flashes.
+            Box(
+                modifier = Modifier.matchParentSize()
+                    .graphicsLayer { alpha = (1f - progress * 2f).coerceIn(0f, 1f) }
+                    .glassSurface(heroInput, glass, glassTint, fallback, sheen, liveBlur)
+                    .clickable(enabled = !popupShowing, role = Role.Button) { onExpandedChange(true) }
+                    .semantics {
+                        contentDescription = description
+                        stateDescription = "$selectedLabel, collapsed"
+                    },
+                contentAlignment = Alignment.Center,
+            ) { GlassTriggerIcon(icon, triggerValue, opensAbove = false, expanded = false) }
             if (popupShowing) {
                 Popup(
                     popupPositionProvider = provider,
@@ -241,6 +247,7 @@ private fun <T> GlassDropdown(
                         val origin = if (placement.opensAbove) Alignment.BottomEnd else Alignment.TopEnd
                         Column(
                             Modifier.align(origin).width(animatedWidth).height(animatedHeight)
+                                .graphicsLayer { alpha = (progress * 2f).coerceIn(0f, 1f) }
                                 .glassSurface(pageInput, glass, glassTint, fallback, sheen, liveBlur),
                         ) {
                             if (placement.opensAbove) {

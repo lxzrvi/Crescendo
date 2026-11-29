@@ -1,0 +1,15 @@
+package com.lxzrvi.crescendo.ui.home
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class MiniSwipeMathTest {
+    @Test fun thresholdAndDirectionWorkInBothLayoutDirections() {
+        assertEquals(0, miniSwipeDirection(-35f, 36f, false))
+        assertEquals(1, miniSwipeDirection(-36f, 36f, false))
+        assertEquals(-1, miniSwipeDirection(36f, 36f, false))
+        assertEquals(-1, miniSwipeDirection(-50f, 36f, true))
+        assertEquals(1, miniSwipeDirection(50f, 36f, true))
+        assertEquals(0, miniSwipeDirection(0f, 0f, false))
+    }
+}

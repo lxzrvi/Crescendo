@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -97,7 +98,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal val ContentSidePadding = 20.dp
+internal val ContentSidePadding = 6.dp
 private val DurationAutoSize = TextAutoSize.StepBased(minFontSize = 5.sp, maxFontSize = 10.sp, stepSize = 0.5.sp)
 
 @Composable
@@ -114,6 +115,8 @@ internal fun HomeMusicPage(
     animateHero: Boolean,
     liveBlur: Boolean,
     pageInput: HazeInput.Sources,
+    openAllSongsMenu: AllSongsMenu?,
+    onAllSongsMenuChange: (AllSongsMenu?) -> Unit,
     onSongClick: (Song) -> Unit,
     onShuffle: () -> Unit,
     onVerticalScroll: (Float) -> Unit,
@@ -250,6 +253,7 @@ internal fun HomeMusicPage(
                     onShuffle = onShuffle,
                     onDragStart = carousel::beginDrag,
                     onDragBy = carousel::dragBy,
+                    onTrackDrag = { fraction -> carousel.dragToFraction(fraction, topSongs.size) },
                     onDragEnd = carousel::endDrag,
                     onSwipe = carousel::advance,
                     quickContent = { heroInput ->
@@ -272,7 +276,8 @@ internal fun HomeMusicPage(
                                         quickPages[page].forEach { song ->
                                             SongListRow(song = song, artwork = artwork,
                                                 playing = isPlaying && currentSong?.id == song.id,
-                                                showDuration = true, onClick = { onSongClick(song) })
+                                                showDuration = true, artworkCorner = 7.dp,
+                                                onClick = { onSongClick(song) })
                                         }
                                     }
                                 }
@@ -292,6 +297,7 @@ internal fun HomeMusicPage(
                                     displayPrefs.edit().putString("sort", value.name).apply()
                                 },
                                 heroInput = heroInput, pageInput = pageInput, liveBlur = liveBlur,
+                                openMenu = openAllSongsMenu, onOpenMenuChange = onAllSongsMenuChange,
                             )
                         }
                     },
@@ -413,13 +419,17 @@ private fun SongGridCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val titleHeight = with(density) { 18.sp.toDp() }
-    val artistHeight = with(density) { 16.sp.toDp() }
-    val durationHeight = with(density) { 15.sp.toDp() }
+    val titleHeight = with(density) { 15.sp.toDp() }
+    val artistHeight = with(density) { 14.sp.toDp() }
+    val durationHeight = with(density) { 13.sp.toDp() }
     val duration = formatSongDuration(song.durationMs)
+    val songOptions = LocalSongOptions.current
+    val anchor = remember(song.id) { SongAnchor() }
     Column(
-        modifier = modifier.clickable(role = Role.Button, onClick = onClick)
-            .semantics {
+        modifier = modifier.songAnchor(anchor).combinedClickable(
+            role = Role.Button, onClick = onClick, onLongClickLabel = "Song options",
+            onLongClick = if (songOptions == null) null else { { songOptions.open(song, anchor.bounds) } },
+        ).semantics {
                 contentDescription = listOfNotNull(song.title, song.artist,
                     duration ?: "Duration unavailable", if (playing) "Playing" else null).joinToString(", ")
             },
@@ -475,13 +485,16 @@ internal fun SongListRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showDuration: Boolean = false,
+    artworkCorner: Dp = 10.dp,
     showMore: Boolean = false,
     liked: Boolean = false,
     onFavoriteToggle: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val songOptions = LocalSongOptions.current
+    val anchor = remember(song.id) { SongAnchor() }
     Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 62.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 62.dp).songAnchor(anchor),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -489,7 +502,8 @@ internal fun SongListRow(
                 .weight(1f)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClick = onClick)
+                .combinedClickable(role = Role.Button, onClick = onClick, onLongClickLabel = "Song options",
+                    onLongClick = if (songOptions == null) null else { { songOptions.open(song, anchor.bounds) } })
                 .semantics {
                     contentDescription = listOfNotNull(song.title, song.artist,
                         if (showDuration) formatSongDuration(song.durationMs) else null,
@@ -497,7 +511,7 @@ internal fun SongListRow(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))) {
+            Box(Modifier.size(54.dp).clip(RoundedCornerShape(artworkCorner))) {
                 SongArtwork(song, artwork, Modifier.fillMaxSize(), 54.dp)
             }
             Spacer(Modifier.width(10.dp))
@@ -542,9 +556,10 @@ internal fun SongListRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
-        } else if (showMore) {
-            // Outside the song click target: this placeholder intentionally does nothing.
-            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+        } else if (showMore && songOptions != null) {
+            Box(Modifier.size(42.dp).clip(CircleShape)
+                .clickable(role = Role.Button) { songOptions.open(song, anchor.bounds) }
+                .semantics { contentDescription = "Options for ${song.title}" }, contentAlignment = Alignment.Center) {
                 Icon(
                     painter = painterResource(R.drawable.ic_more_vert),
                     contentDescription = null,

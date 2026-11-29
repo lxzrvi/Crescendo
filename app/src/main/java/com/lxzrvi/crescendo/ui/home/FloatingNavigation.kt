@@ -98,6 +98,8 @@ internal fun FloatingNavigation(
     pageInput: HazeInput.Sources,
     liveBlur: Boolean,
     miniSong: Song?,
+    miniPreviousSong: Song?,
+    miniNextSong: Song?,
     artwork: AlbumArtworkLoader,
     miniPlaying: Boolean,
     miniLoading: Boolean,
@@ -105,8 +107,9 @@ internal fun FloatingNavigation(
     miniProgress: State<Float>,
     miniCollapsed: Boolean,
     onMiniToggle: () -> Unit,
+    onMiniPrevious: () -> Unit,
     onMiniNext: () -> Unit,
-    onMiniExpand: () -> Unit,
+    onMiniOpen: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val isLightTheme = colors.background.luminance() >= 0.5f
@@ -117,9 +120,7 @@ internal fun FloatingNavigation(
     val density = LocalDensity.current
     val keyboard = LocalSoftwareKeyboardController.current
     val searchFocusRequester = remember { FocusRequester() }
-    var navPressProgress by remember { mutableStateOf(0f) }
     val searchInteraction = remember { MutableInteractionSource() }
-    val searchPressed by searchInteraction.collectIsPressedAsState()
 
     // When the preference is off, even Prismal's nested droplet samples an opaque
     // color instead of the page. The old preference therefore remains meaningful.
@@ -151,76 +152,26 @@ internal fun FloatingNavigation(
         animationSpec = tween(440, easing = FastOutSlowInEasing),
         label = "miniPlayerDock",
     )
-    val touchConnection by animateFloatAsState(
-        targetValue = maxOf(navPressProgress, if (searchPressed) 1f else 0f),
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-        label = "liquidTouchConnection",
-    )
-    // Joining, stretching and splitting is synchronized to the capsule morph.
-    val transitionConnection = sin((morph.coerceIn(0f, 1f) * PI).toFloat()).coerceIn(0f, 1f)
-    val connection = maxOf(touchConnection, transitionConnection).coerceIn(0f, 1f)
-
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // Slightly tighter tab spacing and a 4dp inset around the 48dp selector.
-        val edge = ContentSidePadding + 6.dp
+        // A slightly narrower bar leaves breathing room beside Search. As the
+        // player docks, both outer controls shift toward their respective edges.
+        val edge = ContentSidePadding + 8.dp - 6.dp * compact
         val gap = 6.dp
         val barHeight = 56.dp
         val miniSize = 52.dp
         val availableWidth = (maxWidth - edge * 2).coerceAtLeast(barHeight * 2 + gap)
         val miniSpace = if (miniSong != null) (miniSize + gap) * compact else 0.dp
-        val wideWidth = (availableWidth - barHeight - gap - miniSpace).coerceAtLeast(barHeight)
+        val wideWidth = (availableWidth - barHeight - gap - 18.dp - miniSpace).coerceAtLeast(barHeight)
         val navWidth = wideWidth * (1f - morph) + barHeight * morph
         val imeSearch = searching && imeVisible
-        // The return-to-tab capsule remains below the keyboard. Only reserve the player's
-        // circle to the left of the floating Search capsule above the keyboard.
-        val searchWidth = (availableWidth - (if (imeSearch) 0.dp else navWidth + gap) - miniSpace)
+        // Search stays circular at rest; it expands only while entering Search.
+        val expandedSearchWidth = (availableWidth - (if (imeSearch) 0.dp else navWidth + gap) - miniSpace)
             .coerceAtLeast(barHeight)
+        val searchWidth = barHeight + (expandedSearchWidth - barHeight) * morph
         val searchImeModifier = if (imeSearch) Modifier.imePadding() else Modifier
         val tabsAlpha = (1f - morph).coerceIn(0f, 1f)
         val returnAlpha = morph.coerceIn(0f, 1f)
         val controlsEnabled = !searching && morph < 0.25f
-
-        // Glasmio's contact idea: one sampled material owns both contours, so
-        // there is no bright seam through the neck. The compact mini-player is
-        // a separate control, so retain the previous bridge while it docks.
-        val sharedConnection = if (searching && imeVisible) 0f else connection *
-            (if (miniSong == null) 1f else (1f - compact * 2f).coerceIn(0f, 1f))
-        val legacyConnection = if (searching && imeVisible) 0f else (connection - sharedConnection).coerceAtLeast(0f)
-        if (sharedConnection > 0.001f) {
-            val pad = 12.dp
-            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-            val padPx = with(density) { pad.toPx() }
-            val widthPx = with(density) { availableWidth.toPx() }
-            val navPx = with(density) { navWidth.toPx() }
-            val searchPx = with(density) { searchWidth.toPx() }
-            val heightPx = with(density) { barHeight.toPx() }
-            val joinPx = with(density) { 38.dp.toPx() } * sharedConnection
-            val shape = remember(padPx, widthPx, navPx, searchPx, heightPx, joinPx, rtl) {
-                val navCenter = if (rtl) padPx + widthPx - navPx / 2f else padPx + navPx / 2f
-                val searchCenter = if (rtl) padPx + searchPx / 2f else padPx + widthPx - searchPx / 2f
-                GooShape(listOf(
-                    GooPrimitive(navCenter, padPx + heightPx / 2f, navPx / 2f, heightPx / 2f, heightPx / 2f, 0f),
-                    GooPrimitive(searchCenter, padPx + heightPx / 2f, searchPx / 2f, heightPx / 2f, heightPx / 2f, joinPx),
-                ), with(density) { 2.5.dp.toPx() })
-            }
-            Box(
-                Modifier.align(Alignment.BottomStart).navigationBarsPadding()
-                    .padding(start = edge - pad, bottom = 14.dp - pad)
-                    .width(availableWidth + pad * 2).height(barHeight + pad * 2)
-                    .graphicsLayer { alpha = sharedConnection }
-                    .navigationUnionSurface(backdrop, density, isLightTheme, shape),
-            )
-        }
-        if (legacyConnection > 0.001f) {
-            val overlap = 16.dp
-            Box(
-                modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
-                    .padding(start = edge + navWidth - overlap, bottom = 14.dp)
-                    .width(gap + miniSpace + overlap * 2).height(barHeight)
-                    .graphicsLayer { alpha = legacyConnection }
-                    .liquidBridge(backdrop, density, isLightTheme, connection),
-            )
-        }
 
         PrismalNavigationTabs(
             tabs = navTabs,
@@ -230,8 +181,6 @@ internal fun FloatingNavigation(
             isLightTheme = isLightTheme,
             controlsEnabled = controlsEnabled,
             alpha = tabsAlpha,
-            sharedSurfaceProgress = sharedConnection,
-            onPressProgress = { navPressProgress = it },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
@@ -255,8 +204,7 @@ internal fun FloatingNavigation(
                     .semantics { contentDescription = "Return to ${previousTab.label}" },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - sharedConnection }
-                    .prismalNavigationSurface(backdrop, density, isLightTheme, connection))
+                Box(Modifier.matchParentSize().prismalNavigationSurface(backdrop, density, isLightTheme))
                 Icon(
                     painter = painterResource(previousTab.icon),
                     contentDescription = null,
@@ -273,7 +221,7 @@ internal fun FloatingNavigation(
             val miniBottom = (barHeight + 24.dp) * (1f - compact) +
                 (14.dp + (barHeight - miniSize) / 2) * compact
             MiniPlayer(
-                song = miniSong,
+                song = miniSong, previousSong = miniPreviousSong, nextSong = miniNextSong,
                 artwork = artwork,
                 playing = miniPlaying,
                 loading = miniLoading,
@@ -281,8 +229,9 @@ internal fun FloatingNavigation(
                 progress = miniProgress,
                 compact = compact,
                 onToggle = onMiniToggle,
+                onPrevious = onMiniPrevious,
                 onNext = onMiniNext,
-                onExpand = onMiniExpand,
+                onOpen = onMiniOpen,
                 pageBackdrop = pageBackdrop,
                 pageInput = pageInput,
                 liveBlur = liveBlur,
@@ -301,11 +250,11 @@ internal fun FloatingNavigation(
                 .background(if (isLightTheme) Color(0xFFFAFAFA).copy(alpha = 0.4f) else Color(0xFF121212).copy(alpha = 0.4f))
                 .border(
                     0.5.dp,
-                    (if (isLightTheme) Color.Black else Color.White).copy(alpha = 0.16f * (1f - connection * 0.75f)),
+                    (if (isLightTheme) Color.Black else Color.White).copy(alpha = 0.16f),
                     PrismalCapsule(),
                 )
         } else {
-            Modifier.prismalNavigationSurface(backdrop, density, isLightTheme, connection).clip(PrismalCapsule())
+            Modifier.prismalNavigationSurface(backdrop, density, isLightTheme).clip(PrismalCapsule())
         }
         Box(
             modifier = Modifier
@@ -318,7 +267,7 @@ internal fun FloatingNavigation(
                 .blockTouchThrough(),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - sharedConnection }.then(searchSurface))
+            Box(Modifier.matchParentSize().then(searchSurface))
             val searchIconAlpha = (1f - morph * 1.4f).coerceIn(0f, 1f)
             if (searchIconAlpha > 0f) {
                 Box(
@@ -361,45 +310,14 @@ internal fun FloatingNavigation(
     }
 }
 
-/** A single live-sampled surface for the joined navigation and Search capsules. */
-private fun Modifier.navigationUnionSurface(
-    backdrop: PrismalBackdrop,
-    density: Density,
-    isLightTheme: Boolean,
-    shape: GooShape,
-): Modifier = drawPlainPrismalGlass(
-    backdrop = backdrop,
-    shape = { shape },
-    effects = {
-        applyPrismalGlassEffects(
-            density = density, adaptiveLuminance = false, luminance = 0.5f,
-            blurRadiusPx = with(density) { 10.dp.toPx() },
-            refractionHeightPx = 0f, refractionAmountPx = 0f,
-        )
-    },
-    onDrawSurface = {
-        drawRect(if (isLightTheme) Color(0xFFFAFAFA).copy(alpha = 0.4f)
-            else Color(0xFF121212).copy(alpha = 0.4f))
-    },
-    onDrawFront = {
-        val outline = shape.createOutline(size, layoutDirection, density) as? Outline.Generic
-        if (outline != null) drawPath(outline.path,
-            if (isLightTheme) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.24f),
-            style = Stroke(width = with(density) { 0.7.dp.toPx() }))
-    },
-)
-
 /** The same base capsule material used by Prismal's tab bar, for the separate Search control. */
 private fun Modifier.prismalNavigationSurface(
     backdrop: PrismalBackdrop,
     density: Density,
     isLightTheme: Boolean,
-    connection: Float,
 ): Modifier = drawPrismalGlass(
     backdrop = backdrop,
     shape = { PrismalCapsule() },
-    specular = { PrismalSpecular.Default.copy(alpha = 1f - connection * 0.75f) },
-    depthShadow = { PrismalDepthShadow.Default.copy(alpha = 1f - connection * 0.85f) },
     effects = {
         applyPrismalGlassEffects(
             density = density,
@@ -418,73 +336,6 @@ private fun Modifier.prismalNavigationSurface(
         )
     },
 )
-
-/** The gap is filled by a continuously curved, live-sampled liquid neck. */
-private fun Modifier.liquidBridge(
-    backdrop: PrismalBackdrop,
-    density: Density,
-    isLightTheme: Boolean,
-    connection: Float,
-): Modifier = drawPlainPrismalGlass(
-    backdrop = backdrop,
-    shape = { LiquidBridgeShape(connection) },
-    effects = {
-        // A generic curved shape cannot use Prismal's rounded-rect lens, but can
-        // sample and blur the same page pixels as its two neighboring capsules.
-        applyPrismalGlassEffects(
-            density = density,
-            adaptiveLuminance = false,
-            luminance = 0.5f,
-            blurRadiusPx = with(density) { 6.dp.toPx() },
-            refractionHeightPx = 0f,
-            refractionAmountPx = 0f,
-        )
-    },
-    onDrawSurface = {
-        drawRect(
-            if (isLightTheme) Color(0xFFFAFAFA).copy(alpha = 0.4f)
-            else Color(0xFF121212).copy(alpha = 0.4f),
-        )
-    },
-    onDrawFront = {
-        drawPath(
-            path = LiquidBridgeShape(connection).path(size, density),
-            color = if (isLightTheme) Color.Black.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.28f),
-            style = Stroke(width = with(density) { 1.dp.toPx() }),
-        )
-    },
-)
-
-private data class LiquidBridgeShape(val connection: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
-        Outline.Generic(path(size, density))
-
-    fun path(size: Size, density: Density): Path {
-        val width = size.width
-        val height = size.height
-        val radius = height / 2f
-        val overlap = with(density) { 16.dp.toPx() }.coerceAtMost(width / 2f)
-        val circleX = (radius - overlap).coerceAtLeast(0f)
-        val circleY = sqrt((radius * radius - circleX * circleX).coerceAtLeast(0f))
-        val edgeY = radius - circleY
-        val tangent = if (circleY > 0f) circleX / circleY else 0f
-        val lead = overlap * 0.24f
-        val midX = width / 2f
-        val halfNeck = radius * (0.04f + 0.57f * connection.coerceIn(0f, 1f))
-        val topMiddle = radius - halfNeck
-        val bottomMiddle = radius + halfNeck
-        val path = Path().apply {
-            moveTo(0f, edgeY)
-            cubicTo(lead, edgeY + lead * tangent, midX * 0.55f, topMiddle, midX, topMiddle)
-            cubicTo(midX + midX * 0.45f, topMiddle, width - lead, edgeY + lead * tangent, width, edgeY)
-            lineTo(width, height - edgeY)
-            cubicTo(width - lead, height - edgeY - lead * tangent, midX + midX * 0.45f, bottomMiddle, midX, bottomMiddle)
-            cubicTo(midX * 0.55f, bottomMiddle, lead, height - edgeY - lead * tangent, 0f, height - edgeY)
-            close()
-        }
-        return path
-    }
-}
 
 @Composable
 private fun SearchInput(

@@ -4,6 +4,7 @@ package com.lxzrvi.crescendo.ui.home
 
 import android.app.Activity
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
@@ -11,12 +12,17 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -30,6 +36,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -42,6 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +87,7 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 internal const val PAGE_SOURCE_KEY = "page"
+private const val PLAYER_SOURCE_KEY = "now-playing"
 
 // Scroll deltas are transient gesture bookkeeping, not UI state.
 private class HomeScrollDistance(var down: Float = 0f, var up: Float = 0f)
@@ -136,6 +147,10 @@ private fun HomeScreenContent(
     var query by rememberSaveable { mutableStateOf("") }
     var libraryCategory by rememberSaveable { mutableStateOf<CollectionKind?>(null) }
     var showProfile by rememberSaveable { mutableStateOf(false) }
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var allSongsMenu by remember { mutableStateOf<AllSongsMenu?>(null) }
+    val songOptions = remember { SongOptionsController() }
+    val songActions = remember { SongActionsController() }
     val profilePrefs = remember(context) { context.getSharedPreferences("profile", android.content.Context.MODE_PRIVATE) }
     var profileName by remember(profilePrefs) {
         mutableStateOf(profilePrefs.getString("name", "Alex")?.trim().orEmpty().ifBlank { "Alex" })
@@ -173,6 +188,15 @@ private fun HomeScreenContent(
         recommendationPrefs.getString("featured_first", null) to recommendationPrefs.getString("quick_first", null)
     }
     val sessionSongs = (library as? MusicLibraryState.Ready)?.songs.orEmpty()
+    LaunchedEffect(library) {
+        if (library is MusicLibraryState.Ready) playback.updateLibrary(library.songs)
+    }
+    LaunchedEffect(currentSong?.id) {
+        if (currentSong == null) showNowPlaying = false
+    }
+    LaunchedEffect(destination) {
+        if (destination != Destination.Home) allSongsMenu = null
+    }
     val featuredSongs = remember(sessionSongs, sessionSeed, previousFirst.first) {
         shuffleForSession(sessionSongs, sessionSeed, previousFirst.first) { it.id }.take(HERO_MAX_CARDS)
     }
@@ -235,6 +259,10 @@ private fun HomeScreenContent(
     val hazeState = rememberHazeState()
     val pageInput = remember(hazeState) {
         HazeInput.Sources(state = hazeState, selection = HazeSourceSelection.All.where { it.key == PAGE_SOURCE_KEY })
+    }
+    val optionsInput = remember(hazeState, showNowPlaying) {
+        val key = if (showNowPlaying) PLAYER_SOURCE_KEY else PAGE_SOURCE_KEY
+        HazeInput.Sources(state = hazeState, selection = HazeSourceSelection.All.where { it.key == key })
     }
     val pageBackdrop = rememberPrismalGlassLayer()
     val wallpaperBackdrop = rememberPrismalGlassLayer()
@@ -309,6 +337,20 @@ private fun HomeScreenContent(
         }
     }
 
+    BackHandler(enabled = showNowPlaying) { showNowPlaying = false }
+    val backgroundBlur by animateDpAsState(
+        targetValue = if (showProfile || allSongsMenu != null || (songOptions.visible && !showNowPlaying)) 3.dp else 0.dp,
+        animationSpec = tween(220), label = "menuBackgroundBlur",
+    )
+    val playerBlur by animateDpAsState(
+        targetValue = if (songOptions.visible && showNowPlaying) 3.dp else 0.dp,
+        animationSpec = tween(220), label = "playerMenuBackgroundBlur",
+    )
+    val allSongsScrim by animateFloatAsState(
+        targetValue = if (allSongsMenu != null) 0.24f else 0f,
+        animationSpec = tween(220), label = "allSongsScrim",
+    )
+
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInset = if (destination == Destination.Search) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
     val pageBottomPadding = maxOf(bottomInset, imeInset) + when {
@@ -317,13 +359,16 @@ private fun HomeScreenContent(
         else -> 108.dp
     }
 
+    CompositionLocalProvider(LocalSongOptions provides songOptions) {
     Box(modifier = modifier.fillMaxSize().background(colors.background)) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             alpha = homeReveal
             translationY = (1f - homeReveal) * 8.dp.toPx()
         }) {
             Box(Modifier.fillMaxSize()
-                .then(if (showProfile) Modifier.clearAndSetSemantics { } else Modifier)) {
+                .then(if (backgroundBlur > 0.dp) Modifier.blur(backgroundBlur) else Modifier)
+                .then(if (showProfile || allSongsMenu != null || songOptions.visible || showNowPlaying)
+                    Modifier.clearAndSetSemantics { } else Modifier)) {
                 Box(
                     modifier = Modifier.fillMaxSize()
                         .then(if (appearance.liveBlur) Modifier.hazeSource(state = hazeState, zIndex = 0f, key = PAGE_SOURCE_KEY) else Modifier)
@@ -357,7 +402,8 @@ private fun HomeScreenContent(
                                 profileName = profileName, greetingSeed = sessionSeed, artwork = artwork,
                                 currentSong = currentSong, isPlaying = playback.isPlaying,
                                 shuffleEnabled = playback.shuffleEnabled, animateHero = appearance.animateHero, liveBlur = appearance.liveBlur,
-                                pageInput = pageInput, onSongClick = playback::select,
+                                pageInput = pageInput, openAllSongsMenu = allSongsMenu,
+                                onAllSongsMenuChange = { allSongsMenu = it }, onSongClick = playback::select,
                                 onShuffle = { playback.toggleShuffle((library as? MusicLibraryState.Ready)?.songs.orEmpty()) },
                                 onVerticalScroll = ::onHomeScroll,
                                 listState = homeState, quickState = quickState,
@@ -393,13 +439,17 @@ private fun HomeScreenContent(
                     onOpenSearch = { if (destination != Destination.Search) { previousTab = destination; destination = Destination.Search } },
                     onReturnToTab = { closeSearch() }, onSearchDone = { keyboard?.hide() },
                     imeVisible = imeVisible, pageBackdrop = pageBackdrop, pageInput = pageInput, liveBlur = appearance.liveBlur,
-                    miniSong = currentSong, artwork = artwork, miniPlaying = playback.isPlaying,
+                    miniSong = currentSong, miniPreviousSong = playback.peekPrevious(sessionSongs),
+                    miniNextSong = playback.peekNext(sessionSongs), artwork = artwork, miniPlaying = playback.isPlaying,
                     miniLoading = playback.isLoading, miniError = playback.errorMessage, miniProgress = progress,
                     miniCollapsed = miniCollapsed, onMiniToggle = playback::toggle,
-                    onMiniNext = { playback.next((library as? MusicLibraryState.Ready)?.songs.orEmpty()) },
-                    onMiniExpand = {
+                    onMiniPrevious = { playback.previous(sessionSongs) },
+                    onMiniNext = { playback.next(sessionSongs) },
+                    onMiniOpen = {
                         if (destination == Destination.Search && imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
-                        miniDocked = false; scrollDistance.down = 0f; scrollDistance.up = 0f
+                        allSongsMenu = null
+                        showProfile = false
+                        showNowPlaying = true
                     },
                 )
             }
@@ -415,10 +465,56 @@ private fun HomeScreenContent(
                 pageInput = pageInput, liveBlur = appearance.liveBlur,
                 onSettings = { previousTab = Destination.Settings; destination = Destination.Settings },
             )
+            if (allSongsScrim > 0.001f) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = allSongsScrim))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+                        enabled = allSongsMenu != null) { allSongsMenu = null })
+            }
         }
+        AnimatedVisibility(
+            visible = showNowPlaying && currentSong != null,
+            enter = fadeIn(tween(280)) + slideInVertically(tween(460, easing = FastOutSlowInEasing)) { it / 4 },
+            exit = fadeOut(tween(260)) + slideOutVertically(tween(360, easing = FastOutSlowInEasing)) { it / 5 },
+        ) {
+            // Retain the last song through the exit animation; deleting the
+            // current song closes the player after Android confirms deletion.
+            currentSong?.let { song ->
+                NowPlayingScreen(
+                    song = song, artwork = artwork, playback = playback, songs = sessionSongs,
+                    liked = song.historyKey in liked, onLike = { liked = history.toggleLiked(song) },
+                    onDismiss = { showNowPlaying = false },
+                    modifier = Modifier.fillMaxSize()
+                        .then(if (playerBlur > 0.dp) Modifier.blur(playerBlur) else Modifier)
+                        .then(if (appearance.liveBlur) Modifier.hazeSource(state = hazeState, zIndex = 1f,
+                            key = PLAYER_SOURCE_KEY) else Modifier)
+                        .then(if (songOptions.visible) Modifier.clearAndSetSemantics { } else Modifier),
+                )
+            }
+        }
+        SongOptionsHost(
+            controller = songOptions, liked = liked, input = optionsInput, liveBlur = appearance.liveBlur,
+            darkSurface = showNowPlaying || colors.background.luminance() < 0.5f,
+            onLike = { liked = history.toggleLiked(it) },
+            onShare = { song -> shareLocalSong(context, song) { songActions.error = it } },
+            onDelete = { songActions.deleteCandidate = it },
+            onPlayNext = { song ->
+                playback.playNext(song)
+                Toast.makeText(context, "${song.title} will play next", Toast.LENGTH_SHORT).show()
+            },
+            onDetails = { songActions.detailsSong = it },
+            onFindArtist = { song ->
+                showNowPlaying = false
+                keyboard?.hide(); focusManager.clearFocus(force = true)
+                if (destination != Destination.Search) previousTab = destination
+                query = song.artist.take(120)
+                destination = Destination.Search
+            },
+        )
+        SongActionDialogs(controller = songActions, onDeleted = { song -> playback.removeDeletedSong(song.id) })
         AnimatedVisibility(visible = !startupReady,
             enter = fadeIn(tween(220)), exit = fadeOut(tween(650, easing = FastOutSlowInEasing))) {
             StartupLoadingScreen()
         }
+    }
     }
 }

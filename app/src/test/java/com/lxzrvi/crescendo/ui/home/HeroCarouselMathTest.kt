@@ -37,4 +37,14 @@ class HeroCarouselMathTest {
             carouselCardMotion(0, 5.8f, 6).angleRadians, 0.0001f)
         assertEquals(1f, carouselCardMotion(0, 0f, 1).alpha, 0.0001f)
     }
+
+    @Test
+    fun smallLibrariesKeepBothTurningCoversVisibleAndHideTheRearSeam() {
+        for (count in 2..4) {
+            assertTrue(carouselCardMotion(0, 0.5f, count).alpha > 0.75f)
+            assertTrue(carouselCardMotion(1, 0.5f, count).alpha > 0.75f)
+        }
+        assertEquals(0f, carouselCardMotion(3, 0.001f, 6).alpha, 0.0001f)
+        assertEquals(0f, carouselCardMotion(3, -0.001f, 6).alpha, 0.0001f)
+    }
 }

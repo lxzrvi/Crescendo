@@ -36,6 +36,14 @@ internal class HeroCarouselState(private val scope: CoroutineScope) {
         if (dragging) dragPosition += slots
     }
 
+    /** Map the glass track to the nearest unwrapped cylinder turn. */
+    fun dragToFraction(fraction: Float, count: Int) {
+        if (!dragging || count <= 1) return
+        val desired = fraction.coerceIn(0f, 1f) * count - 0.5f
+        val turns = ((dragPosition - desired) / count).roundToInt()
+        dragPosition = desired + turns * count
+    }
+
     fun endDrag() {
         if (!dragging) return
         val released = dragPosition

@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+)
 
 package com.lxzrvi.crescendo.ui.home
 
@@ -14,7 +17,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.drawWithCache
@@ -58,6 +65,8 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
@@ -65,6 +74,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -77,6 +87,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
@@ -99,6 +110,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private const val HERO_SOURCE_KEY = "hero-scene"
@@ -125,6 +137,7 @@ internal fun HomeHero(
     onShuffle: () -> Unit,
     onDragStart: () -> Unit,
     onDragBy: (Float) -> Unit,
+    onTrackDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
     onSwipe: (Int) -> Unit,
     quickContent: @Composable (HazeInput.Sources) -> Unit,
@@ -200,14 +213,16 @@ internal fun HomeHero(
         choices[Random(greetingSeed xor hour.toLong()).nextInt(choices.size)]
     }
     val displayedSong = cover?.song
+    val songOptions = LocalSongOptions.current
+    val coverAnchor = remember { SongAnchor() }
     val playing = isPlaying && displayedSong?.id == currentSong?.id
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // A little larger and higher, with the right side bleeding to the screen edge.
+        // Leave a small breathing space at the right of the featured cover.
         val coverSize = (maxWidth * 0.54f).coerceIn(148.dp, 242.dp)
         val textWidth = (maxWidth - coverSize - ContentSidePadding * 2 - 4.dp).coerceAtLeast(100.dp)
         val playWidth = (textWidth - 50.dp).coerceIn(68.dp, 112.dp)
-        val heroHeight = status + maxOf(330.dp, coverSize + 138.dp)
+        val heroHeight = status + maxOf(350.dp, coverSize + 158.dp)
         Box(Modifier.fillMaxWidth()) {
             // The single source captures the blurred color field and the six real
             // covers, but never the buttons that sample it.
@@ -221,8 +236,15 @@ internal fun HomeHero(
                 val coverPx = with(density) { coverSize.toPx() }.coerceAtLeast(1f)
                 Box(
                     Modifier.align(Alignment.TopEnd)
-                        .padding(top = status + 112.dp)
+                        .padding(top = status + 112.dp, end = 8.dp)
                         .size(coverSize)
+                        .songAnchor(coverAnchor)
+                        .combinedClickable(
+                            role = Role.Button, onClickLabel = "Play featured song", onLongClickLabel = "Song options",
+                            onClick = { song?.let(onPlay) },
+                            onLongClick = if (songOptions == null || song == null) null
+                                else { { songOptions.open(song, coverAnchor.bounds) } },
+                        )
                         .semantics {
                             contentDescription = displayedSong?.let {
                                 "Featured cover: ${it.title}" + if (canSwipe) ". Swipe to change." else ""
@@ -238,7 +260,8 @@ internal fun HomeHero(
                                 onHorizontalDrag = { change, amount ->
                                     if (canSwipe) {
                                         val direction = if (rtl) 1f else -1f
-                                        latestDragBy(direction * amount / coverPx)
+                                        // A short, natural finger swipe can reach the next slot.
+                                        latestDragBy(direction * amount / (coverPx * 0.40f))
                                         change.consume()
                                     }
                                 },
@@ -300,6 +323,17 @@ internal fun HomeHero(
                             }
                         }
                     }
+                    if (songs.isNotEmpty()) {
+                        HeroProgressPill(
+                            count = songs.size, position = carouselPosition, input = heroInput,
+                            style = buttonBlurStyle, liveBlur = liveBlur, rtl = rtl,
+                            onDragStart = onDragStart, onTrackDrag = onTrackDrag, onDragEnd = onDragEnd,
+                            onSwipe = onSwipe,
+                            modifier = Modifier.align(Alignment.TopEnd)
+                                .padding(top = status + 116.dp + coverSize, end = 8.dp)
+                                .width(coverSize + 12.dp).height(30.dp),
+                        )
+                    }
                     if (displayedSong != null) {
                         Row(
                             Modifier.align(Alignment.TopStart)
@@ -355,10 +389,9 @@ private fun HeroCylinder(
     songs.forEachIndexed { index, song ->
         key(song.id) {
             // zIndex follows depth so a rear card can never paint over the front.
-            val depth = carouselCardMotion(index, position.value, count).depth
+            val motion = carouselCardMotion(index, position.value, count)
             Box(
-                Modifier.fillMaxSize().zIndex(depth).graphicsLayer {
-                    val motion = carouselCardMotion(index, position.value, count)
+                Modifier.fillMaxSize().zIndex(motion.depth).graphicsLayer {
                     val mirror = if (rtl) -1f else 1f
                     translationX = sin(motion.angleRadians) * radius * mirror
                     rotationY = -motion.angleRadians * 180f / PI.toFloat() * mirror
@@ -368,12 +401,82 @@ private fun HeroCylinder(
                     scaleY = scale
                     alpha = motion.alpha
                     val blurPx = with(density) { 9.dp.toPx() } * (1f - motion.depth)
-                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f)
-                        BlurEffect(blurPx, blurPx, TileMode.Decal) else null
+                    // Keep the effect present throughout the turn; toggling it at a
+                    // threshold can briefly flash a sharp side card.
+                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                        BlurEffect(blurPx.coerceAtLeast(0.01f), blurPx.coerceAtLeast(0.01f), TileMode.Decal) else null
                     shape = roundedCard
                     clip = true
                 },
             ) { SongArtwork(song, artwork, Modifier.fillMaxSize(), coverSize) }
+        }
+    }
+}
+
+/** A source-blurred, borderless pill; dragging or tapping it seeks the carousel. */
+@Composable
+private fun HeroProgressPill(
+    count: Int,
+    position: State<Float>,
+    input: HazeInput.Sources,
+    style: HazeBlurStyle,
+    liveBlur: Boolean,
+    rtl: Boolean,
+    onDragStart: () -> Unit,
+    onTrackDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onSwipe: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val latestStart by rememberUpdatedState(onDragStart)
+    val latestDrag by rememberUpdatedState(onTrackDrag)
+    val latestEnd by rememberUpdatedState(onDragEnd)
+    val foreground = MaterialTheme.colorScheme.onBackground
+    BoxWithConstraints(
+        modifier = modifier.semantics {
+            contentDescription = "Featured songs progress, drag to change"
+            if (count > 1) customActions = listOf(
+                CustomAccessibilityAction("Next featured song") { onSwipe(1); true },
+                CustomAccessibilityAction("Previous featured song") { onSwipe(-1); true },
+            )
+        }.pointerInput(count, rtl) {
+            if (count > 1) awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                latestStart()
+                fun seek(x: Float) {
+                    val fraction = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    latestDrag(if (rtl) 1f - fraction else fraction)
+                }
+                seek(down.position.x)
+                down.consume()
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.changedToUpIgnoreConsumed()) break
+                        seek(change.position.x)
+                        change.consume()
+                    }
+                } finally { latestEnd() }
+            }
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        val density = LocalDensity.current
+        val trackWidthPx = with(density) { maxWidth.toPx() }
+        val thumbWidth = maxWidth / count.coerceAtLeast(1).toFloat() * 0.68f
+        val thumbPx = with(density) { thumbWidth.toPx() }
+        Box(Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(50))
+            .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
+                performanceMode = HazePerformanceMode.Balanced) else Modifier)
+            .background(foreground.copy(alpha = 0.15f)).clipToBounds()) {
+            val wrapped = ((position.value % count + count) % count + 0.5f) / count
+            val center = if (rtl) 1f - wrapped else wrapped
+            // Copies at both edges let the indicator wrap without a flash.
+            listOf(-1f, 0f, 1f).forEach { shift ->
+                Box(Modifier.width(thumbWidth).fillMaxSize().graphicsLayer {
+                    translationX = (center + shift) * trackWidthPx - thumbPx / 2f
+                }.clip(RoundedCornerShape(50)).background(foreground.copy(alpha = 0.58f)))
+            }
         }
     }
 }
@@ -455,35 +558,24 @@ private fun Modifier.ambientCoverGlow(
     phase: State<Float>,
 ): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithCache {
-        // The bottom varies smoothly across the width instead of ending at one
-        // horizontal line. Every strip still reaches zero before the next item.
-        val strips = 48
-        val stripWidth = size.width / strips
-        val masks = List(strips) { index ->
-            val x = (index + 0.5f) / strips
-            val end = (0.91f + 0.045f * sin(x * 2f * PI.toFloat() + 0.7f) +
-                0.022f * sin(x * 4f * PI.toFloat() - 0.3f)).coerceIn(0.80f, 0.98f)
-            val start = (end - 0.35f).coerceAtLeast(0.38f)
-            Brush.verticalGradient(
-                0f to Color.Black,
-                start to Color.Black,
-                (start + (end - start) * 0.48f) to Color.Black.copy(alpha = 0.74f),
-                (start + (end - start) * 0.78f) to Color.Black.copy(alpha = 0.18f),
-                end to Color.Transparent,
-                1f to Color.Transparent,
-                endY = size.height.coerceAtLeast(1f),
-            )
+        // One continuous alpha bitmap avoids the seams caused by tiled strips.
+        val maskWidth = 128
+        val maskHeight = 256
+        val pixels = IntArray(maskWidth * maskHeight) { index ->
+            val x = (index % maskWidth).toFloat() / (maskWidth - 1)
+            val y = (index / maskWidth).toFloat() / (maskHeight - 1)
+            val alpha = (heroBackdropAlpha(x, y) * 255f).roundToInt().coerceIn(0, 255)
+            (alpha shl 24) or 0x00ffffff
         }
+        val mask = Bitmap.createBitmap(pixels, maskWidth, maskHeight, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val destination = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
         onDrawWithContent {
             drawContent()
-            masks.forEachIndexed { index, mask ->
-                drawRect(mask, topLeft = Offset(index * stripWidth, 0f),
-                    size = Size(if (index == strips - 1) size.width - index * stripWidth else stripWidth, size.height),
-                    blendMode = BlendMode.DstIn)
-            }
+            drawImage(mask, dstSize = destination, blendMode = BlendMode.DstIn, filterQuality = FilterQuality.Low)
         }
     }
-    .blur(52.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    // Clamp source edges instead of blurring toward transparency at screen edges.
+    .blur(52.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
     .drawWithCache {
         val colors = listOf(main.value, second.value, third.value, fourth.value, fifth.value, lower.value)
         val base = Brush.linearGradient(

@@ -159,7 +159,7 @@ internal fun ProfileMenu(
     val editProgress = edit.value
     val settingsProgress = settings.value
     val feedbackProgress = feedback.value
-    val shape = remember(avatarProgress, editProgress, settingsProgress, feedbackProgress, rtl, density) {
+    val shape = remember(avatarProgress, editProgress, settingsProgress, rtl, density) {
         val unit = density.density
         val anchorX = (if (rtl) 34f else 116f) * unit
         val anchorY = 34f * unit
@@ -175,7 +175,7 @@ internal fun ProfileMenu(
         }
         node(editProgress, PROFILE_STEP_DP, 0f)
         node(settingsProgress, PROFILE_STEP_DP, PROFILE_STEP_DP)
-        node(feedbackProgress, 0f, PROFILE_STEP_DP)
+        // Feedback has its own glass circle, deliberately not joined to the avatar.
         GooShape(nodes, 2.2f * unit)
     }
 
@@ -205,7 +205,12 @@ internal fun ProfileMenu(
                 onExpandedChange(false)
                 onSettings()
             }
-            ProfileAction("Feedback", R.drawable.ic_feedback, feedbackProgress, 0f, PROFILE_STEP_DP, expanded) {
+            val feedbackSurface = Modifier.clip(CircleShape)
+                .then(if (liveBlur) Modifier.hazeBlur(input = pageInput, style = style,
+                    performanceMode = HazePerformanceMode.Balanced) else Modifier)
+                .background(if (liveBlur) tint else fallback).background(sheen)
+            ProfileAction("Feedback", R.drawable.ic_feedback, feedbackProgress, 0f, PROFILE_STEP_DP,
+                expanded, surface = feedbackSurface) {
                 onExpandedChange(false)
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/lxzrvi/Crescendo/issues/new")))
@@ -213,21 +218,24 @@ internal fun ProfileMenu(
                     error = "No browser is available. Visit github.com/lxzrvi/Crescendo/issues to share feedback."
                 }
             }
-            Box(
-                modifier = Modifier.align(Alignment.TopEnd).size(68.dp).clip(CircleShape)
-                    .clickable(role = Role.Button) { onExpandedChange(!expanded) }
-                    .semantics {
-                        contentDescription = "Profile, $profileName"
-                        stateDescription = if (expanded) "Menu open" else "Menu closed"
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (photo != null) {
-                    Image(bitmap = photo!!.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(34.dp).clip(CircleShape))
-                } else {
-                    Icon(painterResource(R.drawable.ic_profile_filled), contentDescription = null,
-                        tint = if (dark) Color.White else Color.Black, modifier = Modifier.size(28.dp))
+            Box(Modifier.align(Alignment.TopEnd).size(68.dp), contentAlignment = Alignment.Center) {
+                val bubbleSize = (48f + 4f * avatarProgress.coerceIn(0f, 1f)).dp
+                Box(
+                    Modifier.size(bubbleSize).clip(CircleShape)
+                        .clickable(role = Role.Button) { onExpandedChange(!expanded) }
+                        .semantics {
+                            contentDescription = "Profile, $profileName"
+                            stateDescription = if (expanded) "Menu open" else "Menu closed"
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (photo != null) {
+                        Image(bitmap = photo!!.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(bubbleSize - 4.dp).clip(CircleShape))
+                    } else {
+                        Icon(painterResource(R.drawable.ic_profile_filled), contentDescription = null,
+                            tint = if (dark) Color.White else Color.Black, modifier = Modifier.size(28.dp))
+                    }
                 }
             }
         }
@@ -281,6 +289,7 @@ private fun BoxScope.ProfileAction(
     targetX: Float,
     targetY: Float,
     expanded: Boolean,
+    surface: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val reveal = ((progress - 0.16f) / 0.55f).coerceIn(0f, 1f)
@@ -296,11 +305,14 @@ private fun BoxScope.ProfileAction(
             val scale = 0.38f + 0.62f * progress.coerceIn(0f, 1.12f)
             scaleX = scale; scaleY = scale
             alpha = reveal
-        }.clip(CircleShape)
-            .clickable(enabled = expanded && progress > 0.70f, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
+        },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = foreground, modifier = Modifier.size(26.dp))
+        // Clip the actual 50dp visible lobe, not the much larger travel box.
+        Box(Modifier.size(50.dp).clip(CircleShape).then(surface)
+            .clickable(enabled = expanded && progress > 0.70f, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), contentDescription = null, tint = foreground, modifier = Modifier.size(26.dp))
+        }
     }
 }

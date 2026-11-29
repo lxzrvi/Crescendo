@@ -2,11 +2,14 @@ package com.lxzrvi.crescendo.ui.home
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,10 +30,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -42,13 +53,19 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
@@ -65,11 +82,16 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlin.math.roundToInt
+import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** A slimmer live-glass player morphs into a circular artwork bubble while scrolling. */
 @Composable
 internal fun MiniPlayer(
     song: Song,
+    previousSong: Song?,
+    nextSong: Song?,
     artwork: AlbumArtworkLoader,
     playing: Boolean,
     loading: Boolean,
@@ -77,8 +99,9 @@ internal fun MiniPlayer(
     progress: State<Float>,
     compact: Float,
     onToggle: () -> Unit,
+    onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onExpand: () -> Unit,
+    onOpen: () -> Unit,
     pageBackdrop: PrismalBackdrop,
     pageInput: HazeInput.Sources,
     liveBlur: Boolean,
@@ -139,8 +162,57 @@ internal fun MiniPlayer(
         }
     }
 
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val scope = rememberCoroutineScope()
+    val latestNext by rememberUpdatedState(onNext)
+    val latestPrevious by rememberUpdatedState(onPrevious)
+    var drag by remember { mutableFloatStateOf(0f) }
+    var trackWidth by remember { mutableIntStateOf(1) }
+    var swipeJob by remember { mutableStateOf<Job?>(null) }
+    val threshold = with(density) { 36.dp.toPx() }
+    val minimumTravel = with(density) { 100.dp.toPx() }
+    fun finishSwipe(commit: Boolean) {
+        swipeJob?.cancel()
+        val direction = if (commit) miniSwipeDirection(drag, threshold, rtl) else 0
+        val start = drag
+        swipeJob = scope.launch {
+            val animation = Animatable(start)
+            if (direction != 0) {
+                val sign = if (start < 0f) -1f else 1f
+                val travel = maxOf(trackWidth.toFloat() + threshold, minimumTravel)
+                animation.animateTo(sign * travel, tween(155, easing = FastOutSlowInEasing)) { drag = value }
+                if (direction > 0) latestNext() else latestPrevious()
+                animation.snapTo(-sign * travel)
+                drag = animation.value
+                animation.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 280f)) { drag = value }
+            } else {
+                animation.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 300f)) { drag = value }
+            }
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxWidth().height(56.dp).blockTouchThrough().then(glass)
+            .pointerInput(rtl, threshold) {
+                detectHorizontalDragGestures(
+                    onDragStart = { swipeJob?.cancel() },
+                    onHorizontalDrag = { change, amount ->
+                        val max = maxOf(trackWidth.toFloat(), minimumTravel)
+                        drag = (drag + amount).coerceIn(-max, max)
+                        change.consume()
+                    },
+                    onDragEnd = { finishSwipe(true) },
+                    onDragCancel = { finishSwipe(false) },
+                )
+            }
+            .clickable(role = Role.Button, onClick = onOpen)
+            .semantics {
+                contentDescription = "Now playing ${song.title}. Tap to open. Swipe for the previous or next song."
+                customActions = listOf(
+                    CustomAccessibilityAction("Next song") { onNext(); true },
+                    CustomAccessibilityAction("Previous song") { onPrevious(); true },
+                )
+            }
             .border(0.8.dp, borderBrush, shape)
             .drawWithContent {
                 drawContent()
@@ -167,14 +239,24 @@ internal fun MiniPlayer(
                     .padding(start = 4.dp, end = 3.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Inner rounding follows the animated outer radius minus the 4dp inset.
-                SongArtwork(song, artwork, Modifier.size(48.dp).clip(RoundedCornerShape(radius - 4.dp)), 48.dp)
-                Spacer(Modifier.width(5.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(song.title, color = colors.onBackground, fontSize = 14.sp, lineHeight = 17.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(error ?: song.artist, color = if (error != null) colors.primary else colors.onBackground.copy(alpha = 0.65f),
-                        fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // The actual cover and labels move together, with the real adjacent
+                // song arriving from the opposite edge while the finger stretches them.
+                Box(Modifier.weight(1f).fillMaxHeight().clipToBounds().onSizeChanged { trackWidth = it.width },
+                    contentAlignment = Alignment.CenterStart) {
+                    val width = trackWidth.toFloat().coerceAtLeast(1f)
+                    val amount = (abs(drag) / width).coerceIn(0f, 1f)
+                    val preview = if (miniSwipeDirection(drag, 0f, rtl) > 0) nextSong else previousSong
+                    if (abs(drag) > 0.5f && preview != null && preview.id != song.id) {
+                        MiniTrackContent(preview, artwork, null, radius, Modifier.fillMaxSize().graphicsLayer {
+                            translationX = (if (drag < 0f) width else -width) + drag
+                            alpha = (amount * 2f).coerceIn(0f, 1f)
+                        })
+                    }
+                    MiniTrackContent(song, artwork, error, radius, Modifier.fillMaxSize().graphicsLayer {
+                        translationX = drag
+                        scaleX = 1f + 0.08f * amount
+                        alpha = (1f - amount * 0.45f).coerceIn(0f, 1f)
+                    })
                 }
                 Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onToggle)
                     .semantics { contentDescription = if (playing) "Pause" else "Play" }, contentAlignment = Alignment.Center) {
@@ -192,9 +274,11 @@ internal fun MiniPlayer(
         val bubbleAlpha = ((fraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
         if (bubbleAlpha > 0.01f) {
             Box(
-                modifier = Modifier.size(52.dp).graphicsLayer { alpha = bubbleAlpha }
-                    .clip(CircleShape).clickable(role = Role.Button, onClick = onExpand)
-                    .semantics { contentDescription = "Expand mini-player, ${song.title}" },
+                modifier = Modifier.size(52.dp).graphicsLayer {
+                    alpha = bubbleAlpha
+                    translationX = drag * 0.18f
+                    scaleX = 1f + (abs(drag) / minimumTravel).coerceIn(0f, 1f) * 0.08f
+                }.clip(CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 SongArtwork(song, artwork, Modifier.size(42.dp)
@@ -210,6 +294,27 @@ internal fun MiniPlayer(
                         topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniTrackContent(
+    song: Song,
+    artwork: AlbumArtworkLoader,
+    error: String?,
+    radius: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        SongArtwork(song, artwork, Modifier.size(48.dp).clip(RoundedCornerShape(radius - 4.dp)), 48.dp)
+        Spacer(Modifier.width(5.dp))
+        Column(Modifier.weight(1f)) {
+            Text(song.title, color = colors.onBackground, fontSize = 14.sp, lineHeight = 17.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(error ?: song.artist, color = if (error != null) colors.primary else colors.onBackground.copy(alpha = 0.65f),
+                fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

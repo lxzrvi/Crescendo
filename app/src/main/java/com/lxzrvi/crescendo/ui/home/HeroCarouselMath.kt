@@ -3,6 +3,7 @@ package com.lxzrvi.crescendo.ui.home
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 internal const val HERO_MAX_CARDS = 6
@@ -29,6 +30,16 @@ internal fun carouselCardMotion(index: Int, position: Float, count: Int): Carous
     val closestCard = abs(relative) <= 0.5f
     // At rest every side/rear card is exactly transparent; as the cylinder turns,
     // depth makes the other real covers emerge smoothly behind the front cover.
-    val alpha = (0.08f + 0.92f * depth * depth) * if (closestCard) 1f else movingReveal
+    // Fully hide the rear face at the ±180° wrap so its depth-order change
+    // cannot flash through the front as its angle changes sign.
+    val visibleDepth = ((depth - 0.10f) / 0.90f).coerceIn(0f, 1f)
+    // With only two or three songs the nearest pair is farther around the
+    // cylinder; keep it visible through the midpoint instead of flashing out.
+    val falloff = when {
+        count <= 2 -> 0.25f
+        count <= 4 -> 0.50f
+        else -> 2f
+    }
+    val alpha = visibleDepth.pow(falloff) * if (closestCard) 1f else movingReveal
     return CarouselCardMotion(angle, depth, alpha.coerceIn(0f, 1f))
 }

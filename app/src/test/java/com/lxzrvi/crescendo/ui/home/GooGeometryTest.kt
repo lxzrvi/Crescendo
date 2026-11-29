@@ -30,19 +30,13 @@ class GooGeometryTest {
     }
 
     @Test
-    fun navigationAndSearchShareOneConnectedContour() {
-        val bar = GooPrimitive(135f, 40f, 123f, 28f, 28f, 0f)
-        val search = GooPrimitive(292f, 40f, 28f, 28f, 28f, 38f)
-        assertTrue(gooDistance(listOf(bar, search), 261f, 40f) < 0f)
-        assertEquals(1, gooContours(332f, 80f, 2.5f, listOf(bar, search)).size)
-    }
-
-    @Test
-    fun fullyOpenedProfileKeepsItsCenterClearInsteadOfAddingABackgroundShape() {
-        val nodes = listOf(circle(116f, 34f, 26f), circle(54f, 34f, 25f, 32f),
-            circle(54f, 96f, 25f, 32f), circle(116f, 96f, 25f, 32f))
-        assertTrue(gooDistance(nodes, 85f, 65f) > 0f)
-        assertEquals(2, gooContours(150f, 150f, 2.2f, nodes).size)
+    fun profileAndFeedbackHaveNoSharedGooNeck() {
+        val profileAndActions = listOf(circle(116f, 34f, 26f), circle(54f, 34f, 25f, 32f),
+            circle(54f, 96f, 25f, 32f))
+        val feedback = listOf(circle(116f, 96f, 25f))
+        // Each surface leaves the middle of the vertical gap transparent.
+        assertTrue(gooDistance(profileAndActions, 116f, 65f) > 0f)
+        assertTrue(gooDistance(feedback, 116f, 65f) > 0f)
     }
 
     @Test
@@ -50,8 +44,7 @@ class GooGeometryTest {
         for (step in 0..20) {
             val p = step / 20f
             val nodes = mutableListOf(circle(116f, 34f, 24f + 2f * p))
-            listOf(Triple(-62f, 0f, p), Triple(-62f, 62f, (p - 0.15f).coerceAtLeast(0f)),
-                Triple(0f, 62f, (p - 0.30f).coerceAtLeast(0f))).forEach { (x, y, amount) ->
+            listOf(Triple(-62f, 0f, p), Triple(-62f, 62f, (p - 0.15f).coerceAtLeast(0f))).forEach { (x, y, amount) ->
                 if (amount > 0f) nodes.add(circle(116f + x * amount, 34f + y * amount,
                     25f * amount, 32f * amount))
             }
