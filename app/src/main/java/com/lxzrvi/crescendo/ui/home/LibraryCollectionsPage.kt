@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.MusicLibraryState
 import com.lxzrvi.crescendo.data.Song
+import com.lxzrvi.crescendo.ui.theme.AppText
 
 internal enum class CollectionKind(val label: String, val tint: Color, val symbol: String) {
     Liked("Liked songs", Color(0xFF9F475F), "♥"),
@@ -134,8 +135,7 @@ internal fun LibraryCollectionsPage(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "library-heading") {
-                        Text("Library", color = colors.onBackground, fontSize = 32.sp, lineHeight = 36.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp,
+                        Text("Library", color = colors.onBackground, style = AppText.pageHeading,
                             modifier = Modifier.padding(end = 56.dp, bottom = 12.dp))
                     }
                     if (library is MusicLibraryState.Error) {

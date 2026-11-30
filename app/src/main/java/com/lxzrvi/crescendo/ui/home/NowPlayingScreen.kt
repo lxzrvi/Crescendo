@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+)
 
 package com.lxzrvi.crescendo.ui.home
 
@@ -10,11 +13,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -31,7 +30,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +38,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,7 +53,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,13 +73,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -114,6 +117,7 @@ import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.ForegroundPlayback
 import com.lxzrvi.crescendo.data.PlaybackRepeatMode
 import com.lxzrvi.crescendo.data.Song
+import com.lxzrvi.crescendo.ui.theme.AppText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -123,9 +127,9 @@ import kotlin.math.roundToInt
 import kotlin.math.abs
 
 private data class PlayerPosition(val elapsed: Long, val duration: Long)
-private enum class PlayerMode { Player, Lyrics, Queue }
+internal enum class PlayerMode { Player, Lyrics, Queue }
 
-/** Full-bleed cover and real playback controls, with an artwork-colored lower field. */
+/** A single player surface: artwork and controls remain in the same sheet in every mode. */
 @Composable
 internal fun NowPlayingScreen(
     song: Song,
@@ -134,6 +138,13 @@ internal fun NowPlayingScreen(
     songs: List<Song>,
     liked: Boolean,
     onLike: () -> Unit,
+    mode: PlayerMode,
+    onModeChange: (PlayerMode) -> Unit,
+    sheetProgress: Float,
+    detailBackProgress: Float,
+    onSheetDragStart: () -> Unit,
+    onSheetDrag: (Float) -> Unit,
+    onSheetDragEnd: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -143,8 +154,9 @@ internal fun NowPlayingScreen(
     SideEffect {
         (context as? Activity)?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = false
-                isAppearanceLightNavigationBars = false
+                // During a partially opened sheet the status bar still shows the page.
+                isAppearanceLightStatusBars = lightApp && sheetProgress < 0.90f
+                isAppearanceLightNavigationBars = lightApp && sheetProgress < 0.90f
             }
         }
     }
@@ -158,8 +170,7 @@ internal fun NowPlayingScreen(
             }
         }
     }
-    var mode by rememberSaveable { mutableStateOf(PlayerMode.Player) }
-    BackHandler(enabled = mode != PlayerMode.Player) { mode = PlayerMode.Player }
+
     var position by remember(song.id) { mutableStateOf(PlayerPosition(0L, song.durationMs)) }
     LaunchedEffect(song.id, playback.isPlaying) {
         while (true) {
@@ -169,10 +180,7 @@ internal fun NowPlayingScreen(
     }
     var volume by remember(playback) { mutableFloatStateOf(playback.volumeFraction()) }
     LaunchedEffect(playback) {
-        while (true) {
-            volume = playback.volumeFraction()
-            delay(500)
-        }
+        while (true) { volume = playback.volumeFraction(); delay(500) }
     }
     var scrub by remember(song.id) { mutableStateOf<Float?>(null) }
     var volumeDrag by remember { mutableStateOf<Float?>(null) }
@@ -180,301 +188,314 @@ internal fun NowPlayingScreen(
     val progress = scrub ?: if (position.duration > 0L)
         (position.elapsed.toDouble() / position.duration).toFloat().coerceIn(0f, 1f) else 0f
     val options = LocalSongOptions.current
-    val moreAnchor = remember(song.id) { SongAnchor() }
+    val normalMoreAnchor = remember(song.id) { SongAnchor() }
+    val detailMoreAnchor = remember(song.id) { SongAnchor() }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val haptics = LocalMusicHaptics.current
     val dismissThreshold = with(density) { 84.dp.toPx() }
     val queueThreshold = with(density) { 70.dp.toPx() }
     val trackThreshold = with(density) { 56.dp.toPx() }
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val settleOffset = remember { Animatable(0f) }
-    var dismissDrag by remember { mutableFloatStateOf(0f) }
-    var upwardDrag by remember { mutableFloatStateOf(0f) }
     var trackDrag by remember { mutableFloatStateOf(0f) }
-    var draggingDown by remember { mutableStateOf(false) }
+    var upwardDrag by remember { mutableFloatStateOf(0f) }
     var gestureJob by remember { mutableStateOf<Job?>(null) }
-    val dismissNow by rememberUpdatedState(onDismiss)
     val latestSongs by rememberUpdatedState(songs)
-    fun finishDismissGesture(commit: Boolean) {
-        val released = dismissDrag
-        gestureJob?.cancel()
-        gestureJob = scope.launch {
-            settleOffset.snapTo(released)
-            draggingDown = false
-            if (commit && released >= dismissThreshold) {
-                dismissNow()
-                settleOffset.animateTo(released + dismissThreshold, tween(240, easing = FastOutSlowInEasing))
-            } else settleOffset.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 350f))
-            dismissDrag = 0f
-        }
-    }
-    fun finishTrackGesture(commit: Boolean) {
+    val latestStart by rememberUpdatedState(onSheetDragStart)
+    val latestDrag by rememberUpdatedState(onSheetDrag)
+    val latestEnd by rememberUpdatedState(onSheetDragEnd)
+    val latestModeChange by rememberUpdatedState(onModeChange)
+
+    fun settleTrack(commit: Boolean) {
         val released = trackDrag
         val direction = if (commit) miniSwipeDirection(released, trackThreshold, rtl) else 0
-        if (direction > 0 && playback.peekNext(latestSongs) != null) playback.next(latestSongs)
-        if (direction < 0 && playback.peekPrevious(latestSongs) != null) playback.previous(latestSongs)
+        val next = playback.peekNext(latestSongs)
+        val previous = playback.peekPrevious(latestSongs)
+        if (direction > 0 && next != null && next.id != song.id) playback.next(latestSongs)
+        if (direction < 0 && previous != null && previous.id != song.id) playback.previous(latestSongs)
         gestureJob?.cancel()
         gestureJob = scope.launch {
-            Animatable(released).animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 290f)) { trackDrag = value }
+            Animatable(released).animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 300f)) { trackDrag = value }
         }
     }
-    fun finishQueueGesture(commit: Boolean) {
+    fun settleUp(commit: Boolean) {
         val released = upwardDrag
-        if (commit && released >= queueThreshold) mode = PlayerMode.Queue
+        if (commit && released >= queueThreshold) latestModeChange(PlayerMode.Queue)
         gestureJob?.cancel()
         gestureJob = scope.launch {
-            Animatable(released).animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 310f)) { upwardDrag = value }
+            Animatable(released).animateTo(0f, spring(dampingRatio = 0.9f, stiffness = 310f)) { upwardDrag = value }
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().pointerInput(mode, rtl, dismissThreshold, queueThreshold, trackThreshold) {
-        if (mode == PlayerMode.Player) {
-            var axis = SwipeAxis.Undecided
-            var canSwipeTrack = false
-            var armed = 0
-            fun tick() {
-                view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-                    HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
-            }
-            detectDragGestures(
-                onDragStart = { start ->
-                    gestureJob?.cancel()
-                    axis = SwipeAxis.Undecided
-                    armed = 0
-                    canSwipeTrack = start.y < size.height * 0.68f
-                    dismissDrag = settleOffset.value.coerceAtLeast(0f)
-                    upwardDrag = 0f
-                    draggingDown = true
-                },
-                onDrag = { change, amount ->
-                    if (axis == SwipeAxis.Undecided) axis = swipeAxis(amount.x, amount.y)
-                    when (axis) {
-                        SwipeAxis.Horizontal -> if (canSwipeTrack) {
-                            trackDrag = (trackDrag + amount.x).coerceIn(-size.width * 0.7f, size.width * 0.7f)
-                            val direction = miniSwipeDirection(trackDrag, trackThreshold, rtl)
-                            val available = (direction > 0 && playback.peekNext(latestSongs) != null) ||
-                                (direction < 0 && playback.peekPrevious(latestSongs) != null)
-                            val nextArmed = if (available) direction else 0
-                            if (nextArmed != 0 && nextArmed != armed) tick()
-                            armed = nextArmed
-                            change.consume()
-                        } else Unit
-                        SwipeAxis.Vertical -> {
-                            val distance = (dismissDrag - upwardDrag + amount.y)
-                                .coerceIn(-queueThreshold * 1.5f, size.height * 0.6f)
-                            dismissDrag = distance.coerceAtLeast(0f)
-                            upwardDrag = (-distance).coerceAtLeast(0f)
-                            val nextArmed = when {
-                                dismissDrag >= dismissThreshold -> 1
-                                upwardDrag >= queueThreshold -> -1
-                                else -> 0
-                            }
-                            if (nextArmed != 0 && nextArmed != armed) tick()
-                            armed = nextArmed
-                            change.consume()
-                        }
-                        SwipeAxis.Undecided -> Unit
-                    }
-                },
-                onDragEnd = {
-                    when (axis) {
-                        SwipeAxis.Horizontal -> { draggingDown = false; finishTrackGesture(canSwipeTrack) }
-                        SwipeAxis.Vertical -> if (dismissDrag > 0f) finishDismissGesture(true)
-                            else { draggingDown = false; finishQueueGesture(true) }
-                        SwipeAxis.Undecided -> { draggingDown = false; finishDismissGesture(false) }
-                    }
-                },
-                onDragCancel = {
-                    when (axis) {
-                        SwipeAxis.Horizontal -> { draggingDown = false; finishTrackGesture(false) }
-                        SwipeAxis.Vertical -> if (dismissDrag > 0f) finishDismissGesture(false)
-                            else { draggingDown = false; finishQueueGesture(false) }
-                        SwipeAxis.Undecided -> draggingDown = false
-                    }
-                },
-            )
+    val animatedDetail by animateFloatAsState(if (mode == PlayerMode.Player) 0f else 1f,
+        spring(dampingRatio = 0.92f, stiffness = 280f), label = "playerDetailMorph")
+    val detail = (animatedDetail * (1f - detailBackProgress.coerceIn(0f, 1f))).coerceIn(0f, 1f)
+    var lastDetailMode by remember { mutableStateOf(PlayerMode.Lyrics) }
+    SideEffect { if (mode != PlayerMode.Player) lastDetailMode = mode }
+    val shownDetail = if (mode == PlayerMode.Player) lastDetailMode else mode
+
+    BoxWithConstraints(modifier.fillMaxSize().pointerInput(mode, rtl, haptics, song.id) {
+        var axis = SwipeAxis.Undecided
+        var canSwipeTrack = false
+        var armed = 0
+        var vertical = 0f
+        var sheetStarted = false
+        fun tick() {
+            if (haptics) view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
         }
+        detectDragGestures(
+            onDragStart = { start ->
+                gestureJob?.cancel()
+                axis = SwipeAxis.Undecided
+                canSwipeTrack = start.y < size.height * 0.68f
+                armed = 0; vertical = 0f; sheetStarted = false; upwardDrag = 0f
+            },
+            onDrag = { change, amount ->
+                if (axis == SwipeAxis.Undecided) axis = swipeAxis(amount.x, amount.y)
+                when (axis) {
+                    SwipeAxis.Horizontal -> if (canSwipeTrack) {
+                        trackDrag = (trackDrag + amount.x).coerceIn(-size.width * 0.65f, size.width * 0.65f)
+                        val direction = miniSwipeDirection(trackDrag, trackThreshold, rtl)
+                        val next = playback.peekNext(latestSongs)
+                        val previous = playback.peekPrevious(latestSongs)
+                        val available = (direction > 0 && next != null && next.id != song.id) ||
+                            (direction < 0 && previous != null && previous.id != song.id)
+                        val nextArmed = if (available) direction else 0
+                        if (nextArmed != 0 && nextArmed != armed) tick()
+                        armed = nextArmed
+                        change.consume()
+                    } else Unit
+                    SwipeAxis.Vertical -> {
+                        vertical = (vertical + amount.y).coerceIn(-queueThreshold * 2f, size.height.toFloat())
+                        upwardDrag = (-vertical).coerceAtLeast(0f)
+                        if (!sheetStarted && vertical > 0f) {
+                            latestStart()
+                            sheetStarted = true
+                            latestDrag(-vertical)
+                        } else if (sheetStarted) latestDrag(-amount.y)
+                        val nextArmed = when {
+                            vertical >= dismissThreshold -> 1
+                            mode == PlayerMode.Player && upwardDrag >= queueThreshold -> -1
+                            else -> 0
+                        }
+                        if (nextArmed != 0 && nextArmed != armed) tick()
+                        armed = nextArmed
+                        change.consume()
+                    }
+                    SwipeAxis.Undecided -> Unit
+                }
+            },
+            onDragEnd = {
+                when (axis) {
+                    SwipeAxis.Horizontal -> settleTrack(canSwipeTrack)
+                    SwipeAxis.Vertical -> if (sheetStarted) latestEnd(vertical >= dismissThreshold)
+                        else settleUp(mode == PlayerMode.Player)
+                    SwipeAxis.Undecided -> Unit
+                }
+            },
+            onDragCancel = {
+                when (axis) {
+                    SwipeAxis.Horizontal -> settleTrack(false)
+                    SwipeAxis.Vertical -> if (sheetStarted) latestEnd(false) else settleUp(false)
+                    SwipeAxis.Undecided -> Unit
+                }
+            },
+        )
     }.graphicsLayer {
-        // Keep pointer coordinates in the stationary parent while the sheet follows the finger.
-        translationY = if (draggingDown) dismissDrag else settleOffset.value
+        // Pointer input stays in the stationary parent while this surface moves.
+        val p = sheetProgress.coerceIn(0f, 1f)
+        translationY = size.height * (1f - p)
+        shape = RoundedCornerShape(topStart = 28.dp * (1f - p), topEnd = 28.dp * (1f - p),
+            bottomStart = 0.dp, bottomEnd = 0.dp)
+        clip = true
     }.background(Color(0xFF172126))) {
         val screenHeight = maxHeight
-        val artHeight = screenHeight * 0.64f
+        val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val tight = screenHeight < 680.dp
         val horizontal = if (maxWidth < 340.dp) 22.dp else 32.dp
-        // A tiny bilinearly scaled bitmap gives older Android a soft color field;
-        // on newer releases a clamped render blur softens it further.
-        AnimatedContent(
-            targetState = song,
+        val normalArtHeight = screenHeight * 0.64f
+        val thumbnail = 62.dp.coerceAtMost(maxWidth)
+        val artWidth = maxWidth + (thumbnail - maxWidth) * detail
+        val artHeight = normalArtHeight + (thumbnail - normalArtHeight) * detail
+        val artX = horizontal * detail
+        val artY = (statusInset + 54.dp) * detail
+
+        AnimatedContent(targetState = song,
             transitionSpec = { fadeIn(tween(500, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(500)) },
-            label = "playerBackdrop",
-            modifier = Modifier.fillMaxSize(),
-        ) { track ->
-            SoftPlayerBackdrop(track, artwork, maxWidth, artHeight, Modifier.fillMaxSize())
+            label = "playerBackdrop", modifier = Modifier.fillMaxSize()) { track ->
+            SoftPlayerBackdrop(track, artwork, maxWidth, normalArtHeight, Modifier.fillMaxSize())
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.08f),
-            0.47f to Color.Black.copy(alpha = 0.18f),
-            1f to Color.Black.copy(alpha = 0.56f),
-        )))
-        AnimatedContent(
-            targetState = song,
-            transitionSpec = { fadeIn(tween(500, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(500)) },
+            0f to Color.Black.copy(alpha = 0.16f), 0.47f to Color.Black.copy(alpha = 0.28f),
+            1f to Color.Black.copy(alpha = 0.64f))))
+
+        // One artwork element changes bounds continuously into the in-sheet thumbnail.
+        AnimatedContent(targetState = song,
+            transitionSpec = { fadeIn(tween(400)) togetherWith fadeOut(tween(400)) },
             label = "playerArtwork",
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(artHeight)
-                .graphicsLayer {
+            modifier = Modifier.align(Alignment.TopStart).offset(x = artX, y = artY)
+                .width(artWidth).height(artHeight).graphicsLayer {
                     val stretch = (abs(trackDrag) / trackThreshold).coerceIn(0f, 1f)
-                    val lift = (upwardDrag / queueThreshold).coerceIn(0f, 1f)
                     translationX = trackDrag * 0.24f
                     translationY = -upwardDrag * 0.08f
-                    scaleX = 1f + 0.025f * stretch - 0.018f * lift
-                    scaleY = 1f - 0.022f * stretch - 0.018f * lift
-                }
-                .clip(RoundedCornerShape(14.dp))
-                .then(if (mode != PlayerMode.Player) Modifier.clearAndSetSemantics { } else Modifier)
-                .clickable(enabled = mode == PlayerMode.Player, role = Role.Button) { mode = PlayerMode.Lyrics }
-                .semantics { contentDescription = "Artwork for ${song.title}. Tap for lyrics; swipe sideways to change song." },
-        ) { track ->
+                    scaleX = 1f + 0.025f * stretch
+                    scaleY = 1f - 0.022f * stretch
+                }.clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) {
+                    onModeChange(if (mode == PlayerMode.Player) PlayerMode.Lyrics else PlayerMode.Player)
+                }.semantics {
+                    contentDescription = if (mode == PlayerMode.Player) "Artwork for ${song.title}. Tap for lyrics."
+                        else "Return to now playing"
+                }) { track ->
             SongArtwork(track, artwork,
                 Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
                         drawRect(Brush.verticalGradient(0f to Color.White, 0.62f to Color.White,
-                            0.83f to Color.White.copy(alpha = 0.75f), 1f to Color.Transparent),
-                            blendMode = BlendMode.DstIn)
+                            0.83f to Color.White.copy(alpha = 0.75f + 0.25f * detail),
+                            1f to Color.White.copy(alpha = detail)), blendMode = BlendMode.DstIn)
                     }, maxWidth)
         }
-        // A continuous full-height shade protects white labels without creating
-        // the old dark horizontal line where the artwork layer ended.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Transparent, 0.45f to Color.Transparent,
-            0.68f to Color.Black.copy(alpha = 0.16f), 1f to Color.Black.copy(alpha = 0.12f),
-        )))
-        // White status icons and readable labels over even the brightest cover.
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp)
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.28f), Color.Transparent))))
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusInset + 50.dp)
+            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent))))
 
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
-                .then(if (mode != PlayerMode.Player) Modifier.clearAndSetSemantics { } else Modifier)
-                .padding(start = horizontal, end = horizontal, bottom = if (tight) 8.dp else 14.dp)
-                .heightIn(max = (maxHeight - 76.dp).coerceAtLeast(120.dp))
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                    AnimatedContent(targetState = song, transitionSpec = {
-                        fadeIn(tween(280)) togetherWith fadeOut(tween(220))
-                    }, label = "playerTitle") { track ->
-                        Column {
-                            Text(track.title, color = Color.White, fontSize = 21.sp, lineHeight = 25.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(track.artist, color = Color.White.copy(alpha = 0.66f), fontSize = 17.sp,
-                                lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+        if (detail > 0.001f) {
+            Row(Modifier.fillMaxWidth().padding(start = horizontal + 76.dp, end = horizontal,
+                top = statusInset + 54.dp).height(62.dp).graphicsLayer { alpha = detail },
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                    Text(song.title, color = Color.White, style = AppText.songTitle, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist, color = Color.White.copy(alpha = 0.65f), style = AppText.songArtist,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                PlayerIconButton(
-                    icon = if (liked) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
-                    description = if (liked) "Remove from liked songs" else "Like song",
-                    size = 42.dp, background = Color.White.copy(alpha = 0.13f),
-                    tint = if (liked) Color(0xFFFFD786) else Color.White,
-                    onClick = onLike,
-                )
-                Spacer(Modifier.width(10.dp))
-                PlayerIconButton(
-                    icon = R.drawable.ic_more_horizontal, description = "Song options", size = 42.dp,
-                    background = Color.White.copy(alpha = 0.13f),
-                    modifier = Modifier.songAnchor(moreAnchor),
-                    onClick = { options?.open(song, moreAnchor) },
-                )
+                PlayerIconButton(if (liked) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+                    if (liked) "Remove from liked songs" else "Like song", size = 38.dp, iconSize = 20.dp,
+                    tint = if (liked) Color(0xFFFFD786) else Color.White, onClick = onLike)
+                PlayerIconButton(R.drawable.ic_more_horizontal, "Song options", size = 38.dp, iconSize = 20.dp,
+                    modifier = Modifier.songAnchor(detailMoreAnchor), onClick = { options?.open(song, detailMoreAnchor) })
+                PlayerIconButton(R.drawable.ic_close, "Back to now playing", size = 38.dp, iconSize = 20.dp,
+                    onClick = { onModeChange(PlayerMode.Player) })
             }
-            Spacer(Modifier.height(if (tight) 10.dp else 17.dp))
-            ThinPlayerSlider(
-                value = progress, description = "Playback position", enabled = position.duration > 0L,
-                onChange = { scrub = it; playback.seekToFraction(it) },
-                onFinish = {
+            val panelTop = statusInset + 132.dp
+            val bottomReserved = navInset + if (tight) 225.dp else 245.dp
+            val panelHeight = (screenHeight - panelTop - bottomReserved).coerceAtLeast(0.dp)
+            if (panelHeight > 0.dp) {
+                Box(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = horizontal, end = horizontal, top = panelTop)
+                    .height(panelHeight).graphicsLayer { alpha = detail }) {
+                    PlayerDetailsPanel(shownDetail, artwork, playback, songs,
+                        onSelect = { index, selected ->
+                            playback.selectFromQueue(index, selected, songs)
+                            onModeChange(PlayerMode.Player)
+                        })
+                }
+            }
+        }
+
+        // Transport and seek stay on screen while the upper area morphs to lyrics/queue.
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
+            .padding(start = horizontal, end = horizontal, bottom = if (tight) 8.dp else 14.dp)
+            .heightIn(max = (screenHeight - statusInset - 40.dp).coerceAtLeast(120.dp))
+            .verticalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxWidth().height(62.dp * (1f - detail)).clipToBounds()
+                .then(if (mode != PlayerMode.Player) Modifier.clearAndSetSemantics { } else Modifier)
+                .graphicsLayer { alpha = 1f - detail }) {
+                Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(song.title, color = Color.White, style = AppText.playerTitle,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(playback.errorMessage ?: song.artist, color = Color.White.copy(alpha = 0.68f),
+                            style = AppText.playerArtist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    PlayerIconButton(if (liked) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+                        if (liked) "Remove from liked songs" else "Like song", size = 42.dp,
+                        background = Color.White.copy(alpha = 0.13f),
+                        tint = if (liked) Color(0xFFFFD786) else Color.White, onClick = onLike)
+                    Spacer(Modifier.width(10.dp))
+                    PlayerIconButton(R.drawable.ic_more_horizontal, "Song options", size = 42.dp,
+                        background = Color.White.copy(alpha = 0.13f), modifier = Modifier.songAnchor(normalMoreAnchor),
+                        onClick = { options?.open(song, normalMoreAnchor) })
+                }
+            }
+            Spacer(Modifier.height((if (tight) 8.dp else 14.dp) * (1f - detail)))
+            ThinPlayerSlider(value = progress, description = "Playback position", enabled = position.duration > 0L,
+                onChange = { scrub = it; playback.seekToFraction(it) }, onFinish = {
                     scrub?.let { position = PlayerPosition((position.duration * it).toLong(), position.duration) }
                     scrub = null
-                }, modifier = Modifier.fillMaxWidth(),
-            )
+                }, modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatPlayerTime(elapsed), color = Color.White.copy(alpha = 0.54f), fontSize = 12.sp)
                 Text("−${formatPlayerTime((position.duration - elapsed).coerceAtLeast(0L))}",
                     color = Color.White.copy(alpha = 0.54f), fontSize = 12.sp)
             }
-            Spacer(Modifier.height(if (tight) 7.dp else 15.dp))
+            Spacer(Modifier.height(if (tight) 4.dp else 8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                PlayerIconButton(R.drawable.ic_previous, "Previous song", size = 64.dp, iconSize = 34.dp) {
+                PlayerIconButton(R.drawable.ic_previous, "Previous song", size = 60.dp, iconSize = 32.dp) {
                     playback.previous(songs)
                 }
                 val playInteraction = remember { MutableInteractionSource() }
-                val playPressed by playInteraction.collectIsPressedAsState()
-                val playScale by animateFloatAsState(if (playPressed) 0.90f else 1f,
+                val pressed by playInteraction.collectIsPressedAsState()
+                val playScale by animateFloatAsState(if (pressed) 0.90f else 1f,
                     spring(dampingRatio = 0.7f, stiffness = 450f), label = "playerPlayPress")
-                Box(Modifier.size(74.dp).graphicsLayer { scaleX = playScale; scaleY = playScale }.clip(CircleShape)
-                    .clickable(interactionSource = playInteraction, indication = null,
+                Box(Modifier.size(74.dp - 12.dp * detail).graphicsLayer { scaleX = playScale; scaleY = playScale }
+                    .clip(CircleShape).clickable(interactionSource = playInteraction, indication = null,
                         role = Role.Button, onClick = playback::toggle)
                     .semantics { contentDescription = if (playback.isPlaying) "Pause" else "Play" },
                     contentAlignment = Alignment.Center) {
                     if (playback.isLoading) CircularProgressIndicator(Modifier.size(34.dp), color = Color.White, strokeWidth = 3.dp)
                     else Icon(painterResource(if (playback.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                        contentDescription = null, tint = Color.White, modifier = Modifier.size(45.dp))
+                        contentDescription = null, tint = Color.White, modifier = Modifier.size(44.dp))
                 }
-                PlayerIconButton(R.drawable.ic_next, "Next song", size = 64.dp, iconSize = 34.dp) {
+                PlayerIconButton(R.drawable.ic_next, "Next song", size = 60.dp, iconSize = 32.dp) {
                     playback.next(songs)
                 }
             }
-            Spacer(Modifier.height(if (tight) 8.dp else 28.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_volume_low), contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.58f), modifier = Modifier.size(19.dp))
-                Spacer(Modifier.width(12.dp))
-                ThinPlayerSlider(value = volumeDrag ?: volume, description = "Media volume",
-                    onChange = { volumeDrag = it; playback.setVolumeFraction(it) },
-                    onFinish = { volume = playback.volumeFraction(); volumeDrag = null }, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                Icon(painterResource(R.drawable.ic_volume_up), contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.58f), modifier = Modifier.size(21.dp))
+            Box(Modifier.fillMaxWidth().height((if (tight) 38.dp else 52.dp) - 12.dp * detail)
+                .clipToBounds(), contentAlignment = Alignment.Center) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_volume_low), contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.58f), modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(12.dp))
+                    ThinPlayerSlider(value = volumeDrag ?: volume, description = "Media volume",
+                        onChange = { volumeDrag = it; playback.setVolumeFraction(it) },
+                        onFinish = { volume = playback.volumeFraction(); volumeDrag = null }, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    Icon(painterResource(R.drawable.ic_volume_up), contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.58f), modifier = Modifier.size(21.dp))
+                }
             }
-            Spacer(Modifier.height(if (tight) 5.dp else 20.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                PlayerIconButton(R.drawable.ic_lyrics, "Lyrics", iconSize = 24.dp,
-                    tint = Color.White.copy(alpha = 0.62f)) { mode = PlayerMode.Lyrics }
-                PlayerIconButton(R.drawable.ic_audio_output, "Choose audio output", iconSize = 24.dp,
+                PlayerIconButton(R.drawable.ic_lyrics, "Lyrics", size = 44.dp, iconSize = 22.dp,
+                    tint = Color.White.copy(alpha = if (mode == PlayerMode.Lyrics) 1f else 0.62f)) {
+                    onModeChange(if (mode == PlayerMode.Lyrics) PlayerMode.Player else PlayerMode.Lyrics)
+                }
+                PlayerIconButton(R.drawable.ic_shuffle, if (playback.shuffleEnabled) "Turn shuffle off" else "Turn shuffle on",
+                    size = 44.dp, iconSize = 22.dp,
+                    tint = Color.White.copy(alpha = if (playback.shuffleEnabled) 1f else 0.58f)) {
+                    playback.toggleShuffle(songs, startRandom = false)
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    PlayerIconButton(R.drawable.ic_repeat, "Repeat: ${playback.repeatMode.name}", size = 44.dp, iconSize = 22.dp,
+                        tint = Color.White.copy(alpha = if (playback.repeatMode != PlaybackRepeatMode.Off) 1f else 0.58f)) {
+                        playback.cycleRepeat()
+                    }
+                    if (playback.repeatMode == PlaybackRepeatMode.One) Text("1", color = Color.White,
+                        fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+                }
+                PlayerIconButton(R.drawable.ic_audio_output, "Choose audio output", size = 44.dp, iconSize = 22.dp,
                     tint = Color.White.copy(alpha = 0.62f)) { openAudioOutput(context) }
-                PlayerIconButton(R.drawable.ic_player_queue, "Show play queue", iconSize = 24.dp,
-                    tint = Color.White.copy(alpha = 0.62f)) { mode = PlayerMode.Queue }
+                PlayerIconButton(R.drawable.ic_player_queue, "Show play queue", size = 44.dp, iconSize = 22.dp,
+                    tint = Color.White.copy(alpha = if (mode == PlayerMode.Queue) 1f else 0.62f)) {
+                    onModeChange(if (mode == PlayerMode.Queue) PlayerMode.Player else PlayerMode.Queue)
+                }
             }
-        }
-
-        var lastDetailMode by remember { mutableStateOf(PlayerMode.Lyrics) }
-        SideEffect { if (mode != PlayerMode.Player) lastDetailMode = mode }
-        AnimatedVisibility(
-            visible = mode != PlayerMode.Player,
-            enter = fadeIn(tween(250)) + slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 14 },
-            exit = fadeOut(tween(220)) + slideOutVertically(tween(300, easing = FastOutSlowInEasing)) { it / 18 },
-        ) {
-            PlayerDetails(
-                mode = if (mode == PlayerMode.Player) lastDetailMode else mode,
-                song = song, artwork = artwork, playback = playback, songs = songs,
-                onClose = { mode = PlayerMode.Player },
-                onSelect = { item -> playback.select(item); mode = PlayerMode.Player },
-                modifier = Modifier.fillMaxSize().blockTouchThrough(),
-            )
         }
         Box(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 4.dp)
             .width(72.dp).height(40.dp).clip(RoundedCornerShape(50))
-            .pointerInput(mode, dismissThreshold) {
-                if (mode != PlayerMode.Player) {
-                    var down = 0f
-                    detectVerticalDragGestures(onDragStart = { down = 0f },
-                        onVerticalDrag = { change, amount -> down = (down + amount).coerceAtLeast(0f); change.consume() },
-                        onDragEnd = { if (down >= dismissThreshold) dismissNow() })
-                }
-            }
             .clickable(role = Role.Button, onClick = onDismiss)
             .semantics { contentDescription = "Close now playing. Swipe down or tap." },
             contentAlignment = Alignment.Center) {
@@ -482,81 +503,41 @@ internal fun NowPlayingScreen(
                 .background(Color.White.copy(alpha = 0.82f)))
         }
     }
-
 }
 
-/** Compact real-track header shared by the lyrics and queue modes. */
+/** Lyrics are explicitly unavailable; the queue is the actual foreground player's order. */
 @Composable
-private fun PlayerDetails(
+private fun PlayerDetailsPanel(
     mode: PlayerMode,
-    song: Song,
     artwork: AlbumArtworkLoader,
     playback: ForegroundPlayback,
     songs: List<Song>,
-    onClose: () -> Unit,
-    onSelect: (Song) -> Unit,
-    modifier: Modifier = Modifier,
+    onSelect: (Int, Song) -> Unit,
 ) {
-    BoxWithConstraints(modifier) {
-        // An independent artwork backdrop keeps the enlarged cover from simply
-        // showing through the panel; no screenshot, demo data or timed lyrics.
-        SoftPlayerBackdrop(song, artwork, maxWidth, maxHeight, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)))
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(start = 24.dp, end = 24.dp, top = 52.dp, bottom = 12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                SongArtwork(song, artwork, Modifier.size(62.dp).clip(RoundedCornerShape(12.dp)), 62.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(song.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(song.artist, color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    AnimatedContent(targetState = mode,
+        transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(180)) },
+        label = "playerDetailMode", modifier = Modifier.fillMaxSize()) { detail ->
+        if (detail == PlayerMode.Queue) {
+            Column(Modifier.fillMaxSize()) {
+                Text("Up next", color = Color.White, style = AppText.sectionHeading)
+                Spacer(Modifier.height(8.dp))
+                val queue = playback.queue(songs)
+                if (playback.repeatMode == PlaybackRepeatMode.One) Text("Repeating this song until repeat is changed.",
+                    color = Color.White.copy(alpha = 0.68f), style = AppText.queueArtist, modifier = Modifier.padding(bottom = 8.dp))
+                if (queue.isEmpty()) Text("No more songs in the queue.", color = Color.White.copy(alpha = 0.68f),
+                    fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
+                else LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                    itemsIndexed(queue, key = { index, item -> "$index:${item.id}" }) { index, item ->
+                        QueueSongRow(item, artwork) { onSelect(index, item) }
+                    }
                 }
-                PlayerIconButton(R.drawable.ic_close, "Back to now playing", size = 44.dp,
-                    background = Color.White.copy(alpha = 0.12f), onClick = onClose)
             }
-            Spacer(Modifier.height(26.dp))
-            AnimatedContent(
-                targetState = mode,
-                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
-                label = "playerDetailMode",
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) { detail ->
-                if (detail == PlayerMode.Queue) {
-                    Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Up next", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            PlayerIconButton(R.drawable.ic_shuffle,
-                                if (playback.shuffleEnabled) "Turn shuffle off" else "Turn shuffle on", size = 42.dp,
-                                tint = if (playback.shuffleEnabled) Color.White else Color.White.copy(alpha = 0.55f)) {
-                                playback.toggleShuffle(songs, startRandom = false)
-                            }
-                            Box(contentAlignment = Alignment.Center) {
-                                PlayerIconButton(R.drawable.ic_repeat, "Repeat: ${playback.repeatMode.name}", size = 42.dp,
-                                    tint = if (playback.repeatMode != PlaybackRepeatMode.Off) Color.White
-                                        else Color.White.copy(alpha = 0.55f)) { playback.cycleRepeat() }
-                                if (playback.repeatMode == PlaybackRepeatMode.One) Text("1", color = Color.White,
-                                    fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        val queue = playback.queue(songs)
-                        if (queue.isEmpty()) Text("No more songs in the queue.", color = Color.White.copy(alpha = 0.68f),
-                            fontSize = 14.sp, modifier = Modifier.padding(vertical = 20.dp))
-                        else LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                            items(queue, key = { it.id }) { item -> QueueSongRow(item, artwork) { onSelect(item) } }
-                        }
-                    }
-                } else {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text("Lyrics", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(18.dp))
-                        Text("Lyrics aren't available for this local song yet.", color = Color.White.copy(alpha = 0.70f),
-                            fontSize = 15.sp, lineHeight = 22.sp)
-                    }
-                }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                Text("Lyrics", color = Color.White, style = AppText.sectionHeading)
+                Spacer(Modifier.height(18.dp))
+                Text("Lyrics aren't available for this local song yet.", color = Color.White.copy(alpha = 0.70f),
+                    fontSize = 15.sp, lineHeight = 22.sp)
             }
         }
     }
@@ -659,9 +640,9 @@ private fun QueueSongRow(song: Song, artwork: AlbumArtworkLoader, onClick: () ->
         SongArtwork(song, artwork, Modifier.size(50.dp).clip(RoundedCornerShape(8.dp)), 50.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(song.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            Text(song.title, color = Color.White, style = AppText.queueTitle,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(song.artist, color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp,
+            Text(song.artist, color = Color.White.copy(alpha = 0.62f), style = AppText.queueArtist,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

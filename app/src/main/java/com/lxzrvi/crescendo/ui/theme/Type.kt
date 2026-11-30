@@ -59,5 +59,26 @@ val AppTypography = Typography().let { base ->
     )
 }
 
+/** Consistent SF Pro roles used throughout Home, playlists, settings and playback. */
+object AppText {
+    private val base = TextStyle(fontFamily = SfProFamily)
+    val pageHeading = base.copy(fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+    val sectionHeading = base.copy(fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+    val heroTitle = base.copy(fontSize = 19.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+    val heroArtist = base.copy(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal)
+    val songTitle = base.copy(fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+    val songArtist = base.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal)
+    val cardTitle = base.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
+    val cardArtist = base.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Normal)
+    val miniTitle = base.copy(fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold)
+    val miniArtist = base.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal)
+    val playerTitle = base.copy(fontSize = 21.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
+    val playerArtist = base.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal)
+    val queueTitle = base.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+    val queueArtist = base.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal)
+    val settingsTitle = base.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+    val settingsDetail = base.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal)
+}
+
 /** Default text style for components that do not specify a typography role. */
 val DefaultAppTextStyle = TextStyle(fontFamily = SfProFamily)

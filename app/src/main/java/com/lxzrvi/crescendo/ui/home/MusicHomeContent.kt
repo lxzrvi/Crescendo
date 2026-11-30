@@ -88,7 +88,9 @@ import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.MusicLibraryState
+import com.lxzrvi.crescendo.data.MusicPreferences
 import com.lxzrvi.crescendo.data.Song
+import com.lxzrvi.crescendo.ui.theme.AppText
 import com.lxzrvi.crescendo.ui.theme.SfProFamily
 import com.styropyr0.prismal.PrismalBackdrop
 import dev.chrisbanes.haze.HazeInput
@@ -185,7 +187,6 @@ internal fun HomeMusicPage(
     }
     val featured = topSongs.getOrNull(featuredIndex)
     val quickPages = remember(quickSongs) { quickPickPages(quickSongs) }
-    val heroPixels = with(LocalDensity.current) { 300.dp.roundToPx() }
 
     fun nextQuickPicks() {
         if (quickPages.isNotEmpty()) {
@@ -211,14 +212,6 @@ internal fun HomeMusicPage(
                     collapsing = false
                 }
             }
-        }
-    }
-
-    // Prepare the next image and its edge colors before the timed transition.
-    LaunchedEffect(topIds, featuredIndex, artwork, heroPixels) {
-        if (topSongs.size > 1) {
-            val next = topSongs[(featuredIndex + 1) % topSongs.size]
-            artwork.load(next, heroPixels)?.let { artwork.edgePalette(next, it) }
         }
     }
 
@@ -258,6 +251,7 @@ internal fun HomeMusicPage(
                     song = featured,
                     songs = topSongs,
                     carouselPosition = carouselPosition,
+                    coverSize = (maxWidth * 0.54f).coerceIn(148.dp, 242.dp),
                     artwork = artwork,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
@@ -395,10 +389,8 @@ private fun SectionHeading(
             Text(
                 text = title,
                 color = colors.onBackground,
-                fontSize = 21.sp,
-                lineHeight = 25.sp,
+                style = AppText.sectionHeading,
                 letterSpacing = (-0.25).sp,
-                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f).then(
                     if (onTitleClick != null) Modifier.clip(RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button, onClick = onTitleClick)
@@ -465,13 +457,13 @@ private fun SongGridCard(
         Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
             Box(Modifier.fillMaxWidth().height(titleHeight), contentAlignment = Alignment.CenterStart) {
                 Text(song.title, color = if (playing) colors.primary else colors.onBackground,
-                    fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold,
+                    style = AppText.cardTitle,
                     softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth())
             }
             Box(Modifier.fillMaxWidth().height(artistHeight), contentAlignment = Alignment.CenterStart) {
                 Text(song.artist, color = colors.onBackground.copy(alpha = 0.60f),
-                    fontSize = 11.sp, lineHeight = 14.sp, softWrap = false, maxLines = 1,
+                    style = AppText.cardArtist, softWrap = false, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
             }
             Box(Modifier.fillMaxWidth().height(durationHeight), contentAlignment = Alignment.CenterStart) {
@@ -539,17 +531,14 @@ internal fun SongListRow(
                 Text(
                     song.title,
                     color = if (playing) colors.primary else colors.onBackground,
-                    fontSize = 15.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = AppText.songTitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     song.artist,
                     color = colors.onBackground.copy(alpha = 0.59f),
-                    fontSize = 12.sp,
-                    lineHeight = 15.sp,
+                    style = AppText.songArtist,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -647,6 +636,10 @@ internal fun MusicListPage(
     onSongClick: (Song) -> Unit,
     appearance: NavigationAppearance,
     onAppearanceChange: (NavigationAppearance) -> Unit,
+    musicPreferences: MusicPreferences,
+    onMusicPreferencesChange: (MusicPreferences) -> Unit,
+    sleepDeadlineMs: Long,
+    onSleepTimer: (Int) -> Unit,
     settingsBackdrop: PrismalBackdrop,
     listState: LazyListState,
     bottomPadding: Dp,
@@ -678,10 +671,7 @@ internal fun MusicListPage(
             Text(
                 destination.label,
                 color = colors.onBackground,
-                fontSize = 32.sp,
-                lineHeight = 36.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.6).sp,
+                style = AppText.pageHeading,
                 modifier = Modifier.padding(end = 56.dp, bottom = 18.dp),
             )
         }
@@ -716,7 +706,9 @@ internal fun MusicListPage(
                 LibraryMessage("Your playlists will appear here.", false)
             }
             Destination.Settings -> item(key = "appearance") {
-                NavigationBlurSettings(appearance = appearance, onChange = onAppearanceChange, backdrop = settingsBackdrop)
+                NavigationBlurSettings(appearance = appearance, onChange = onAppearanceChange,
+                    music = musicPreferences, onMusicChange = onMusicPreferencesChange,
+                    sleepDeadlineMs = sleepDeadlineMs, onSleepTimer = onSleepTimer, backdrop = settingsBackdrop)
             }
             Destination.Home -> Unit
         }

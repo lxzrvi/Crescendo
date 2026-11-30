@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -122,13 +123,14 @@ internal fun SongOptionsHost(
     onShare: (Song) -> Unit,
     onDelete: (Song) -> Unit,
     onPlayNext: (Song) -> Unit,
+    onAddToPlaylist: (Song) -> Unit,
     onDetails: (Song) -> Unit,
     onFindArtist: (Song) -> Unit,
 ) {
     val progress by animateFloatAsState(
         targetValue = if (controller.visible) 1f else 0f,
-        animationSpec = if (controller.visible) spring(dampingRatio = 0.80f, stiffness = 480f)
-            else tween(180, easing = FastOutSlowInEasing),
+        animationSpec = if (controller.visible) spring(dampingRatio = 0.90f, stiffness = 360f)
+            else tween(240, easing = FastOutSlowInEasing),
         label = "songOptionsGrowth",
     )
     val target = controller.target
@@ -164,17 +166,26 @@ internal fun SongOptionsHost(
                 anchorRight = bounds.right.roundToInt(), anchorBottom = bounds.bottom.roundToInt(),
                 windowWidth = constraints.maxWidth, windowHeight = constraints.maxHeight,
                 topInset = statusInset.roundToPx(), bottomInset = navInset.roundToPx(),
-                requestedWidth = 250.dp.roundToPx(), requestedHeight = 205.dp.roundToPx(),
+                requestedWidth = 252.dp.roundToPx(), requestedHeight = 252.dp.roundToPx(),
                 gap = 6.dp.roundToPx(), margin = 8.dp.roundToPx(), minimumHeight = 110.dp.roundToPx(),
             )
         }
         val originX = ((bounds.center.x - placement.x) / placement.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.coerceIn(0f, 1f) * 0.28f }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.coerceIn(0f, 1f) * 0.36f }
             .background(Color.Black)
             .clickable(interactionSource = interaction, indication = null, enabled = controller.visible,
                 role = Role.Button) { controller.dismiss() }
             .semantics { contentDescription = "Dismiss song options" })
         if (bounds.width > 0f && bounds.height > 0f) {
+            // The selected row/card remains readable above the scrim, with a
+            // small soft glow rather than transparent text over a dimmed page.
+            Box(Modifier.offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
+                .size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
+                .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }
+                .shadow(14.dp, RoundedCornerShape(12.dp), clip = false,
+                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                .background(if (darkSurface) Color(0xFF252A31) else Color(0xFFF5F5F8), RoundedCornerShape(12.dp)))
             Canvas(Modifier.offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
                 .size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
                 .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }) {
@@ -218,6 +229,9 @@ internal fun SongOptionsHost(
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
                 MenuOption("Play next", R.drawable.ic_queue, foreground, controller.visible) {
                     controller.dismiss(); onPlayNext(song)
+                }
+                MenuOption("Add to playlist", R.drawable.ic_nav_playlist, foreground, controller.visible) {
+                    controller.dismiss(); onAddToPlaylist(song)
                 }
                 MenuOption("Song details", R.drawable.ic_info, foreground, controller.visible) {
                     controller.dismiss(); onDetails(song)

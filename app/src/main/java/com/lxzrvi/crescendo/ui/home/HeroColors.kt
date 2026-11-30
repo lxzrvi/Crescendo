@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.home
 
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -10,6 +11,24 @@ internal data class HeroColors(
     val main: Int, val second: Int, val third: Int, val fourth: Int, val fifth: Int,
     val lower: Int, val title: Int,
 )
+
+/** All seven fields follow the same continuous, wrapped carousel position. */
+internal fun heroPaletteAt(position: Float, palettes: List<HeroColors>): HeroColors {
+    require(palettes.isNotEmpty())
+    if (palettes.size == 1) return palettes.first()
+    val wrapped = (position % palettes.size + palettes.size) % palettes.size
+    val index = floor(wrapped).toInt().coerceIn(0, palettes.lastIndex)
+    val fraction = (wrapped - index).coerceIn(0f, 1f)
+    val blend = (fraction * fraction * (3f - 2f * fraction)).toDouble()
+    val from = palettes[index]
+    val to = palettes[(index + 1) % palettes.size]
+    return HeroColors(
+        mixColors(from.main, to.main, blend), mixColors(from.second, to.second, blend),
+        mixColors(from.third, to.third, blend), mixColors(from.fourth, to.fourth, blend),
+        mixColors(from.fifth, to.fifth, blend), mixColors(from.lower, to.lower, blend),
+        mixColors(from.title, to.title, blend),
+    )
+}
 
 /**
  * Preserve the cover hues while keeping the dark hero dark enough for light text,
@@ -30,7 +49,7 @@ internal fun heroColors(swatches: List<Int>, lowerEdge: Int?, fallback: Int, dar
     val titleCandidate = fromHsl(hsl.hue, titleSaturation, if (dark) 0.72 else 0.29)
     // Include a conservative bound for other covers encountered mid-crossfade, so
     // the animated wordmark stays readable between palette endpoints as well.
-    val worstCase = if (dark) 0xff484848.toInt() else 0xffe5e5e5.toInt()
+    val worstCase = if (dark) 0xff555555.toInt() else 0xffe5e5e5.toInt()
     val title = ensureTitleContrast(titleCandidate, listOf(mainTone, secondTone, thirdTone, fourthTone, fifthTone, lowerTone, worstCase), dark)
     return HeroColors(mainTone, secondTone, thirdTone, fourthTone, fifthTone, lowerTone, title)
 }
@@ -39,15 +58,15 @@ private fun richHeroTone(color: Int, dark: Boolean): Int {
     val hsl = toHsl(color)
     val saturation = when {
         hsl.saturation < 0.10 -> hsl.saturation
-        dark -> (hsl.saturation * 0.92 + 0.06).coerceAtMost(0.94)
+        dark -> (hsl.saturation * 1.18 + 0.10).coerceAtMost(1.0)
         else -> (hsl.saturation * 0.88 + 0.05).coerceAtMost(0.90)
     }
     // Give cover-derived hues a little more presence while the luminance limits
     // below continue to protect the light/dark foreground contrast.
-    val lightness = if (dark) 0.14 + 0.10 * hsl.lightness else 0.83 + 0.11 * hsl.lightness
+    val lightness = if (dark) 0.16 + 0.12 * hsl.lightness else 0.83 + 0.11 * hsl.lightness
     val tone = fromHsl(hsl.hue, saturation, lightness)
     // These limits also protect the unchanged white/black greeting and status icons.
-    return if (dark) constrainLuminance(tone, 0xff000000.toInt()) { it <= 0.064 }
+    return if (dark) constrainLuminance(tone, 0xff000000.toInt()) { it <= 0.09 }
         else constrainLuminance(tone, 0xffffffff.toInt()) { it >= 0.78 }
 }
 

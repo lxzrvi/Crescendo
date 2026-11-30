@@ -10,9 +10,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,13 +25,16 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,13 +57,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
+import com.lxzrvi.crescendo.data.MusicPreferences
+import com.lxzrvi.crescendo.ui.theme.AppText
 import com.styropyr0.prismal.PrismalBackdrop
-import com.styropyr0.prismal.components.PrismalGlassButton
 import com.styropyr0.prismal.drawPrismalGlass
 import com.styropyr0.prismal.effects.applyPrismalGlassEffects
 import com.styropyr0.prismal.shapes.PrismalCapsule
 import com.styropyr0.prismal.shapes.PrismalRoundedRectangle
 import com.styropyr0.prismal.sources.rememberPrismalCanvasSource
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -105,6 +110,10 @@ internal fun settingsSurfaceColor(dark: Boolean): Color = if (dark) Color.White.
 internal fun NavigationBlurSettings(
     appearance: NavigationAppearance,
     onChange: (NavigationAppearance) -> Unit,
+    music: MusicPreferences,
+    onMusicChange: (MusicPreferences) -> Unit,
+    sleepDeadlineMs: Long,
+    onSleepTimer: (Int) -> Unit,
     backdrop: PrismalBackdrop,
     modifier: Modifier = Modifier,
 ) {
@@ -135,18 +144,8 @@ internal fun NavigationBlurSettings(
         GlassSettingsGroup(source, dark) {
             Text("Theme", color = colors.onBackground, fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Spacer(Modifier.height(9.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                AppThemeMode.entries.forEach { mode ->
-                    val selectedMode = appearance.themeMode == mode
-                    PrismalGlassButton(
-                        onClick = { onChange(appearance.copy(themeMode = mode)) }, backdrop = source,
-                        modifier = Modifier.weight(1f).semantics { selected = selectedMode; contentDescription = "${mode.label} theme" },
-                        height = 40.dp, contentPadding = PaddingValues(horizontal = 2.dp),
-                        tint = if (selectedMode) colors.primary else Color.Unspecified,
-                        tintAlpha = 0.28f, surfaceColor = colors.onBackground.copy(alpha = 0.06f),
-                        specular = null, depthShadow = null,
-                    ) { Text(mode.label, maxLines = 1, color = colors.onBackground, fontSize = 12.sp) }
-                }
+            SolidThemeSegments(appearance.themeMode, dark) { mode ->
+                onChange(appearance.copy(themeMode = mode))
             }
             GlassDivider()
             Text("Accent color", color = colors.onBackground, fontWeight = FontWeight.Medium, fontSize = 14.sp)
@@ -174,6 +173,27 @@ internal fun NavigationBlurSettings(
             }
         }
         Spacer(Modifier.height(6.dp))
+        SettingsHeader("Music")
+        GlassSettingsGroup(source, dark) {
+            SettingSwitch("Skip silence", "Skip silent sections during playback", music.skipSilence, source) {
+                onMusicChange(music.copy(skipSilence = it))
+            }
+            GlassDivider()
+            SettingSwitch("Pause on unplug", "Pause when headphones disconnect", music.pauseOnUnplug, source) {
+                onMusicChange(music.copy(pauseOnUnplug = it))
+            }
+            GlassDivider()
+            SettingSwitch("Hide short songs", "Hide tracks shorter than 30 seconds", music.hideShortSongs, source) {
+                onMusicChange(music.copy(hideShortSongs = it))
+            }
+            GlassDivider()
+            SettingSwitch("Haptic feedback", "Feel ticks for navigation and player gestures", music.haptics, source) {
+                onMusicChange(music.copy(haptics = it))
+            }
+            GlassDivider()
+            SleepTimerSetting(sleepDeadlineMs, onSleepTimer)
+        }
+        Spacer(Modifier.height(6.dp))
         SettingsHeader("Background")
         GlassSettingsGroup(source, dark) {
             Text("Background photo", color = colors.onBackground, fontWeight = FontWeight.Medium, fontSize = 14.sp)
@@ -198,6 +218,69 @@ internal fun NavigationBlurSettings(
             }
         }
     }
+}
+
+/** A solid, sliding selector; unlike the surrounding cards it never samples live glass. */
+@Composable
+private fun SolidThemeSegments(current: AppThemeMode, dark: Boolean, onSelect: (AppThemeMode) -> Unit) {
+    val items = AppThemeMode.entries
+    BoxWithConstraints(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(13.dp))
+        .background(if (dark) Color(0xFF25252B) else Color(0xFFE7E7EC))) {
+        val segment = maxWidth / items.size.toFloat()
+        val position by animateDpAsState(segment * items.indexOf(current).coerceAtLeast(0).toFloat(),
+            spring(dampingRatio = 0.88f, stiffness = 420f), label = "solidThemeSelection")
+        Box(Modifier.offset(x = position).width(segment).height(42.dp).padding(3.dp)
+            .clip(RoundedCornerShape(10.dp)).background(if (dark) Color(0xFF55555F) else Color.White))
+        Row(Modifier.fillMaxWidth().height(42.dp)) {
+            items.forEach { mode ->
+                Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.RadioButton) { onSelect(mode) }
+                    .semantics { selected = current == mode; contentDescription = "${mode.label} theme" },
+                    contentAlignment = Alignment.Center) {
+                    Text(mode.label, color = if (dark) Color.White else Color(0xFF202026),
+                        style = AppText.settingsDetail, fontWeight = if (current == mode) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerSetting(deadlineMs: Long, onSelectMinutes: (Int) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(deadlineMs) {
+        now = System.currentTimeMillis()
+        while (deadlineMs > now) {
+            delay(10_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    val remaining = ((deadlineMs - now).coerceAtLeast(0L) + 59_999L) / 60_000L
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text("Sleep timer", style = AppText.settingsTitle, color = MaterialTheme.colorScheme.onBackground)
+            Text(if (remaining > 0L) "$remaining min remaining" else "Off · pause playback after a set time",
+                style = AppText.settingsDetail, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.62f))
+        }
+        TextButton(onClick = { choosing = true }) { Text(if (remaining > 0L) "Change" else "Set") }
+    }
+    if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text("Sleep timer") },
+        text = {
+            Column {
+                listOf(15, 30, 45, 60, 90).forEach { minutes ->
+                    TextButton(onClick = { onSelectMinutes(minutes); choosing = false }, modifier = Modifier.fillMaxWidth()) {
+                        Text("$minutes minutes")
+                    }
+                }
+                if (deadlineMs > 0L) TextButton(onClick = { onSelectMinutes(0); choosing = false },
+                    modifier = Modifier.fillMaxWidth()) { Text("Turn off") }
+                Text("Crescendo pauses when it leaves the foreground.", style = AppText.settingsDetail,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        },
+        confirmButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } })
 }
 
 @Composable
@@ -232,8 +315,8 @@ private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, bac
     val thumbX by animateDpAsState(if (checked) 24.dp else 2.dp, spring(stiffness = 450f), label = "glassToggle")
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, color = colors.onBackground, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-            Text(subtitle, color = colors.onBackground.copy(alpha = 0.62f), fontSize = 12.sp, lineHeight = 15.sp)
+            Text(title, color = colors.onBackground, style = AppText.settingsTitle)
+            Text(subtitle, color = colors.onBackground.copy(alpha = 0.62f), style = AppText.settingsDetail)
         }
         Box(Modifier.width(54.dp).height(32.dp).clip(PrismalCapsule())
             .background(if (checked) colors.primary else colors.onBackground.copy(alpha = 0.20f))

@@ -27,23 +27,29 @@ class HeroCarouselMathTest {
     }
 
     @Test
-    fun turningRevealsNeighborsWithDepthAndIsContinuousAcrossTheWrap() {
+    fun turningCrossfadesNeighborsAndIsContinuousAcrossTheWrap() {
         val outgoing = carouselCardMotion(0, 0.5f, 6)
         val incoming = carouselCardMotion(1, 0.5f, 6)
         val rear = carouselCardMotion(3, 0.5f, 6)
-        assertTrue(outgoing.alpha > 0.7f && incoming.alpha > 0.7f)
-        assertTrue(rear.alpha < outgoing.alpha)
-        assertTrue("A flipped rear face should remain visible during the turn", rear.alpha > 0.2f)
+        assertEquals(0.5f, outgoing.alpha, 0.0001f)
+        assertEquals(0.5f, incoming.alpha, 0.0001f)
+        assertEquals(0f, rear.alpha, 0.0001f)
         assertEquals(carouselCardMotion(0, -0.2f, 6).angleRadians,
             carouselCardMotion(0, 5.8f, 6).angleRadians, 0.0001f)
         assertEquals(1f, carouselCardMotion(0, 0f, 1).alpha, 0.0001f)
     }
 
     @Test
-    fun smallLibrariesKeepBothTurningCoversVisibleAndHideTheRearSeam() {
-        for (count in 2..4) {
-            assertTrue(carouselCardMotion(0, 0.5f, count).alpha > 0.75f)
-            assertTrue(carouselCardMotion(1, 0.5f, count).alpha > 0.75f)
+    fun smoothstepIsMonotonicForEveryLibrarySizeAndHidesTheRearSeam() {
+        for (count in 2..6) {
+            var previous = 1f
+            for (step in 0..100) {
+                val value = carouselCardMotion(0, step / 100f, count).alpha
+                assertTrue("count=$count step=$step", value <= previous + 0.0001f)
+                previous = value
+            }
+            assertEquals(0.5f, carouselCardMotion(0, 0.5f, count).alpha, 0.0001f)
+            assertEquals(0.5f, carouselCardMotion(1, 0.5f, count).alpha, 0.0001f)
         }
         assertEquals(0f, carouselCardMotion(3, 0.001f, 6).alpha, 0.0001f)
         assertEquals(0f, carouselCardMotion(3, -0.001f, 6).alpha, 0.0001f)

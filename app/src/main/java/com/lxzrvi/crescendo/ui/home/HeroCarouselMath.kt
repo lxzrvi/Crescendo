@@ -3,9 +3,7 @@ package com.lxzrvi.crescendo.ui.home
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 internal const val HERO_MAX_CARDS = 6
 internal const val HERO_AUTO_ADVANCE_MS = 60_000L
@@ -26,26 +24,12 @@ internal fun carouselCardMotion(index: Int, position: Float, count: Int): Carous
     if (relative > count / 2f) relative -= count
     val angle = relative * (2f * PI.toFloat() / count)
     val depth = ((cos(angle) + 1f) / 2f).coerceIn(0f, 1f)
-    val betweenSlots = abs(position - position.roundToInt())
-    val movingReveal = (betweenSlots * 4f).coerceIn(0f, 1f)
-    // At rest only the front is shown. During a turn the reversed faces must
-    // also be visible behind it, not disappear merely because cos(angle) < 0.
-    // Fade the exact 180-degree seam to zero before the wrapped angle flips.
-    val visibleDepth = ((depth - 0.10f) / 0.90f).coerceIn(0f, 1f)
-    val falloff = when {
-        count <= 2 -> 0.25f
-        count <= 4 -> 0.50f
-        else -> 2f
-    }
-    val seamFade = (abs(sin(angle)) * 4f).coerceIn(0f, 1f)
-    val frontAlpha = visibleDepth.pow(falloff)
-    val sideAlpha = (movingReveal * seamFade * (0.42f + 0.65f * depth)).coerceIn(0f, 1f)
-    // Do not switch formulas abruptly at the half-slot. Both neighbouring
-    // cards use the same smooth blend there, including when a swipe reverses.
-    val blend = ((abs(relative) - 0.35f) / 0.30f).coerceIn(0f, 1f)
-    val smoothBlend = blend * blend * (3f - 2f * blend)
-    val alpha = frontAlpha * (1f - smoothBlend) + sideAlpha * smoothBlend
-    return CarouselCardMotion(angle, depth, alpha.coerceIn(0f, 1f))
+    // Opacity depends only on distance from the front. This monotonic
+    // smoothstep has zero slope at both ends and never switches formulas
+    // halfway through a turn or flashes at the wrapped rear seam.
+    val visibility = (1f - abs(relative)).coerceIn(0f, 1f)
+    val alpha = visibility * visibility * (3f - 2f * visibility)
+    return CarouselCardMotion(angle, depth, alpha)
 }
 
 /** A drag at either physical end selects the first or last actual slot. */

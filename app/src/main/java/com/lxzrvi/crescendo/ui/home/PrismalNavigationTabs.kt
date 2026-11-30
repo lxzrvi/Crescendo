@@ -62,6 +62,7 @@ internal fun PrismalNavigationTabs(
     val useLegacyBlur = liveBlur && !PrismalGlass.supportsBackdropBlur
     val clearDraw: DrawScope.() -> Unit = remember { { } }
     val clearBackdrop = rememberPrismalCanvasSource(clearDraw)
+    val hapticsEnabled = LocalMusicHaptics.current
     val selection = rememberUpdatedState(selectedIndex.coerceIn(0, tabs.lastIndex))
     val callback = rememberUpdatedState(onTabSelected)
     // Prismal observes this stable provider while the actual selection changes.
@@ -92,7 +93,7 @@ internal fun PrismalNavigationTabs(
                 tintDropletContent = true,
                 dropletContentTint = MaterialTheme.colorScheme.primary,
                 renderWithLowOverhead = true,
-                hapticFeedback = controlsEnabled,
+                hapticFeedback = controlsEnabled && hapticsEnabled,
             ) {
                 tabs.forEachIndexed { index, destination ->
                     PrismalGlassBottomTab(

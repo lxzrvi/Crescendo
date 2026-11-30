@@ -2,15 +2,15 @@ package com.lxzrvi.crescendo.ui.home
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.Path as AndroidPath
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,6 +49,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -62,8 +65,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.PathParser
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
 import dev.chrisbanes.haze.HazeInput
@@ -72,13 +78,12 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val PROFILE_STEP_DP = 62f
-private const val PROFILE_STAGGER_MS = 65L
+// A 45-degree turn places the original mark's 300-unit lobes at the corners
+// of a square. Scaling its 135-unit radius to 25dp makes this spacing 78.57dp.
+private const val PROFILE_STEP_DP = 78.56742f
 
 /** Four moving glass nodes around the profile anchor; no extra decorative background shape. */
 @Composable
@@ -95,7 +100,6 @@ internal fun ProfileMenu(
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { context.getSharedPreferences("profile", android.content.Context.MODE_PRIVATE) }
     val store = remember(context) { BackgroundPhotoStore(context, "crescendo_profile_photo") }
@@ -115,27 +119,16 @@ internal fun ProfileMenu(
         }
     }
 
-    val avatar = remember { Animatable(0f) }
-    val edit = remember { Animatable(0f) }
-    val settings = remember { Animatable(0f) }
-    val feedback = remember { Animatable(0f) }
+    // One spring drives the silhouette, avatar, staged icons and scrim.
+    // A critically damped close avoids bouncing the mark after dismissal.
+    val animation = remember { Animatable(0f) }
     LaunchedEffect(expanded) {
-        coroutineScope {
-            launch { avatar.animateTo(if (expanded) 1f else 0f, spring(dampingRatio = 0.45f, stiffness = 350f)) }
-            val items = listOf(edit, settings, feedback)
-            val damping = listOf(0.38f, 0.34f, 0.31f)
-            items.forEachIndexed { index, node ->
-                launch {
-                    delay((if (expanded) index else 2 - index) * PROFILE_STAGGER_MS)
-                    node.animateTo(if (expanded) 1f else 0f,
-                        spring(dampingRatio = damping[index], stiffness = 300f))
-                }
-            }
-        }
+        animation.animateTo(if (expanded) 1f else 0f,
+            spring(dampingRatio = if (expanded) 0.82f else 1f, stiffness = 340f))
     }
-    val scrim by animateFloatAsState(if (expanded) 1f else 0f, tween(240), label = "profileScrim")
-    val visible = expanded || scrim > 0.001f || edit.value > 0.001f ||
-        settings.value > 0.001f || feedback.value > 0.001f
+    val progress = animation.value.coerceIn(0f, 1f)
+    val scrim = progress
+    val visible = expanded || progress > 0.001f
     BackHandler(enabled = expanded) { onExpandedChange(false) }
 
     val tint = if (dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.28f)
@@ -155,46 +148,10 @@ internal fun ProfileMenu(
         Color.White.copy(alpha = if (dark) 0.15f else 0.18f), Color.Transparent,
         Color.Black.copy(alpha = if (dark) 0.10f else 0.04f),
     )) }
-    val avatarProgress = avatar.value
-    val editProgress = edit.value
-    val settingsProgress = settings.value
-    val feedbackProgress = feedback.value
-    val shape = remember(avatarProgress, editProgress, settingsProgress, feedbackProgress, rtl, density) {
-        val unit = density.density
-        val anchorX = (if (rtl) 34f else 116f) * unit
-        val anchorY = 34f * unit
-        val sign = if (rtl) 1f else -1f
-        val baseRadius = (24f + 2f * avatarProgress.coerceIn(0f, 1.2f)) * unit
-        val nodes = mutableListOf(GooPrimitive(anchorX, anchorY, baseRadius, baseRadius, baseRadius, 0f))
-        fun node(progress: Float, x: Float, y: Float) {
-            val p = progress.coerceIn(0f, 1.18f)
-            if (p <= 0.001f) return
-            val radius = 25f * unit * p.coerceAtMost(1f)
-            nodes.add(GooPrimitive(anchorX + sign * x * unit * p, anchorY + y * unit * p,
-                radius, radius, radius, 32f * unit * p.coerceAtMost(1f)))
-        }
-        node(editProgress, PROFILE_STEP_DP, 0f)
-        node(settingsProgress, PROFILE_STEP_DP, PROFILE_STEP_DP)
-        val fp = feedbackProgress.coerceIn(0f, 1.18f)
-        val sp = settingsProgress.coerceIn(0f, 1.18f)
-        if (fp > 0.001f) {
-            val radius = 25f * unit * fp.coerceAtMost(1f)
-            // A separate union (without a vertical neck) preserves the open
-            // side of Crescendo's mark instead of making a closed four-node ring.
-            nodes.add(GooPrimitive(anchorX, anchorY + PROFILE_STEP_DP * unit * fp,
-                radius, radius, radius, 0f))
-            val connection = minOf(fp, sp).coerceAtMost(1f)
-            if (connection > 0.001f) {
-                val bridgeRadius = 12f * unit * connection
-                val settingsX = anchorX + sign * PROFILE_STEP_DP * unit * sp
-                val settingsY = anchorY + PROFILE_STEP_DP * unit * sp
-                val feedbackY = anchorY + PROFILE_STEP_DP * unit * fp
-                nodes.add(GooPrimitive((settingsX + anchorX) / 2f, (settingsY + feedbackY) / 2f,
-                    bridgeRadius, bridgeRadius, bridgeRadius, 10f * unit * connection))
-            }
-        }
-        GooShape(nodes, 2.6f * unit)
+    val sourcePath = remember(context) {
+        PathParser.createPathFromPathData(context.getString(R.string.launcher_mark_path)) ?: AndroidPath()
     }
+    val shape = remember(sourcePath, progress) { ProfileMarkShape(sourcePath, progress) }
 
     Box(Modifier.fillMaxSize()) {
         if (visible) {
@@ -213,16 +170,16 @@ internal fun ProfileMenu(
                     performanceMode = HazePerformanceMode.Balanced) else Modifier)
                 .background(if (liveBlur) tint else fallback).background(sheen))
             val dx = if (rtl) PROFILE_STEP_DP else -PROFILE_STEP_DP
-            ProfileAction("Edit profile", R.drawable.ic_edit_profile, editProgress, dx, 0f, expanded) {
+            ProfileAction("Edit profile", R.drawable.ic_edit_profile, progress, stageReveal(progress, 0.12f), dx, 0f, expanded) {
                 draftName = profileName
                 onExpandedChange(false)
                 editing = true
             }
-            ProfileAction("Settings", R.drawable.ic_nav_settings, settingsProgress, dx, PROFILE_STEP_DP, expanded) {
+            ProfileAction("Settings", R.drawable.ic_nav_settings, progress, stageReveal(progress, 0.23f), dx, PROFILE_STEP_DP, expanded) {
                 onExpandedChange(false)
                 onSettings()
             }
-            ProfileAction("Feedback", R.drawable.ic_feedback, feedbackProgress, 0f, PROFILE_STEP_DP,
+            ProfileAction("Feedback", R.drawable.ic_feedback, progress, stageReveal(progress, 0.34f), 0f, PROFILE_STEP_DP,
                 expanded) {
                 onExpandedChange(false)
                 try {
@@ -232,7 +189,7 @@ internal fun ProfileMenu(
                 }
             }
             Box(Modifier.align(Alignment.TopEnd).size(68.dp), contentAlignment = Alignment.Center) {
-                val bubbleSize = (48f + 4f * avatarProgress.coerceIn(0f, 1f)).dp
+                val bubbleSize = 50.dp
                 Box(
                     Modifier.size(bubbleSize).clip(CircleShape)
                         .clickable(role = Role.Button) { onExpandedChange(!expanded) }
@@ -294,18 +251,48 @@ internal fun ProfileMenu(
     )
 }
 
+/** The same SVG path as the launcher, rotated 45° and anchored on the avatar lobe. */
+private class ProfileMarkShape(private val source: AndroidPath, private val progress: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val anchorX = if (rtl) with(density) { 34.dp.toPx() } else size.width - with(density) { 34.dp.toPx() }
+        val anchorY = with(density) { 34.dp.toPx() }
+        val radius = with(density) { 25.dp.toPx() }
+        val scale = radius / 135f * progress.coerceIn(0f, 1f)
+        val c = 0.70710677f
+        val corner = 300f * c
+        val mirror = if (rtl) -1f else 1f
+        val matrix = Matrix().apply {
+            setValues(floatArrayOf(
+                mirror * scale * c, -mirror * scale * c, anchorX - mirror * scale * corner,
+                scale * c, scale * c, anchorY + scale * corner,
+                0f, 0f, 1f,
+            ))
+        }
+        val mark = AndroidPath(source).apply { transform(matrix) }
+        val avatar = AndroidPath().apply { addCircle(anchorX, anchorY, radius, AndroidPath.Direction.CW) }
+        mark.op(avatar, AndroidPath.Op.UNION)
+        return Outline.Generic(mark.asComposePath())
+    }
+}
+
+private fun stageReveal(progress: Float, delay: Float): Float {
+    val t = ((progress - delay) / (0.82f - delay)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
 @Composable
 private fun BoxScope.ProfileAction(
     label: String,
     icon: Int,
     progress: Float,
+    reveal: Float,
     targetX: Float,
     targetY: Float,
     expanded: Boolean,
     surface: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val reveal = ((progress - 0.16f) / 0.55f).coerceIn(0f, 1f)
     if (reveal <= 0.001f) return
     val density = LocalDensity.current
     val travelX = with(density) { targetX.dp.toPx() }

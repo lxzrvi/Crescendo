@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
@@ -23,12 +24,13 @@ import dev.chrisbanes.haze.blur.hazeBlur
 
 /** Live status-area blur with a soft, continuous fade into the page. */
 @Composable
-internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean) {
+internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean, scrollStrength: Float) {
+    val strength = scrollStrength.coerceIn(0f, 1f)
+    if (strength <= 0f) return
     val background = MaterialTheme.colorScheme.background
     val statusHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // Fade continuously below the system icons, but finish before the Home
-    // wordmark starts so the overlay never washes out or blurs its changing color.
-    val totalHeight = statusHeight + 6.dp
+    // The mask ends fully transparent 34dp below the status-bar inset.
+    val totalHeight = statusHeight + 34.dp
     val fadeMask = remember {
         Brush.verticalGradient(
             0f to Color.Black.copy(alpha = 0.88f),
@@ -37,15 +39,15 @@ internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean) {
             1f to Color.Transparent,
         )
     }
-    val style = remember(fadeMask) {
+    val style = remember(fadeMask, background) {
         HazeBlurStyle {
             blurEnabled(true)
-            blurRadius(18.dp)
+            blurRadius(24.dp)
             noiseFactor(0f)
-            // Blur the sampled page itself, not a separately colored scrim.
+            // Blur the sampled page itself. Devices without blur get a soft tint instead.
             backgroundColor(Color.Transparent)
             colorEffects(emptyList())
-            fallbackColorEffect(HazeColorEffect.tint(Color.Transparent))
+            fallbackColorEffect(HazeColorEffect.tint(background.copy(alpha = 0.58f)))
             progressive(HazeProgressive.Brush(fadeMask))
             mask(fadeMask)
         }
@@ -62,6 +64,7 @@ internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean) {
         modifier = Modifier
             .fillMaxWidth()
             .height(totalHeight)
+            .graphicsLayer { alpha = strength }
             .then(
                 if (liveBlur) Modifier.hazeBlur(
                     input = input,

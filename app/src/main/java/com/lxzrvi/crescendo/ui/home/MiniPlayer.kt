@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.Song
+import com.lxzrvi.crescendo.ui.theme.AppText
 import com.styropyr0.prismal.PrismalBackdrop
 import com.styropyr0.prismal.PrismalGlass
 import com.styropyr0.prismal.drawPrismalGlass
@@ -106,10 +107,15 @@ internal fun MiniPlayer(
     progress: State<Float>,
     compact: Float,
     barHeight: Dp,
+    sheetProgress: Float,
+    sheetTravelPx: Int,
     onToggle: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onOpen: () -> Unit,
+    onSheetDragStart: () -> Unit,
+    onSheetDrag: (Float) -> Unit,
+    onSheetDragEnd: (Boolean) -> Unit,
     pageBackdrop: PrismalBackdrop,
     pageInput: HazeInput.Sources,
     liveBlur: Boolean,
@@ -174,7 +180,10 @@ internal fun MiniPlayer(
     val scope = rememberCoroutineScope()
     val latestNext by rememberUpdatedState(onNext)
     val latestPrevious by rememberUpdatedState(onPrevious)
-    val latestOpen by rememberUpdatedState(onOpen)
+    val latestSheetStart by rememberUpdatedState(onSheetDragStart)
+    val latestSheetDrag by rememberUpdatedState(onSheetDrag)
+    val latestSheetEnd by rememberUpdatedState(onSheetDragEnd)
+    val hapticsEnabled = LocalMusicHaptics.current
     val view = LocalView.current
     val latestNextSong by rememberUpdatedState(nextSong)
     val latestPreviousSong by rememberUpdatedState(previousSong)
@@ -185,6 +194,7 @@ internal fun MiniPlayer(
         listOfNotNull(previousSong, nextSong).distinctBy { it.id }.forEach { artwork.load(it, previewSizePx) }
     }
     var drag by remember { mutableFloatStateOf(0f) }
+    var rawDrag by remember { mutableFloatStateOf(0f) }
     var upwardDrag by remember { mutableFloatStateOf(0f) }
     var trackWidth by remember { mutableIntStateOf(1) }
     var swipeJob by remember { mutableStateOf<Job?>(null) }
@@ -195,8 +205,8 @@ internal fun MiniPlayer(
         swipeJob?.cancel()
         val requested = if (commit) miniSwipeDirection(drag, threshold, rtl) else 0
         val direction = when {
-            requested > 0 && latestNextSong == null -> 0
-            requested < 0 && latestPreviousSong == null -> 0
+            requested > 0 && (latestNextSong == null || latestNextSong?.id == song.id) -> 0
+            requested < 0 && (latestPreviousSong == null || latestPreviousSong?.id == song.id) -> 0
             else -> requested
         }
         val start = drag
@@ -223,30 +233,21 @@ internal fun MiniPlayer(
     }
 
     Box(
-        modifier = modifier.fillMaxWidth().height(barHeight).graphicsLayer {
-            val stretch = (abs(drag) / minimumTravel).coerceIn(0f, 1f)
-            val opening = (upwardDrag / openThreshold).coerceIn(0f, 1f)
-            scaleX = 1f + 0.035f * stretch - 0.025f * opening
-            scaleY = 1f - 0.025f * stretch + 0.035f * opening
-            translationY = -upwardDrag * 0.35f
-        }.blockTouchThrough().then(glass)
-            .pointerInput(rtl, threshold, openThreshold) {
+        modifier = modifier.fillMaxWidth().height(barHeight)
+            // Keep gesture coordinates stationary while the visual layer follows the finger.
+            .pointerInput(rtl, threshold, openThreshold, hapticsEnabled, song.id) {
                 var axis = SwipeAxis.Undecided
                 var armedDirection = 0
                 var openArmed = false
+                var verticalStarted = false
                 fun tick() {
-                    view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                    if (hapticsEnabled) view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
                         HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
                 }
                 fun settleUp(open: Boolean) {
-                    val released = upwardDrag
-                    swipeJob?.cancel()
-                    swipeJob = scope.launch {
-                        if (open && released >= openThreshold) latestOpen()
-                        Animatable(released).animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 320f)) {
-                            upwardDrag = value
-                        }
-                    }
+                    if (verticalStarted) latestSheetEnd(open && upwardDrag >= openThreshold)
+                    verticalStarted = false
+                    upwardDrag = 0f
                 }
                 detectDragGestures(
                     onDragStart = {
@@ -254,6 +255,8 @@ internal fun MiniPlayer(
                         axis = SwipeAxis.Undecided
                         armedDirection = 0
                         openArmed = false
+                        verticalStarted = false
+                        rawDrag = 0f
                         upwardDrag = 0f
                     },
                     onDrag = { change, amount ->
@@ -261,17 +264,24 @@ internal fun MiniPlayer(
                         when (axis) {
                             SwipeAxis.Horizontal -> {
                                 val max = maxOf(trackWidth.toFloat(), minimumTravel)
-                                drag = (drag + amount.x).coerceIn(-max, max)
+                                rawDrag += amount.x
+                                val physicalDirection = miniSwipeDirection(rawDrag, 0f, rtl)
+                                val available = (physicalDirection > 0 && latestNextSong != null && latestNextSong?.id != song.id) ||
+                                    (physicalDirection < 0 && latestPreviousSong != null && latestPreviousSong?.id != song.id)
+                                drag = rubberBandDistance(rawDrag * if (available) 1f else 0.32f, threshold, max)
                                 val requested = miniSwipeDirection(drag, threshold, rtl)
-                                val available = (requested > 0 && latestNextSong != null) ||
-                                    (requested < 0 && latestPreviousSong != null)
                                 val armed = if (available) requested else 0
                                 if (armed != 0 && armed != armedDirection) tick()
                                 armedDirection = armed
                                 change.consume()
                             }
                             SwipeAxis.Vertical -> {
-                                upwardDrag = (upwardDrag - amount.y).coerceIn(0f, openThreshold * 1.5f)
+                                if (!verticalStarted) {
+                                    latestSheetStart()
+                                    verticalStarted = true
+                                }
+                                upwardDrag = (upwardDrag - amount.y).coerceIn(0f, openThreshold * 4f)
+                                latestSheetDrag(-amount.y)
                                 val armed = upwardDrag >= openThreshold
                                 if (armed && !openArmed) tick()
                                 openArmed = armed
@@ -290,13 +300,25 @@ internal fun MiniPlayer(
                     },
                 )
             }
+            .graphicsLayer {
+                val stretch = (abs(drag) / minimumTravel).coerceIn(0f, 1f)
+                // This is the very same animated progress as the full sheet;
+                // at gesture time one pixel of finger travel equals one pixel here.
+                val opening = (sheetProgress * 5f).coerceIn(0f, 1f)
+                scaleX = 1f + 0.035f * stretch - 0.025f * opening
+                scaleY = 1f - 0.025f * stretch + 0.035f * opening
+                translationY = -sheetProgress.coerceIn(0f, 1f) * sheetTravelPx
+                alpha = 1f - opening
+            }.blockTouchThrough().then(glass)
             .clickable(role = Role.Button, onClick = onOpen)
             .semantics {
                 contentDescription = "Now playing ${song.title}. Tap or swipe up to open. Swipe sideways to change songs."
-                customActions = listOf(
-                    CustomAccessibilityAction("Next song") { onNext(); true },
-                    CustomAccessibilityAction("Previous song") { onPrevious(); true },
-                )
+                customActions = buildList {
+                    if (nextSong != null && nextSong.id != song.id)
+                        add(CustomAccessibilityAction("Next song") { onNext(); true })
+                    if (previousSong != null && previousSong.id != song.id)
+                        add(CustomAccessibilityAction("Previous song") { onPrevious(); true })
+                }
             }
             .border(0.8.dp, borderBrush, shape)
             .drawWithContent {
@@ -412,10 +434,10 @@ private fun MiniTrackContent(
         SongArtwork(song, artwork, Modifier.size(48.dp).clip(RoundedCornerShape(radius - 4.dp)), 48.dp)
         Spacer(Modifier.width(5.dp))
         Column(Modifier.weight(1f)) {
-            Text(song.title, color = colors.onBackground, fontSize = 14.sp, lineHeight = 17.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.title, color = colors.onBackground, style = AppText.miniTitle,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(error ?: song.artist, color = if (error != null) colors.primary else colors.onBackground.copy(alpha = 0.65f),
-                fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                style = AppText.miniArtist, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

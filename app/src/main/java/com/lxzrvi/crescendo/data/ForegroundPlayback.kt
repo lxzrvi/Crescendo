@@ -44,6 +44,8 @@ internal class ForegroundPlayback(
         private set
     private var shuffledIds: List<String> = emptyList()
     private var librarySongs: List<Song> = emptyList()
+    // Null means the whole library; a playlist keeps its own saved play order.
+    private var playlistOrder: List<String>? = null
     private val backStack = ArrayDeque<Song>()
     private val forwardStack = ArrayDeque<Song>()
     private var pendingCountId: String? = null
@@ -72,6 +74,27 @@ internal class ForegroundPlayback(
 
     init { player.addListener(listener) }
 
+    /** Apply the switches to the actual ExoPlayer, including while a song is playing. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun applyPreferences(preferences: MusicPreferences) {
+        player.setSkipSilenceEnabled(preferences.skipSilence)
+        player.setHandleAudioBecomingNoisy(preferences.pauseOnUnplug)
+    }
+
+    fun pause() { player.pause() }
+
+    /** Start a playlist in its own saved order, rather than silently switching to the whole library. */
+    fun playPlaylist(songs: List<Song>, selected: Song) {
+        if (songs.none { it.id == selected.id }) return
+        playlistOrder = songs.map { it.id }.distinct()
+        nextUp = emptyList()
+        forwardStack.clear()
+        if (shuffleEnabled) reshuffle(songs.distinctBy { it.id })
+        if (currentSong?.id == selected.id) {
+            if (!isPlaying) toggle()
+        } else startSong(selected, rememberCurrent = true, clearForward = true)
+    }
+
     /** Keep previews, auto-advance and queued entries in sync with MediaStore changes. */
     fun updateLibrary(songs: List<Song>) {
         librarySongs = songs
@@ -79,7 +102,13 @@ internal class ForegroundPlayback(
         nextUp = nextUp.filter { it.id in ids }
         backStack.removeAll { it.id !in ids }
         forwardStack.removeAll { it.id !in ids }
-        if (shuffleEnabled && (shuffledIds.size != ids.size || shuffledIds.toSet() != ids)) reshuffle(songs)
+        playlistOrder = playlistOrder?.filter { it in ids }
+        val active = playlistOrder?.let { order ->
+            val byId = songs.associateBy { it.id }
+            order.mapNotNull(byId::get)
+        } ?: songs
+        val activeIds = active.mapTo(HashSet()) { it.id }
+        if (shuffleEnabled && (shuffledIds.size != activeIds.size || shuffledIds.toSet() != activeIds)) reshuffle(active)
     }
 
     /** Selecting the playing song continues the existing tap-to-toggle behavior. */
@@ -87,6 +116,8 @@ internal class ForegroundPlayback(
         if (currentSong?.id == song.id) {
             toggle()
         } else {
+            playlistOrder = null
+            if (shuffleEnabled) reshuffle(librarySongs)
             startSong(song, rememberCurrent = true, clearForward = true)
         }
     }
@@ -114,11 +145,14 @@ internal class ForegroundPlayback(
     fun toggleShuffle(songs: List<Song>, startRandom: Boolean = true) {
         if (songs.isEmpty()) return
         librarySongs = songs
+        if (startRandom) playlistOrder = null
         shuffleEnabled = !shuffleEnabled
         forwardStack.clear()
         if (shuffleEnabled) {
-            reshuffle(songs)
-            if (startRandom) songs.firstOrNull { it.id == shuffledIds.firstOrNull() }?.let { startOrRestart(it) }
+            val byId = songs.associateBy { it.id }
+            val active = playlistOrder?.mapNotNull(byId::get) ?: songs
+            reshuffle(active)
+            if (startRandom) active.firstOrNull { it.id == shuffledIds.firstOrNull() }?.let { startOrRestart(it) }
         } else shuffledIds = emptyList()
     }
 
@@ -155,14 +189,24 @@ internal class ForegroundPlayback(
         else startSong(target, rememberCurrent = false, clearForward = false)
     }
 
-    /** The queue screen previews exactly the pending songs, then the current play order. */
+    /** The queue screen previews the real automatic order, including an explicit next-up list. */
     fun queue(songs: List<Song>): List<Song> {
-        val ordered = orderedIds(songs)
-        val start = ordered.indexOf(currentSong?.id)
-        val afterCurrent = if (start >= 0) ordered.drop(start + 1) + ordered.take(start) else ordered
-        val byId = songs.associateBy { it.id }
-        return (nextUp + forwardStack.toList().asReversed() + afterCurrent.mapNotNull(byId::get))
-            .distinctBy { it.id }
+        val forward = forwardStack.toList().asReversed()
+        val byId = (songs + nextUp + forward + listOfNotNull(currentSong)).associateBy { it.id }
+        return upcomingPlaybackIds(orderedIds(songs), currentSong?.id, nextUp.map { it.id },
+            forward.map { it.id }, repeatMode).mapNotNull(byId::get)
+    }
+
+    /** Consume the tapped occurrence, not the first matching song ID in a repeating queue. */
+    fun selectFromQueue(index: Int, song: Song, songs: List<Song>) {
+        val forward = forwardStack.toList().asReversed().map { it.id }
+        val selection = queueSelectionAt(orderedIds(songs), currentSong?.id, nextUp.map { it.id },
+            forward, repeatMode, index) ?: return
+        // Ignore a stale tap if playback changed between drawing and clicking the row.
+        if (selection.songId != song.id) return
+        nextUp = nextUp.drop(selection.queuedToConsume)
+        repeat(selection.forwardToConsume) { forwardStack.removeLast() }
+        startOrRestart(song, clearForward = false)
     }
 
     fun positionMs(): Long = player.currentPosition.coerceAtLeast(0L)
@@ -203,7 +247,8 @@ internal class ForegroundPlayback(
     }
 
     private fun orderedIds(songs: List<Song>): List<String> {
-        val ids = songs.map { it.id }
+        val available = songs.mapTo(HashSet()) { it.id }
+        val ids = playlistOrder?.filter { it in available } ?: songs.map { it.id }
         return if (shuffleEnabled && shuffledIds.size == ids.size && shuffledIds.toSet() == ids.toSet()) shuffledIds else ids
     }
 
@@ -225,8 +270,10 @@ internal class ForegroundPlayback(
             return
         }
         val ids = orderedIds(librarySongs)
+        val index = ids.indexOf(song.id)
         val canAdvance = nextUp.isNotEmpty() || forwardStack.isNotEmpty() ||
-            (ids.size > 1 && (repeatMode == PlaybackRepeatMode.All || ids.indexOf(song.id) < ids.lastIndex))
+            (ids.isNotEmpty() && (index < 0 ||
+                (ids.size > 1 && (repeatMode == PlaybackRepeatMode.All || index < ids.lastIndex))))
         if (canAdvance) next(librarySongs)
         else if (repeatMode == PlaybackRepeatMode.All && ids.size == 1) startOrRestart(song)
     }
@@ -279,6 +326,7 @@ internal class ForegroundPlayback(
         isLoading = false
         errorMessage = null
         nextUp = emptyList()
+        playlistOrder = null
         backStack.clear()
         forwardStack.clear()
     }

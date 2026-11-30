@@ -1,11 +1,27 @@
 package com.lxzrvi.crescendo.ui.home
 
 import kotlin.random.Random
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HeroColorsTest {
+    @Test
+    fun everyPaletteFieldFollowsTheSameContinuousWrappedPosition() {
+        val black = 0xff000000.toInt()
+        val white = 0xffffffff.toInt()
+        val gray = 0xff808080.toInt()
+        val start = HeroColors(black, black, black, black, black, black, black)
+        val end = HeroColors(white, white, white, white, white, white, white)
+        val middle = HeroColors(gray, gray, gray, gray, gray, gray, gray)
+        assertEquals(start, heroPaletteAt(0f, listOf(start, end)))
+        assertEquals(middle, heroPaletteAt(0.5f, listOf(start, end)))
+        assertEquals(end, heroPaletteAt(1f, listOf(start, end)))
+        assertEquals(middle, heroPaletteAt(-0.5f, listOf(start, end)))
+        assertEquals(start, heroPaletteAt(2f, listOf(start, end)))
+    }
+
     @Test
     fun wordmarkAndDefaultTextRemainReadableForVariedArtInBothThemes() {
         val random = Random(2026)

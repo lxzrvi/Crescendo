@@ -7,9 +7,7 @@ package com.lxzrvi.crescendo.ui.home
 
 import android.graphics.Bitmap
 import android.os.SystemClock
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -46,7 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,13 +61,11 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -95,6 +93,7 @@ import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.ArtworkEdgePalette
 import com.lxzrvi.crescendo.data.Song
+import com.lxzrvi.crescendo.ui.theme.AppText
 import com.lxzrvi.crescendo.ui.theme.BorelFamily
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
@@ -105,6 +104,9 @@ import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import java.util.Calendar
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
@@ -123,6 +125,7 @@ internal fun HomeHero(
     song: Song?,
     songs: List<Song>,
     carouselPosition: State<Float>,
+    coverSize: Dp,
     artwork: AlbumArtworkLoader,
     currentSong: Song?,
     isPlaying: Boolean,
@@ -144,7 +147,8 @@ internal fun HomeHero(
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val heroPixels = with(LocalDensity.current) { 300.dp.roundToPx() }
+    // Exactly the size requested by HeroCylinder/SongArtwork, not a guessed 300dp.
+    val heroPixels = with(LocalDensity.current) { coverSize.roundToPx() }
     var cover by remember { mutableStateOf<HeroCover?>(null) }
     LaunchedEffect(song, artwork, heroPixels) {
         if (song == null) {
@@ -156,21 +160,38 @@ internal fun HomeHero(
             cover = HeroCover(song, bitmap, edges)
         }
     }
-    val edges = cover?.edges
-    val mood = remember(edges, colors.primary, dark) {
-        val samples = edges?.let { it.swatches + listOf(it.left, it.right, it.top, it.bottom) }.orEmpty()
-        heroColors(samples.distinct(), edges?.bottom, colors.primary.toArgb(), dark)
+    // Load every carousel cover and edge palette at the exact size used to draw it.
+    // Palette selection below then follows finger position, not a second timed animation.
+    val palettes = remember(songs, artwork, heroPixels) { mutableStateMapOf<String, ArtworkEdgePalette?>() }
+    LaunchedEffect(songs, artwork, heroPixels) {
+        coroutineScope {
+            songs.map { track -> async {
+                val bitmap = artwork.load(track, heroPixels)
+                palettes[track.id] = bitmap?.let { artwork.edgePalette(track, it) }
+            } }.awaitAll()
+        }
     }
-    val colorSpec = tween<Color>(HERO_FADE_MS, easing = FastOutSlowInEasing)
-    // Read background colors in drawing, and the wordmark color in its own
-    // small composable, instead of recomposing the whole hero on every frame.
-    val ambientMain = animateColorAsState(Color(mood.main), colorSpec, label = "heroCoverMain")
-    val ambientSecond = animateColorAsState(Color(mood.second), colorSpec, label = "heroCoverSecond")
-    val ambientThird = animateColorAsState(Color(mood.third), colorSpec, label = "heroCoverThird")
-    val ambientFourth = animateColorAsState(Color(mood.fourth), colorSpec, label = "heroCoverFourth")
-    val ambientFifth = animateColorAsState(Color(mood.fifth), colorSpec, label = "heroCoverFifth")
-    val ambientLower = animateColorAsState(Color(mood.lower), colorSpec, label = "heroCoverLower")
-    val titleColor = animateColorAsState(Color(mood.title), colorSpec, label = "heroCoverTitle")
+    val fallback = remember(colors.primary, dark) { heroColors(emptyList(), null, colors.primary.toArgb(), dark) }
+    val tones = remember(songs, palettes, colors.primary, dark) {
+        derivedStateOf {
+            songs.map { track ->
+                val edge = palettes[track.id]
+                val samples = edge?.let { it.swatches + listOf(it.left, it.right, it.top, it.bottom) }.orEmpty()
+                heroColors(samples.distinct(), edge?.bottom, colors.primary.toArgb(), dark)
+            }
+        }
+    }
+    val mood = remember(tones, carouselPosition, fallback) {
+        derivedStateOf { if (tones.value.isEmpty()) fallback else heroPaletteAt(carouselPosition.value, tones.value) }
+    }
+    // State is read in drawing so only the hero's small visual layers update while dragging.
+    val ambientMain = remember(mood) { derivedStateOf { Color(mood.value.main) } }
+    val ambientSecond = remember(mood) { derivedStateOf { Color(mood.value.second) } }
+    val ambientThird = remember(mood) { derivedStateOf { Color(mood.value.third) } }
+    val ambientFourth = remember(mood) { derivedStateOf { Color(mood.value.fourth) } }
+    val ambientFifth = remember(mood) { derivedStateOf { Color(mood.value.fifth) } }
+    val ambientLower = remember(mood) { derivedStateOf { Color(mood.value.lower) } }
+    val titleColor = remember(mood) { derivedStateOf { Color(mood.value.title) } }
     val phase = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(animate) {
         if (!animate) phase.floatValue = 0f else while (true) {
@@ -218,7 +239,6 @@ internal fun HomeHero(
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Leave a small breathing space at the right of the featured cover.
-        val coverSize = (maxWidth * 0.54f).coerceIn(148.dp, 242.dp)
         val textWidth = (maxWidth - coverSize - ContentSidePadding * 2 - 12.dp).coerceAtLeast(100.dp)
         val playWidth = (textWidth - 50.dp).coerceIn(68.dp, 112.dp)
         val heroHeight = status + maxOf(350.dp, coverSize + 158.dp)
@@ -307,13 +327,11 @@ internal fun HomeHero(
                                     Text("TOP PICK", color = titleColor.value, fontSize = 10.sp,
                                         letterSpacing = 1.3.sp, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(7.dp))
-                                    Text(featured.title, color = colors.onBackground, fontSize = 19.sp,
-                                        lineHeight = 22.sp, fontWeight = FontWeight.Bold,
+                                    Text(featured.title, color = colors.onBackground, style = AppText.heroTitle,
                                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Spacer(Modifier.height(4.dp))
                                     Text(featured.artist, color = colors.onBackground.copy(alpha = 0.72f),
-                                        fontSize = 13.sp, lineHeight = 16.sp, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
+                                        style = AppText.heroArtist, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     val meta = listOfNotNull(featured.genre, formatSongDuration(featured.durationMs)).joinToString(" · ")
                                     if (meta.isNotEmpty()) Text(meta, color = colors.onBackground.copy(alpha = 0.50f),
                                         fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1,
@@ -402,11 +420,8 @@ private fun HeroCylinder(
                     scaleX = scale
                     scaleY = scale
                     alpha = motion.alpha
-                    val blurPx = with(density) { 4.dp.toPx() } * (1f - motion.depth)
-                    // A fully hidden face and the sharp front need no GPU blur layer.
-                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        motion.alpha > 0.01f && blurPx > 0.05f)
-                        BlurEffect(blurPx, blurPx, TileMode.Decal) else null
+                    // Do not toggle a RenderEffect as faces pass the front: that
+                    // changed graphics layers mid-gesture and caused visible pops.
                     shape = roundedCard
                     clip = true
                 },

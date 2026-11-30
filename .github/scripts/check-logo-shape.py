@@ -17,4 +17,7 @@ android = "{http://schemas.android.com/apk/res/android}"
 vector_path = next(vector.iter("path"), None)
 if vector_path is None or vector_path.get(android + "pathData") != "@string/launcher_mark_path":
     raise SystemExit("Launcher foreground is not using the shared mark")
-print("Launcher uses the original Crescendo logo path.")
+profile = (root / "app/src/main/java/com/lxzrvi/crescendo/ui/home/ProfileMenu.kt").read_text()
+if "PathParser.createPathFromPathData(context.getString(R.string.launcher_mark_path))" not in profile:
+    raise SystemExit("Profile silhouette is not using the shared launcher path")
+print("Launcher and profile use the original Crescendo logo path.")
