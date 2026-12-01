@@ -376,9 +376,9 @@ internal fun MiniPlayer(
                 Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onToggle)
                         .semantics { contentDescription = if (playing) "Pause" else "Play" }, contentAlignment = Alignment.Center) {
-                        if (loading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.primary)
+                        if (loading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.onBackground)
                         else Icon(painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
-                            contentDescription = null, tint = colors.primary, modifier = Modifier.size(23.dp))
+                            contentDescription = null, tint = colors.onBackground, modifier = Modifier.size(23.dp))
                     }
                     Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNext)
                         .semantics { contentDescription = "Next song" }, contentAlignment = Alignment.Center) {

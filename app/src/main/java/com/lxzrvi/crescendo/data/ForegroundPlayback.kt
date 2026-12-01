@@ -1,9 +1,15 @@
 package com.lxzrvi.crescendo.data
 
+import android.content.ContentUris
 import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.media.AudioManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -14,18 +20,19 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import kotlin.math.roundToInt
 
-/** Foreground-only local playback. The player pauses when the activity stops. */
+/** Service-owned playback and occurrence-aware queue. All calls run on the main thread. */
 internal class ForegroundPlayback(
     context: Context,
     private val onPlayStarted: (Song) -> Unit,
 ) {
     private val audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val player = ExoPlayer.Builder(context.applicationContext)
+    internal val player = ExoPlayer.Builder(context.applicationContext)
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
             true,
         )
         .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_LOCAL)
         .build()
 
     var currentSong by mutableStateOf<Song?>(null)
@@ -42,6 +49,8 @@ internal class ForegroundPlayback(
         private set
     var nextUp by mutableStateOf<List<Song>>(emptyList())
         private set
+    var historyRevision by mutableIntStateOf(0)
+        private set
     private var shuffledIds: List<String> = emptyList()
     private var librarySongs: List<Song> = emptyList()
     // Null means the whole library; a playlist keeps its own saved play order.
@@ -49,6 +58,33 @@ internal class ForegroundPlayback(
     private val backStack = ArrayDeque<Song>()
     private val forwardStack = ArrayDeque<Song>()
     private var pendingCountId: String? = null
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private val timerStore = MusicPreferencesStore(context)
+    var sleepDeadlineMs by mutableLongStateOf(0L)
+        private set
+    private val sleepCheck = object : Runnable {
+        override fun run() {
+            val remaining = sleepDeadlineMs - System.currentTimeMillis()
+            if (sleepDeadlineMs <= 0L) return
+            if (remaining <= 0L) {
+                pause()
+                setSleepDeadline(0L)
+            } else timerHandler.postDelayed(this, minOf(remaining, 30_000L))
+        }
+    }
+
+    /** Also used by notification controls while the activity is absent. */
+    fun nextFromSession() { if (currentSong != null) next(librarySongs) }
+    fun previousFromSession() { if (currentSong != null) previous(librarySongs) }
+    fun canNextFromSession() = currentSong != null && peekNext(librarySongs) != null
+    fun canPreviousFromSession() = currentSong != null && peekPrevious(librarySongs) != null
+
+    fun setSleepDeadline(deadlineMs: Long) {
+        sleepDeadlineMs = deadlineMs.coerceAtLeast(0L)
+        timerStore.setSleepDeadline(sleepDeadlineMs)
+        timerHandler.removeCallbacks(sleepCheck)
+        if (sleepDeadlineMs > 0L) timerHandler.post(sleepCheck)
+    }
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
@@ -57,6 +93,7 @@ internal class ForegroundPlayback(
             if (playing && song != null && pendingCountId == song.id) {
                 pendingCountId = null
                 onPlayStarted(song)
+                historyRevision++
             }
         }
 
@@ -72,7 +109,10 @@ internal class ForegroundPlayback(
         }
     }
 
-    init { player.addListener(listener) }
+    init {
+        player.addListener(listener)
+        setSleepDeadline(timerStore.sleepDeadline())
+    }
 
     /** Apply the switches to the actual ExoPlayer, including while a song is playing. */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -122,23 +162,39 @@ internal class ForegroundPlayback(
         }
     }
 
-    fun toggle() {
+    /** Shared by the in-app and system controls, including replay and error retry. */
+    fun play() {
         val song = currentSong ?: return
         errorMessage = null
-        when {
-            player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) -> player.pause()
-            player.playbackState == Player.STATE_ENDED -> {
-                pendingCountId = song.id
-                player.seekTo(0)
-                player.play()
-            }
-            player.playbackState == Player.STATE_IDLE -> {
-                pendingCountId = song.id
-                player.prepare()
-                player.play()
-            }
-            else -> player.play()
+        when (playStartAction(player.playbackState)) {
+            PlayStartAction.Restart -> { pendingCountId = song.id; player.seekTo(0) }
+            PlayStartAction.Prepare -> prepare()
+            PlayStartAction.Resume -> Unit
         }
+        player.play()
+    }
+
+    /** A controller may prepare before issuing Play, so retain the count/retry state. */
+    fun prepare() {
+        val song = currentSong ?: return
+        if (player.playbackState == Player.STATE_IDLE) {
+            pendingCountId = song.id
+            errorMessage = null
+        }
+        player.prepare()
+    }
+
+    /** Media3's play-button helper seeks before play when an item has ended. */
+    fun seekToDefaultPosition() {
+        val song = currentSong ?: return
+        if (player.playbackState == Player.STATE_ENDED) pendingCountId = song.id
+        player.seekToDefaultPosition()
+    }
+
+    fun toggle() {
+        if (currentSong == null) return
+        if (player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)) pause()
+        else play()
     }
 
     /** Hero shuffle retains its random-start behavior; the player toggle keeps the current song. */
@@ -169,7 +225,7 @@ internal class ForegroundPlayback(
 
     fun peekPrevious(songs: List<Song>): Song? = backStack.lastOrNull() ?: adjacent(songs, -1)
 
-    fun next(songs: List<Song>) {
+    fun next(songs: List<Song>, reason: TrackChangeReason = TrackChangeReason.ManualSkip) {
         if (songs.isEmpty() && nextUp.isEmpty() && forwardStack.isEmpty()) return
         librarySongs = songs
         val target = when {
@@ -177,7 +233,8 @@ internal class ForegroundPlayback(
             forwardStack.isNotEmpty() -> forwardStack.removeLast()
             else -> adjacent(songs, 1)
         } ?: return
-        startOrRestart(target, clearForward = false)
+        // playWhenReady, rather than isPlaying, also preserves a buffering user's intent.
+        startOrRestart(target, clearForward = false, autoplay = playAfterTrackChange(reason, player.playWhenReady))
     }
 
     fun previous(songs: List<Song>) {
@@ -185,8 +242,9 @@ internal class ForegroundPlayback(
         val target = if (backStack.isNotEmpty()) backStack.removeLast() else adjacent(songs, -1)
         if (target == null) return
         currentSong?.let { if (it.id != target.id) pushCapped(forwardStack, it) }
-        if (target.id == currentSong?.id) startOrRestart(target, clearForward = false)
-        else startSong(target, rememberCurrent = false, clearForward = false)
+        val autoplay = playAfterTrackChange(TrackChangeReason.ManualSkip, player.playWhenReady)
+        if (target.id == currentSong?.id) startOrRestart(target, clearForward = false, autoplay = autoplay)
+        else startSong(target, rememberCurrent = false, clearForward = false, autoplay = autoplay)
     }
 
     /** The queue screen previews the real automatic order, including an explicit next-up list. */
@@ -274,7 +332,7 @@ internal class ForegroundPlayback(
         val canAdvance = nextUp.isNotEmpty() || forwardStack.isNotEmpty() ||
             (ids.isNotEmpty() && (index < 0 ||
                 (ids.size > 1 && (repeatMode == PlaybackRepeatMode.All || index < ids.lastIndex))))
-        if (canAdvance) next(librarySongs)
+        if (canAdvance) next(librarySongs, TrackChangeReason.AutomaticAdvance)
         else if (repeatMode == PlaybackRepeatMode.All && ids.size == 1) startOrRestart(song)
     }
 
@@ -283,7 +341,7 @@ internal class ForegroundPlayback(
         stack.addLast(song)
     }
 
-    private fun startSong(song: Song, rememberCurrent: Boolean, clearForward: Boolean) {
+    private fun startSong(song: Song, rememberCurrent: Boolean, clearForward: Boolean, autoplay: Boolean = true) {
         if (rememberCurrent) currentSong?.let { if (it.id != song.id) pushCapped(backStack, it) }
         if (clearForward) forwardStack.clear()
         pendingCountId = null
@@ -295,15 +353,18 @@ internal class ForegroundPlayback(
         player.setMediaItem(
             MediaItem.Builder().setMediaId(song.id).setUri(song.uri)
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist)
-                    .setAlbumTitle(song.album).build()).build(),
+                    .setAlbumTitle(song.album).apply {
+                        if (song.albumId >= 0) setArtworkUri(ContentUris.withAppendedId(
+                            Uri.parse("content://media/${song.volumeName}/audio/albumart"), song.albumId))
+                    }.build()).build(),
         )
         player.prepare()
-        player.play()
+        if (autoplay) player.play() else player.pause()
     }
 
-    private fun startOrRestart(song: Song, clearForward: Boolean = true) {
+    private fun startOrRestart(song: Song, clearForward: Boolean = true, autoplay: Boolean = true) {
         if (currentSong?.id != song.id) {
-            startSong(song, rememberCurrent = true, clearForward = clearForward)
+            startSong(song, rememberCurrent = true, clearForward = clearForward, autoplay = autoplay)
         } else {
             if (clearForward) forwardStack.clear()
             errorMessage = null
@@ -311,17 +372,16 @@ internal class ForegroundPlayback(
             pendingCountId = song.id
             player.seekTo(0)
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
-            player.play()
+            if (autoplay) player.play()
         }
     }
 
-    fun pauseForBackground() { player.pause() }
-
     fun close() {
         pendingCountId = null
+        // Command listeners observe the no-song state when the timeline clears.
+        currentSong = null
         player.stop()
         player.clearMediaItems()
-        currentSong = null
         isPlaying = false
         isLoading = false
         errorMessage = null
@@ -332,6 +392,7 @@ internal class ForegroundPlayback(
     }
 
     fun release() {
+        timerHandler.removeCallbacks(sleepCheck)
         player.removeListener(listener)
         player.release()
     }

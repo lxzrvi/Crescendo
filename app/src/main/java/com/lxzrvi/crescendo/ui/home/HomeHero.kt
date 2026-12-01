@@ -96,6 +96,7 @@ import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.ArtworkEdgePalette
 import com.lxzrvi.crescendo.data.Song
+import com.lxzrvi.crescendo.ui.theme.styledCorner
 import com.lxzrvi.crescendo.ui.theme.AppText
 import com.lxzrvi.crescendo.ui.theme.BorelFamily
 import dev.chrisbanes.haze.HazeInput
@@ -263,9 +264,9 @@ internal fun HomeHero(
                         .songAnchor(coverAnchor)
                         .combinedClickable(
                             role = Role.Button, onClickLabel = "Play featured song", onLongClickLabel = "Song options",
-                            onClick = { song?.let(onPlay) },
-                            onLongClick = if (songOptions == null || song == null) null
-                                else { { songOptions.open(song, coverAnchor) } },
+                            onClick = { displayedSong?.let(onPlay) },
+                            onLongClick = if (songOptions == null || displayedSong == null) null
+                                else { { songOptions.open(displayedSong, coverAnchor) } },
                         )
                         .semantics {
                             contentDescription = displayedSong?.let {
@@ -408,7 +409,8 @@ private fun HeroCylinder(
     val density = LocalDensity.current
     val coverPx = with(density) { coverSize.toPx() }
     val radius = if (count > 1) coverPx / (2f * sin(PI.toFloat() / count)) else 0f
-    val roundedCard = remember { RoundedCornerShape(14.dp) }
+    val cardCorner = styledCorner(14.dp)
+    val roundedCard = remember(cardCorner) { RoundedCornerShape(cardCorner) }
     songs.forEachIndexed { index, song ->
         key(song.id) {
             // zIndex follows depth so a rear card can never paint over the front.

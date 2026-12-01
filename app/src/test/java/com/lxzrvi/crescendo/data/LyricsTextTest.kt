@@ -1,11 +1,20 @@
 package com.lxzrvi.crescendo.data
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LyricsTextTest {
+    @Test fun onlineCacheExpiresAfterOneDayAndRejectsFutureTimestamps() {
+        val now = 2_000_000_000L
+        assertTrue(isOnlineLyricsCacheFresh(now - 1_000L, now))
+        assertFalse(isOnlineLyricsCacheFresh(now - 24L * 60L * 60L * 1_000L, now))
+        assertFalse(isOnlineLyricsCacheFresh(now + 1L, now))
+        assertFalse(isOnlineLyricsCacheFresh(0L, now))
+    }
+
     @Test fun lrcHandlesMultipleTimesOffsetsAndSorting() {
         val result = parseLyricsText("""
             [ti:Example]

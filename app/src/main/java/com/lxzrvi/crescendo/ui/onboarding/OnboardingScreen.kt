@@ -81,6 +81,11 @@ import com.lxzrvi.crescendo.ui.components.CrescendoLoader
 import com.lxzrvi.crescendo.ui.components.CrescendoMark
 import com.lxzrvi.crescendo.ui.components.MusicNoteIcon
 import com.lxzrvi.crescendo.ui.theme.BorelFamily
+import com.lxzrvi.crescendo.ui.home.NavigationAppearance
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeSourceSelection
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 
 internal const val ONBOARDING_ACTION_RADIUS_DP = 15f
@@ -95,10 +100,20 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-fun OnboardingScreen(gradientPhase: State<Float>, onFinished: () -> Unit) {
+internal fun OnboardingScreen(
+    gradientPhase: State<Float>,
+    permissionRecovery: Boolean,
+    appearance: NavigationAppearance,
+    onAppearanceChange: (NavigationAppearance) -> Unit,
+    onFinished: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = MaterialTheme.colorScheme
+    val onboardingHaze = rememberHazeState()
+    val onboardingInput = remember(onboardingHaze) {
+        HazeInput.Sources(state = onboardingHaze, selection = HazeSourceSelection.All.where { it.key == "setup-background" })
+    }
     val pageCount = PermissionPages.all.size
     var pageIndex by rememberSaveable { mutableStateOf(0) }
     var finishing by remember { mutableStateOf(false) }
@@ -174,7 +189,10 @@ fun OnboardingScreen(gradientPhase: State<Float>, onFinished: () -> Unit) {
             pageIndex = 0
             return
         }
-        if (kind == PermissionKind.MUSIC && pageIndex == 0) {
+        if (kind == PermissionKind.MUSIC && pageIndex == 0 && permissionRecovery) {
+            // Existing listeners only need to restore access, not repeat setup.
+            onFinished()
+        } else if (kind == PermissionKind.MUSIC && pageIndex == 0) {
             pageIndex = 1
         } else if (kind == PermissionKind.NOTIFICATIONS && pageIndex == 1) {
             pageIndex = pageCount
@@ -313,7 +331,8 @@ fun OnboardingScreen(gradientPhase: State<Float>, onFinished: () -> Unit) {
                     translationX = transform.x
                     translationY = transform.y
                     alpha = transform.alpha
-                },
+                }.then(if (appearance.liveBlur) Modifier.hazeSource(state = onboardingHaze,
+                    zIndex = 0f, key = "setup-background") else Modifier),
         )
 
         AnimatedVisibility(
@@ -322,10 +341,10 @@ fun OnboardingScreen(gradientPhase: State<Float>, onFinished: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
         ) {
             AnimatedContent(
-                targetState = showWelcome,
+                targetState = when { pageIndex < pageCount -> 0; pageIndex == pageCount -> 1; else -> 2 },
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
-                    if (targetState) {
+                    if (targetState > initialState) {
                         (slideInVertically(tween(600)) { it } + fadeIn(tween(600))) togetherWith
                             (slideOutVertically(tween(450)) { -it } + fadeOut(tween(450)))
                     } else {
@@ -334,14 +353,14 @@ fun OnboardingScreen(gradientPhase: State<Float>, onFinished: () -> Unit) {
                     }
                 },
                 label = "stage",
-            ) { isWelcome ->
-                if (isWelcome) {
+            ) { stage ->
+                if (stage == 1) {
                     WelcomeContent(
                         onGetStarted = {
                             refreshPermissions()
                             if (status.musicGranted && pageIndex >= pageCount) {
                                 departureMarkCenter = markCenter
-                                finishing = true
+                                pageIndex = pageCount + 1
                             }
                         },
                         onMarkPositioned = { markCenter = it },
@@ -350,6 +369,23 @@ fun OnboardingScreen(gradientPhase: State<Float>, onFinished: () -> Unit) {
                         gradientSize = rootSize,
                         gradientTransform = { glowTransform() },
                         markVisible = !finishing,
+                    )
+                } else if (stage == 2) {
+                    SetupIdentityScreen(
+                        style = appearance.uiStyle,
+                        onStyleChange = { onAppearanceChange(appearance.copy(uiStyle = it)) },
+                        input = onboardingInput,
+                        liveBlur = appearance.liveBlur,
+                        markVisible = !finishing,
+                        onMarkPositioned = { departureMarkCenter = it },
+                        onContinue = { name ->
+                            refreshPermissions()
+                            if (status.musicGranted) {
+                                context.getSharedPreferences("profile", Context.MODE_PRIVATE).edit()
+                                    .putString("name", name).apply()
+                                finishing = true
+                            }
+                        },
                     )
                 } else {
                     PermissionStage(
@@ -366,7 +402,9 @@ fun OnboardingScreen(gradientPhase: State<Float>, onFinished: () -> Unit) {
 
         if (finishing) {
             // Capture the start once so scrolling or layout updates cannot make the mark jump.
-            val c = departureMarkCenter
+            val c = departureMarkCenter?.takeIf {
+                rootSize != IntSize.Zero && it.x in 0f..rootSize.width.toFloat() && it.y in 0f..rootSize.height.toFloat()
+            }
             val start = if (c != null && rootSize != IntSize.Zero)
                 Offset(c.x - rootSize.width / 2f, c.y - rootSize.height / 2f)
             else Offset.Zero

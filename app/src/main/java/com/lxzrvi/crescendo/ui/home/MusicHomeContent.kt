@@ -1,6 +1,7 @@
 @file:OptIn(
     androidx.compose.foundation.ExperimentalFoundationApi::class,
     androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
 )
 
 package com.lxzrvi.crescendo.ui.home
@@ -46,6 +47,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,6 +92,7 @@ import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.MusicLibraryState
 import com.lxzrvi.crescendo.data.MusicPreferences
 import com.lxzrvi.crescendo.data.Song
+import com.lxzrvi.crescendo.ui.theme.styledCorner
 import com.lxzrvi.crescendo.ui.theme.AppText
 import com.lxzrvi.crescendo.ui.theme.SfProFamily
 import com.styropyr0.prismal.PrismalBackdrop
@@ -128,6 +131,8 @@ internal fun HomeMusicPage(
     onSongClick: (Song) -> Unit,
     onShuffle: () -> Unit,
     onVerticalScroll: (Float) -> Unit,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     listState: LazyListState,
     quickState: PagerState,
     bottomPadding: Dp,
@@ -219,12 +224,20 @@ internal fun HomeMusicPage(
         }
     }
 
-    // Tick only while the hero is visible; the frame clock gives continuous motion.
-    // Disabling the user's animation preference stops automatic rotation.
-    LaunchedEffect(topIds, animateHero, carousel) {
-        if (animateHero && topIds.size > 1) {
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "home-hero" } }
-                .distinctUntilChanged().collectLatest { visible ->
+    // Freeze the held artwork under its menu; resume the same carousel afterwards.
+    val songMenuOpen = LocalSongOptions.current?.target != null
+    // The hero and its heading share one lazy item; stop the frame-clock loop
+    // once the actual artwork has scrolled away, not when the whole item does.
+    val movingHeroHeightPx = with(LocalDensity.current) { 430.dp.roundToPx() }
+    LaunchedEffect(topIds, animateHero, carousel, songMenuOpen, movingHeroHeightPx) {
+        if (songMenuOpen) carousel.freeze()
+        else if (animateHero && topIds.size > 1) {
+            snapshotFlow {
+                val layout = listState.layoutInfo
+                layout.visibleItemsInfo.firstOrNull { it.key == "home-hero" }?.let {
+                    it.offset < layout.viewportEndOffset && it.offset + movingHeroHeightPx > layout.viewportStartOffset
+                } == true
+            }.distinctUntilChanged().collectLatest { visible ->
                     if (visible) carousel.runAutomatic(topIds.size)
                 }
         }
@@ -239,6 +252,7 @@ internal fun HomeMusicPage(
         // than the content area on a narrow window.
         val quickColumnWidth = (maxWidth - ContentSidePadding * 2 - 36.dp).coerceIn(190.dp, 360.dp)
             .coerceAtMost((maxWidth - ContentSidePadding * 2).coerceAtLeast(1.dp))
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(scrollConnection),
@@ -319,7 +333,7 @@ internal fun HomeMusicPage(
                 is MusicLibraryState.Ready -> {
                     if (songs.isEmpty()) {
                         item(key = "empty") {
-                            LibraryMessage("No music found yet. Add songs to your device and reopen Crescendo.")
+                            LibraryMessage("No music found yet. Add songs, then pull down to refresh.")
                         }
                     } else {
                         items(shownRows, key = { "all-song-row:${it.first().id}" }, contentType = { "song-grid-row" }) { row ->
@@ -359,7 +373,7 @@ internal fun HomeMusicPage(
                                         .clickable(enabled = !collapsing, role = Role.Button, onClick = ::toggleAllSongs),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(if (showAll) "Show Less" else "Show More",
+                                    Text(if (showAll) "Show Less" else "Show All",
                                         color = MaterialTheme.colorScheme.onBackground, fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold)
                                 }
@@ -368,6 +382,7 @@ internal fun HomeMusicPage(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -444,7 +459,7 @@ private fun SongGridCard(
                     duration ?: "Duration unavailable", if (playing) "Playing" else null).joinToString(", ")
             },
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(styledCorner(9.dp)))) {
             // Request the actual column width, including larger two-column covers.
             SongArtwork(song, artwork, Modifier.fillMaxSize(), artworkSize)
             if (playing) PlayingBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
@@ -511,7 +526,7 @@ internal fun SongListRow(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(styledCorner(12.dp)))
                 .combinedClickable(role = Role.Button, onClick = onClick, onLongClickLabel = "Song options",
                     onLongClick = if (songOptions == null) null else { { songOptions.open(song, anchor) } })
                 .semantics {
@@ -521,7 +536,7 @@ internal fun SongListRow(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(54.dp).clip(RoundedCornerShape(artworkCorner))) {
+            Box(Modifier.size(54.dp).clip(RoundedCornerShape(styledCorner(artworkCorner)))) {
                 SongArtwork(song, artwork, Modifier.fillMaxSize(), 54.dp)
             }
             Spacer(Modifier.width(10.dp))
@@ -638,6 +653,8 @@ internal fun MusicListPage(
     onMusicPreferencesChange: (MusicPreferences) -> Unit,
     sleepDeadlineMs: Long,
     onSleepTimer: (Int) -> Unit,
+    profileName: String,
+    onProfileNameChange: (String) -> Unit,
     settingsBackdrop: PrismalBackdrop,
     listState: LazyListState,
     bottomPadding: Dp,
@@ -706,7 +723,8 @@ internal fun MusicListPage(
             Destination.Settings -> item(key = "appearance") {
                 NavigationBlurSettings(appearance = appearance, onChange = onAppearanceChange,
                     music = musicPreferences, onMusicChange = onMusicPreferencesChange,
-                    sleepDeadlineMs = sleepDeadlineMs, onSleepTimer = onSleepTimer, backdrop = settingsBackdrop)
+                    sleepDeadlineMs = sleepDeadlineMs, onSleepTimer = onSleepTimer,
+                    profileName = profileName, onProfileNameChange = onProfileNameChange, backdrop = settingsBackdrop)
             }
             Destination.Home -> Unit
         }

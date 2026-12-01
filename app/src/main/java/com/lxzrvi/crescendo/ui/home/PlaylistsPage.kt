@@ -62,6 +62,7 @@ import com.lxzrvi.crescendo.data.MusicLibraryState
 import com.lxzrvi.crescendo.data.PlaylistController
 import com.lxzrvi.crescendo.data.Song
 import com.lxzrvi.crescendo.data.UserPlaylist
+import com.lxzrvi.crescendo.ui.theme.styledCorner
 import com.lxzrvi.crescendo.ui.theme.AppText
 
 internal class PlaylistDialogsState {
@@ -184,13 +185,13 @@ private fun PlaylistCard(
     onDelete: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(styledCorner(18.dp)))
         .background(colors.onBackground.copy(alpha = 0.055f))
         .clickable(role = Role.Button, onClick = onOpen).padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         val first = playlist.songIds.firstNotNullOfOrNull(byId::get)
-        if (first != null) SongArtwork(first, artwork, Modifier.size(58.dp).clip(RoundedCornerShape(11.dp)), 58.dp)
-        else Box(Modifier.size(58.dp).clip(RoundedCornerShape(11.dp))
+        if (first != null) SongArtwork(first, artwork, Modifier.size(58.dp).clip(RoundedCornerShape(styledCorner(11.dp))), 58.dp)
+        else Box(Modifier.size(58.dp).clip(RoundedCornerShape(styledCorner(11.dp)))
             .background(colors.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
             Icon(painterResource(R.drawable.ic_nav_playlist), contentDescription = null, tint = colors.primary)
         }
@@ -278,7 +279,7 @@ internal fun PlaylistDialogs(
                     else Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
                         controller.playlists.forEach { playlist ->
                             val added = song.id in playlist.songIds
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(styledCorner(12.dp)))
                                 .clickable(enabled = !added, role = Role.Button) {
                                     controller.add(playlist.id, song.id)
                                     state.addSong = null

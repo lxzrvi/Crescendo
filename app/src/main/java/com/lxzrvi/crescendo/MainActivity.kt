@@ -5,7 +5,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,6 +17,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lxzrvi.crescendo.data.OnboardingPrefs
 import com.lxzrvi.crescendo.ui.home.HomeScreen
+import com.lxzrvi.crescendo.ui.home.AppThemeMode
+import com.lxzrvi.crescendo.ui.home.NavigationAppearancePrefs
+import com.lxzrvi.crescendo.ui.home.accentColor
 import com.lxzrvi.crescendo.ui.onboarding.OnboardingScreen
 import com.lxzrvi.crescendo.ui.onboarding.hasMusicAccess
 import com.lxzrvi.crescendo.ui.onboarding.rememberGradientPhase
@@ -28,7 +33,15 @@ class MainActivity : ComponentActivity() {
 
         val prefs = OnboardingPrefs(this)
         setContent {
-            CrescendoTheme {
+            val appearancePrefs = remember { NavigationAppearancePrefs(this@MainActivity) }
+            var appearance by remember(appearancePrefs) { mutableStateOf(appearancePrefs.load()) }
+            LaunchedEffect(appearance) { appearancePrefs.save(appearance) }
+            val dark = when (appearance.themeMode) {
+                AppThemeMode.System -> isSystemInDarkTheme()
+                AppThemeMode.Dark -> true
+                AppThemeMode.Light -> false
+            }
+            CrescendoTheme(darkTheme = dark, accent = appearance.accentColor(), style = appearance.uiStyle) {
                 var onboardingComplete by remember {
                     mutableStateOf(prefs.isOnboardingComplete() && hasMusicAccess(this@MainActivity))
                 }
@@ -46,11 +59,14 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (onboardingComplete) {
-                    HomeScreen()
+                    HomeScreen(appearance = appearance, onAppearanceChange = { appearance = it })
                 } else {
                     val gradientPhase = rememberGradientPhase()
                     OnboardingScreen(
                         gradientPhase = gradientPhase,
+                        permissionRecovery = prefs.isOnboardingComplete(),
+                        appearance = appearance,
+                        onAppearanceChange = { appearance = it },
                         onFinished = {
                             if (hasMusicAccess(this@MainActivity)) {
                                 prefs.setOnboardingComplete(true)

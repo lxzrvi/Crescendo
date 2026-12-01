@@ -3,6 +3,11 @@
 package com.lxzrvi.crescendo.ui.home
 
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -26,6 +31,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +44,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +63,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -76,6 +88,7 @@ import com.lxzrvi.crescendo.data.ListeningHistory
 import com.lxzrvi.crescendo.data.LyricsRepository
 import com.lxzrvi.crescendo.data.MusicLibraryState
 import com.lxzrvi.crescendo.data.MusicPreferencesStore
+import com.lxzrvi.crescendo.data.PlaybackService
 import com.lxzrvi.crescendo.data.PlaylistController
 import com.lxzrvi.crescendo.data.PlaylistStore
 import com.lxzrvi.crescendo.data.Song
@@ -111,32 +124,30 @@ internal enum class Destination(val label: String, @param:DrawableRes val icon: 
     Search("Search", R.drawable.ic_nav_search),
 }
 
-/** User preferences apply to every tab without changing the onboarding theme. */
+/** The activity supplies the same live design theme used during setup. */
 @Composable
-fun HomeScreen(modifier: Modifier = Modifier) {
+internal fun HomeScreen(
+    appearance: NavigationAppearance,
+    onAppearanceChange: (NavigationAppearance) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val view = LocalView.current
-    val prefs = remember(context) { NavigationAppearancePrefs(context) }
-    var appearance by remember(prefs) { mutableStateOf(prefs.load()) }
-    val darkTheme = when (appearance.themeMode) {
-        AppThemeMode.System -> isSystemInDarkTheme()
-        AppThemeMode.Dark -> true
-        AppThemeMode.Light -> false
-    }
-    LaunchedEffect(appearance) { prefs.save(appearance) }
+    val light = MaterialTheme.colorScheme.background.luminance() >= 0.5f
     SideEffect {
         (context as? Activity)?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
             }
         }
     }
-    CrescendoTheme(
-        darkTheme = darkTheme,
-        accent = if (appearance.accent == AccentChoice.Crescendo) null else appearance.accent.color,
-    ) {
-        HomeScreenContent(appearance, onAppearanceChange = { appearance = it }, modifier = modifier)
+    val connection = rememberServicePlayback()
+    val playback = connection.playback
+    when {
+        playback != null -> HomeScreenContent(appearance, onAppearanceChange, playback, modifier)
+        connection.failed -> PlaybackConnectionError(connection.retry)
+        else -> StartupLoadingScreen()
     }
 }
 
@@ -145,6 +156,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
 private fun HomeScreenContent(
     appearance: NavigationAppearance,
     onAppearanceChange: (NavigationAppearance) -> Unit,
+    playback: ForegroundPlayback,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -166,15 +178,19 @@ private fun HomeScreenContent(
     val songActions = remember { SongActionsController() }
     val profilePrefs = remember(context) { context.getSharedPreferences("profile", android.content.Context.MODE_PRIVATE) }
     var profileName by remember(profilePrefs) {
-        mutableStateOf(profilePrefs.getString("name", "Alex")?.trim().orEmpty().ifBlank { "Alex" })
+        mutableStateOf(profilePrefs.getString("name", "Listener")?.trim().orEmpty().ifBlank { "Listener" })
+    }
+    fun updateProfileName(name: String) {
+        profileName = name.trim().take(28).ifBlank { "Listener" }
+        profilePrefs.edit().putString("name", profileName).apply()
     }
     val recommendationPrefs = remember(context) { context.getSharedPreferences("home_recommendations", android.content.Context.MODE_PRIVATE) }
     val musicStore = remember(context) { MusicPreferencesStore(context) }
     var musicPreferences by remember(musicStore) { mutableStateOf(musicStore.load()) }
-    var sleepDeadlineMs by remember(musicStore) { mutableLongStateOf(musicStore.sleepDeadline()) }
     val playlistController = remember(context) { PlaylistController(PlaylistStore(context)) }
     val playlistDialogs = remember { PlaylistDialogsState() }
-    val rawLibrary = rememberMusicLibrary()
+    val libraryScan = rememberMusicLibrary()
+    val rawLibrary = libraryScan.state
     val library = remember(rawLibrary, musicPreferences.hideShortSongs) {
         if (rawLibrary is MusicLibraryState.Ready) MusicLibraryState.Ready(rawLibrary.songs.filter {
             isVisibleSongDuration(it.durationMs, musicPreferences.hideShortSongs)
@@ -186,11 +202,9 @@ private fun HomeScreenContent(
     var playCounts by remember(history) { mutableStateOf(history.counts()) }
     var recentTimes by remember(history) { mutableStateOf(history.recentTimes()) }
     var liked by remember(history) { mutableStateOf(history.liked()) }
-    val playback = remember(context, history) {
-        ForegroundPlayback(context) { song ->
-            playCounts = history.record(song)
-            recentTimes = history.recentTimes()
-        }
+    LaunchedEffect(playback, playback.historyRevision) {
+        playCounts = history.counts()
+        recentTimes = history.recentTimes()
     }
     val currentSong = playback.currentSong
     val sheetScope = rememberCoroutineScope()
@@ -235,19 +249,6 @@ private fun HomeScreenContent(
 
     LaunchedEffect(playback, musicPreferences.skipSilence, musicPreferences.pauseOnUnplug) {
         playback.applyPreferences(musicPreferences)
-    }
-    LaunchedEffect(playback, sleepDeadlineMs) {
-        while (sleepDeadlineMs > 0L) {
-            val remaining = sleepDeadlineMs - System.currentTimeMillis()
-            if (remaining <= 0L) {
-                playback.pause()
-                sleepDeadlineMs = 0L
-                musicStore.setSleepDeadline(0L)
-                break
-            }
-            // Periodic checks tolerate a clock change and activity recreation.
-            delay(minOf(remaining, 30_000L))
-        }
     }
     // Keep fast playback ticks out of the page and navigation composition;
     // only the mini-player's progress drawing reads this state.
@@ -323,13 +324,12 @@ private fun HomeScreenContent(
         }
     }
 
-    // A foreground player has no persistent media notification or service yet.
-    DisposableEffect(lifecycle, playback) {
+    // A resumed activity refreshes recommendations, but never pauses the service.
+    DisposableEffect(lifecycle) {
         var wasStopped = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    playback.pauseForBackground()
                     wasStopped = true
                 }
                 Lifecycle.Event.ON_RESUME -> if (wasStopped) {
@@ -343,7 +343,6 @@ private fun HomeScreenContent(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    DisposableEffect(playback) { onDispose { playback.release() } }
 
     val hazeState = rememberHazeState()
     val pageInput = remember(hazeState) {
@@ -466,14 +465,9 @@ private fun HomeScreenContent(
     }
     val backgroundBlur by animateDpAsState(
         targetValue = when {
-            songOptions.visible && !playerSurfaceVisible -> 9.dp
             showProfile || allSongsMenu != null -> 3.dp
             else -> 0.dp
         }, animationSpec = tween(240), label = "menuBackgroundBlur",
-    )
-    val playerBlur by animateDpAsState(
-        targetValue = if (songOptions.visible && playerSurfaceVisible) 9.dp else 0.dp,
-        animationSpec = tween(240), label = "playerMenuBackgroundBlur",
     )
     val allSongsScrim by animateFloatAsState(
         targetValue = if (allSongsMenu != null) 0.24f else 0f,
@@ -538,6 +532,7 @@ private fun HomeScreenContent(
                                 onAllSongsMenuChange = { allSongsMenu = it }, onSongClick = playback::select,
                                 onShuffle = { playback.toggleShuffle((library as? MusicLibraryState.Ready)?.songs.orEmpty()) },
                                 onVerticalScroll = ::onHomeScroll,
+                                refreshing = libraryScan.isRefreshing, onRefresh = libraryScan.refresh,
                                 listState = homeState, quickState = quickState,
                                 bottomPadding = pageBottomPadding, modifier = fade,
                             )
@@ -564,9 +559,10 @@ private fun HomeScreenContent(
                                 musicPreferences = musicPreferences, onMusicPreferencesChange = { updated ->
                                     musicPreferences = updated; musicStore.save(updated)
                                 },
-                                sleepDeadlineMs = sleepDeadlineMs, onSleepTimer = { minutes ->
-                                    sleepDeadlineMs = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
-                                    musicStore.setSleepDeadline(sleepDeadlineMs)
+                                profileName = profileName, onProfileNameChange = ::updateProfileName,
+                                sleepDeadlineMs = playback.sleepDeadlineMs, onSleepTimer = { minutes ->
+                                    val deadline = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
+                                    playback.setSleepDeadline(deadline)
                                 }, settingsBackdrop = wallpaperBackdrop,
                                 listState = stateFor(page), bottomPadding = pageBottomPadding, modifier = fade,
                             )
@@ -601,10 +597,7 @@ private fun HomeScreenContent(
             Box(Modifier.fillMaxSize().then(if (playerSurfaceVisible || songOptions.visible)
                 Modifier.clearAndSetSemantics { } else Modifier)) {
                 ProfileMenu(
-                    profileName = profileName, onNameChange = { name ->
-                        profileName = name.trim().take(28).ifBlank { "Alex" }
-                        profilePrefs.edit().putString("name", profileName).apply()
-                    },
+                    profileName = profileName, onNameChange = ::updateProfileName,
                     expanded = showProfile, onExpandedChange = {
                         if (it && imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
                         showProfile = it
@@ -631,7 +624,6 @@ private fun HomeScreenContent(
                 onSheetDragStart = ::beginSheetDrag, onSheetDrag = ::dragSheetBy,
                 onSheetDragEnd = { close -> settleSheet(!close) }, onDismiss = { settleSheet(false) },
                 modifier = Modifier.fillMaxSize()
-                    .then(if (playerBlur > 0.dp) Modifier.blur(playerBlur) else Modifier)
                     .then(if (appearance.liveBlur) Modifier.hazeSource(state = hazeState, zIndex = 1f,
                         key = PLAYER_SOURCE_KEY) else Modifier)
                     .then(if (songOptions.visible) Modifier.clearAndSetSemantics { } else Modifier),
@@ -641,7 +633,7 @@ private fun HomeScreenContent(
             controller = songOptions, liked = liked, input = optionsInput, liveBlur = appearance.liveBlur,
             darkSurface = playerSurfaceVisible || colors.background.luminance() < 0.5f,
             onLike = { liked = history.toggleLiked(it) },
-            onShare = { song -> shareLocalSong(context, song) { songActions.error = it } },
+            onShare = { song -> songActions.shareCandidate = song },
             onDelete = { songActions.deleteCandidate = it },
             onPlayNext = { song ->
                 playback.playNext(song)
@@ -660,6 +652,11 @@ private fun HomeScreenContent(
         PlaylistDialogs(controller = playlistController, state = playlistDialogs, onDeleteSelected = { id ->
             if (playlistId == id) playlistId = null
         })
+        songActions.shareCandidate?.let { shareSong ->
+            ShareSongDialog(song = shareSong, artwork = artwork,
+                onDismiss = { songActions.shareCandidate = null },
+                onError = { songActions.error = it })
+        }
         SongActionDialogs(controller = songActions, onDeleted = { song ->
             playback.removeDeletedSong(song.id)
             playlistController.removeDeletedSong(song.id)
@@ -669,5 +666,61 @@ private fun HomeScreenContent(
             StartupLoadingScreen()
         }
     }
+    }
+}
+
+private data class PlaybackConnection(
+    val playback: ForegroundPlayback?,
+    val failed: Boolean,
+    val retry: () -> Unit,
+)
+
+/** Bind for the UI lifetime; playing media keeps its own service alive. */
+@Composable
+private fun rememberServicePlayback(): PlaybackConnection {
+    val app = LocalContext.current.applicationContext
+    var playback by remember(app) { mutableStateOf<ForegroundPlayback?>(null) }
+    var failed by remember(app) { mutableStateOf(false) }
+    var attempt by remember(app) { mutableIntStateOf(0) }
+    DisposableEffect(app, attempt) {
+        failed = false
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                playback = (binder as? PlaybackService.LocalBinder)?.service?.playback
+                failed = playback == null
+            }
+            override fun onServiceDisconnected(name: ComponentName?) { playback = null; failed = true }
+            override fun onBindingDied(name: ComponentName?) { playback = null; failed = true }
+            override fun onNullBinding(name: ComponentName?) { playback = null; failed = true }
+        }
+        val intent = Intent(app, PlaybackService::class.java).setAction(PlaybackService.ACTION_LOCAL_BIND)
+        val bound = try { app.bindService(intent, connection, Context.BIND_AUTO_CREATE) }
+            catch (_: RuntimeException) { false }
+        if (!bound) failed = true
+        onDispose {
+            if (bound) app.unbindService(connection)
+            playback = null
+        }
+    }
+    LaunchedEffect(app, attempt, playback, failed) {
+        if (playback == null && !failed) {
+            delay(8_000)
+            failed = true
+        }
+    }
+    return PlaybackConnection(playback, failed) { attempt++ }
+}
+
+@Composable
+private fun PlaybackConnectionError(onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize().background(colors.background).padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Couldn't start playback", color = colors.onBackground, style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center)
+            Text("Please try connecting to the player again.", color = colors.onBackground.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center)
+            TextButton(onClick = onRetry) { Text("Try again") }
+        }
     }
 }

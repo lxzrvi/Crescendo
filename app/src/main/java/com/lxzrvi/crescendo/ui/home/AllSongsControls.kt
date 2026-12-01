@@ -142,8 +142,8 @@ internal fun AllSongsHeading(
 
 /**
  * The popup is a single rounded surface including its trigger, not a separate
- * rectangular menu below a pill. It is source-backed across the popup window;
- * the in-page pill instead samples only the hero background, avoiding a loop.
+ * rectangular menu below a pill. Both states sample the same hero source so
+ * the hand-off at the end of closing does not flash between different backdrops.
  */
 @Composable
 private fun <T> GlassDropdown(
@@ -257,7 +257,7 @@ private fun <T> GlassDropdown(
                         val origin = if (placement.opensAbove) Alignment.BottomEnd else Alignment.TopEnd
                         Column(
                             Modifier.align(origin).width(animatedWidth).height(animatedHeight)
-                                .glassSurface(pageInput, glass, glassTint, fallback, sheen, liveBlur),
+                                .glassSurface(heroInput, glass, glassTint, fallback, sheen, liveBlur),
                         ) {
                             if (placement.opensAbove) {
                                 MenuChoices(choices, selected, expanded, progress, onSelect = { value ->

@@ -6,6 +6,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavigationGeometryTest {
+    @Test fun tabsGetACompactPillWithoutShrinkingSearchOrTheMiniPlayer() {
+        for (width in listOf(320f, 360f, 420f)) {
+            val geometry = navigationGeometry(width, 1f, 0f, true, false)
+            assertEquals(64f, geometry.barHeight, 0.001f)
+            assertEquals(geometry.barHeight, geometry.searchWidth, 0.001f)
+            assertTrue(geometry.miniWidth >= geometry.barHeight)
+            assertTrue(navigationPillHeight(geometry.navWidth) < (geometry.navWidth - 8f) / 4f)
+            assertTrue(navigationPillHeight(geometry.navWidth) <= 40f)
+        }
+    }
+
     @Test fun tabsKeepWidthWhileTheDockSlidesBetweenTabsAndSearch() {
         for (width in listOf(320f, 360f, 420f, 600f)) {
             val base = navigationGeometry(width, 0f, 0f, true, false)

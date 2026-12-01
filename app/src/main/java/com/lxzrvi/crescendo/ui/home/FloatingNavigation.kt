@@ -163,7 +163,11 @@ internal fun FloatingNavigation(
         val canDock = if (imeSearch) navigationCanKeyboardDock(maxWidth.value) else navigationCanDock(maxWidth.value)
         val dockFraction = if (canDock) compact.coerceIn(0f, 1f) else 0f
         val geometry = navigationGeometry(maxWidth.value, dockFraction, morph, miniSong != null, imeSearch)
+        // Search and the mini-player keep their original 64dp height. Only
+        // the tabs shrink; their 48dp wrapper stays vertically centered for touch.
         val barHeight = geometry.barHeight.dp
+        val tabTouchHeight = minOf(48.dp, barHeight)
+        val tabBottom = 14.dp + (barHeight - tabTouchHeight) / 2f
         val navWidth = geometry.navWidth.dp
         val searchWidth = geometry.searchWidth.dp
         val navStart = geometry.navStart.dp
@@ -184,9 +188,9 @@ internal fun FloatingNavigation(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(start = navStart, bottom = 14.dp)
+                .padding(start = navStart, bottom = tabBottom)
                 .width(navWidth)
-                .height(barHeight),
+                .height(tabTouchHeight),
         )
 
         if (returnAlpha > 0f) {

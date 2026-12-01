@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +52,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
@@ -68,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.Song
 import com.lxzrvi.crescendo.data.PlaybackRepeatMode
+import com.lxzrvi.crescendo.ui.theme.styledCorner
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -99,6 +104,7 @@ internal class SongOptionsController {
     }
 
     fun dismiss() { visible = false }
+    fun finishDismissal() { if (!visible) target = null }
 }
 
 internal val LocalSongOptions = staticCompositionLocalOf<SongOptionsController?> { null }
@@ -133,10 +139,14 @@ internal fun SongOptionsHost(
         label = "songOptionsGrowth",
     )
     val target = controller.target
+    LaunchedEffect(controller.visible, progress) {
+        if (!controller.visible && progress <= 0.001f) controller.finishDismissal()
+    }
     if (target == null || (!controller.visible && progress <= 0.001f)) return
     BackHandler(enabled = controller.visible) { controller.dismiss() }
     val song = target.song
     val foreground = if (darkSurface) Color.White else Color(0xFF17191F)
+    val menuCorner = styledCorner(22.dp)
     val tint = if (darkSurface) Color(0xFF08090B).copy(alpha = 0.82f)
         else Color.White.copy(alpha = 0.91f)
     val fallback = if (darkSurface) Color(0xF508090B) else Color(0xFAFFFFFF)
@@ -173,41 +183,18 @@ internal fun SongOptionsHost(
             )
         }
         val originX = ((bounds.center.x - placement.x) / placement.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.coerceIn(0f, 1f) * 0.36f }
-            .background(Color.Black)
+        // The original card is never captured, moved or lifted. Dim everything
+        // around its actual bounds, leaving the held item exactly where it was.
+        Canvas(Modifier.fillMaxSize()
             .clickable(interactionSource = interaction, indication = null, enabled = controller.visible,
                 role = Role.Button) { controller.dismiss() }
-            .semantics { contentDescription = "Dismiss song options" })
-        if (bounds.width > 0f && bounds.height > 0f) {
-            // Show only floating metadata, without a separate plate or halo.
-            // The dimmed, blurred page supplies depth behind this selection.
-            val marginPx = with(density) { 8.dp.roundToPx() }
-            val previewWidthPx = minOf(with(density) { 240.dp.roundToPx() },
-                (constraints.maxWidth - 2 * marginPx).coerceAtLeast(1))
-            val previewHeightPx = with(density) { 66.dp.roundToPx() }
-            val previewX = (bounds.center.x - previewWidthPx / 2f).roundToInt()
-                .coerceIn(marginPx, (constraints.maxWidth - marginPx - previewWidthPx).coerceAtLeast(marginPx))
-            val desiredY = if (placement.above) maxOf(bounds.top, (placement.y + placement.height + marginPx).toFloat())
-                else minOf(bounds.bottom - previewHeightPx, (placement.y - marginPx - previewHeightPx).toFloat())
-            val minY = with(density) { statusInset.roundToPx() } + marginPx
-            val maxY = (constraints.maxHeight - with(density) { navInset.roundToPx() } - marginPx - previewHeightPx)
-                .coerceAtLeast(minY)
-            Column(Modifier.align(AbsoluteAlignment.TopLeft)
-                .absoluteOffset { IntOffset(previewX, desiredY.roundToInt().coerceIn(minY, maxY)) }
-                .width(with(density) { previewWidthPx.toDp() })
-                .graphicsLayer {
-                    alpha = progress.coerceIn(0f, 1f)
-                    val p = progress.coerceIn(0f, 1f)
-                    scaleX = 0.96f + 0.04f * p
-                    scaleY = 0.96f + 0.04f * p
-                }) {
-                Text(song.title, color = foreground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artist, color = foreground.copy(alpha = 0.77f), fontSize = 13.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(formatSongDuration(song.durationMs) ?: "Unknown duration",
-                    color = foreground.copy(alpha = 0.62f), fontSize = 12.sp, maxLines = 1)
-            }
+            .semantics { contentDescription = "Dismiss song options" }) {
+            val dim = Color.Black.copy(alpha = progress.coerceIn(0f, 1f) * 0.48f)
+            if (bounds.width > 0f && bounds.height > 0f) {
+                clipRect(bounds.left.coerceIn(0f, size.width), bounds.top.coerceIn(0f, size.height),
+                    bounds.right.coerceIn(0f, size.width), bounds.bottom.coerceIn(0f, size.height),
+                    clipOp = ClipOp.Difference) { drawRect(dim) }
+            } else drawRect(dim)
         }
         Column(
             Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { IntOffset(placement.x, placement.y) }
@@ -220,8 +207,8 @@ internal fun SongOptionsHost(
                     translationY = (if (placement.above) 6.dp.toPx() else -6.dp.toPx()) * (1f - p)
                     alpha = ((p - 0.05f) / 0.45f).coerceIn(0f, 1f)
                 }
-                .shadow(14.dp, RoundedCornerShape(22.dp), clip = false)
-                .clip(RoundedCornerShape(22.dp)).blockTouchThrough()
+                .shadow(14.dp, RoundedCornerShape(menuCorner), clip = false)
+                .clip(RoundedCornerShape(menuCorner)).blockTouchThrough()
                 .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
                     performanceMode = HazePerformanceMode.Balanced) else Modifier)
                 .background(if (liveBlur) tint else fallback).background(sheen)
@@ -282,7 +269,7 @@ private fun MenuIcon(description: String, @DrawableRes icon: Int, color: Color, 
 
 @Composable
 private fun MenuOption(label: String, @DrawableRes icon: Int, color: Color, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp))
+    Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(styledCorner(14.dp)))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(icon), contentDescription = null, tint = color.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))

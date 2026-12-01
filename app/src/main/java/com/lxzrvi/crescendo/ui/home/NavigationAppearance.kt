@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.lxzrvi.crescendo.ui.home
 
 import android.content.Context
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,9 +25,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -58,7 +63,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.MusicPreferences
+import com.lxzrvi.crescendo.ui.components.DesignStyleSelector
+import com.lxzrvi.crescendo.ui.theme.styledCorner
 import com.lxzrvi.crescendo.ui.theme.AppText
+import com.lxzrvi.crescendo.ui.theme.UiStyle
+import com.lxzrvi.crescendo.ui.theme.LocalDefaultAccent
+import com.lxzrvi.crescendo.ui.theme.useDarkTextOnAccent
 import com.styropyr0.prismal.PrismalBackdrop
 import com.styropyr0.prismal.drawPrismalGlass
 import com.styropyr0.prismal.effects.applyPrismalGlassEffects
@@ -71,13 +81,16 @@ import kotlin.math.roundToInt
 
 internal enum class AppThemeMode(val label: String) { System("System"), Dark("Dark"), Light("Light") }
 internal enum class AccentChoice(val label: String, val color: Color) {
-    Crescendo("Red", Color(0xFFF2293A)), Coral("Coral", Color(0xFFF36F66)),
+    Crescendo("Default", Color(0xFFF2293A)), Coral("Coral", Color(0xFFF36F66)),
     Violet("Violet", Color(0xFFAA76EF)), Ocean("Blue", Color(0xFF4B9FF5)), Mint("Mint", Color(0xFF45C9A1)),
+    Custom("Custom", Color(0xFFF2293A)),
 }
 internal data class NavigationAppearance(
     val liveBlur: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.System,
     val accent: AccentChoice = AccentChoice.Crescendo,
+    val customAccentArgb: Int = 0xFFF2293A.toInt(),
+    val uiStyle: UiStyle = UiStyle.Crescendo,
     val backgroundPhotoVersion: Long = 0,
     val photoBlur: Float = 12f,
     val photoDim: Float = 0.55f,
@@ -89,6 +102,8 @@ internal class NavigationAppearancePrefs(context: Context) {
         liveBlur = prefs.getBoolean("live_blur", true),
         themeMode = enumValues<AppThemeMode>().firstOrNull { it.name == prefs.getString("theme_mode", null) } ?: AppThemeMode.System,
         accent = enumValues<AccentChoice>().firstOrNull { it.name == prefs.getString("accent", null) } ?: AccentChoice.Crescendo,
+        customAccentArgb = prefs.getInt("custom_accent", 0xFFF2293A.toInt()) or (0xFF shl 24),
+        uiStyle = enumValues<UiStyle>().firstOrNull { it.name == prefs.getString("ui_style", null) } ?: UiStyle.Crescendo,
         backgroundPhotoVersion = prefs.getLong("background_photo_version", 0),
         photoBlur = prefs.getFloat("photo_blur", 12f).coerceIn(0f, 24f),
         photoDim = prefs.getFloat("photo_dim", 0.55f).coerceIn(0.20f, 0.85f),
@@ -96,13 +111,24 @@ internal class NavigationAppearancePrefs(context: Context) {
     )
     fun save(appearance: NavigationAppearance) {
         prefs.edit().putBoolean("live_blur", appearance.liveBlur).putString("theme_mode", appearance.themeMode.name)
-            .putString("accent", appearance.accent.name).putLong("background_photo_version", appearance.backgroundPhotoVersion)
+            .putString("accent", appearance.accent.name).putInt("custom_accent", appearance.customAccentArgb)
+            .putString("ui_style", appearance.uiStyle.name).putLong("background_photo_version", appearance.backgroundPhotoVersion)
             .putFloat("photo_blur", appearance.photoBlur.coerceIn(0f, 24f))
             .putFloat("photo_dim", appearance.photoDim.coerceIn(0.20f, 0.85f))
             .putBoolean("animate_hero", appearance.animateHero).remove("blur_radius").remove("blur_type").apply()
     }
 }
-internal fun navigationSolidColor(dark: Boolean): Color = if (dark) Color(0xFF252529) else Color(0xFFF6F4F4)
+internal fun NavigationAppearance.accentColor(): Color? = when (accent) {
+    AccentChoice.Crescendo -> null // Use the current style's native/default accent.
+    AccentChoice.Custom -> Color(customAccentArgb)
+    else -> accent.color
+}
+
+@Composable
+internal fun navigationSolidColor(dark: Boolean): Color = when (com.lxzrvi.crescendo.ui.theme.LocalUiStyle.current) {
+    UiStyle.Crescendo -> if (dark) Color(0xFF252529) else Color(0xFFF6F4F4)
+    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+}
 internal fun settingsSurfaceColor(dark: Boolean): Color = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.045f)
 
 /** Prismal's grouped liquid-glass settings style, retaining Crescendo's existing preferences. */
@@ -114,6 +140,8 @@ internal fun NavigationBlurSettings(
     onMusicChange: (MusicPreferences) -> Unit,
     sleepDeadlineMs: Long,
     onSleepTimer: (Int) -> Unit,
+    profileName: String,
+    onProfileNameChange: (String) -> Unit,
     backdrop: PrismalBackdrop,
     modifier: Modifier = Modifier,
 ) {
@@ -125,6 +153,8 @@ internal fun NavigationBlurSettings(
     val latestAppearance by rememberUpdatedState(appearance)
     var importing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var editingAccent by remember { mutableStateOf(false) }
+    var editingName by remember { mutableStateOf(false) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             importing = true; error = null
@@ -139,9 +169,24 @@ internal fun NavigationBlurSettings(
     val solidBackdrop = rememberPrismalCanvasSource(solidDraw)
     val source = if (appearance.liveBlur) backdrop else solidBackdrop
 
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        SettingsHeader("Appearance")
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(styledCorner(22.dp)))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+                colors.primary.copy(alpha = 0.30f), colors.surfaceVariant.copy(alpha = 0.80f))))
+            .padding(18.dp)) {
+            Column {
+                Text("Made for $profileName", color = colors.onBackground, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                Text("Your sound, your space, your way.", color = colors.onBackground.copy(alpha = 0.66f), fontSize = 13.sp)
+                TextButton(onClick = { editingName = true }) { Text("Edit name") }
+            }
+        }
+        SettingsHeader("Interface")
         GlassSettingsGroup(source, dark) {
+            Text("Design style", color = colors.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("Applies across the app", color = colors.onBackground.copy(alpha = 0.60f), fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            DesignStyleSelector(appearance.uiStyle, { onChange(appearance.copy(uiStyle = it)) })
+            GlassDivider()
             Text("Theme", color = colors.onBackground, fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Spacer(Modifier.height(9.dp))
             SolidThemeSegments(appearance.themeMode, dark) { mode ->
@@ -150,16 +195,30 @@ internal fun NavigationBlurSettings(
             GlassDivider()
             Text("Accent color", color = colors.onBackground, fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 AccentChoice.entries.forEach { accent ->
                     val selectedAccent = appearance.accent == accent
-                    Box(Modifier.size(35.dp).clip(CircleShape).background(accent.color)
-                        .clickable(role = Role.RadioButton) { onChange(appearance.copy(accent = accent)) }
-                        .semantics { contentDescription = accent.label; this.selected = selectedAccent },
-                        contentAlignment = Alignment.Center) {
-                        if (selectedAccent) Icon(painterResource(R.drawable.ic_home_check), contentDescription = null,
-                            tint = if (accent.color.luminance() > 0.45f) Color.Black else Color.White,
-                            modifier = Modifier.size(18.dp))
+                    val swatch = when (accent) {
+                        AccentChoice.Custom -> Color(appearance.customAccentArgb)
+                        AccentChoice.Crescendo -> LocalDefaultAccent.current
+                        else -> accent.color
+                    }
+                    val foreground = if (useDarkTextOnAccent(swatch.luminance())) Color.Black else Color.White
+                    // A larger hit target wraps each colored swatch, including in narrow windows.
+                    Box(Modifier.size(48.dp).clip(CircleShape)
+                        .clickable(role = Role.RadioButton) {
+                            if (accent == AccentChoice.Custom) editingAccent = true
+                            else onChange(appearance.copy(accent = accent))
+                        }.semantics { contentDescription = if (accent == AccentChoice.Custom) "Choose custom accent" else accent.label
+                            this.selected = selectedAccent }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(32.dp).clip(CircleShape).background(swatch), contentAlignment = Alignment.Center) {
+                            if (selectedAccent) Icon(painterResource(R.drawable.ic_home_check), contentDescription = null,
+                                tint = foreground, modifier = Modifier.size(18.dp))
+                            else if (accent == AccentChoice.Custom) Text("+", color = foreground,
+                                fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -173,7 +232,7 @@ internal fun NavigationBlurSettings(
             }
         }
         Spacer(Modifier.height(6.dp))
-        SettingsHeader("Music")
+        SettingsHeader("Playback & privacy")
         GlassSettingsGroup(source, dark) {
             SettingSwitch("Skip silence", "Skip silent sections during playback", music.skipSilence, source) {
                 onMusicChange(music.copy(skipSilence = it))
@@ -191,14 +250,14 @@ internal fun NavigationBlurSettings(
                 onMusicChange(music.copy(haptics = it))
             }
             GlassDivider()
-            SettingSwitch("Online lyrics", "If local lyrics are missing, send title, artist, album and duration to LRCLIB when opened; LRCLIB also sees your IP", music.onlineLyrics, source) {
+            SettingSwitch("Online lyrics", "If local lyrics are missing, send title, artist, album and duration to LRCLIB and, if needed, SyncLRC. Each service sees your IP.", music.onlineLyrics, source) {
                 onMusicChange(music.copy(onlineLyrics = it))
             }
             GlassDivider()
             SleepTimerSetting(sleepDeadlineMs, onSleepTimer)
         }
         Spacer(Modifier.height(6.dp))
-        SettingsHeader("Background")
+        SettingsHeader("Your background")
         GlassSettingsGroup(source, dark) {
             Text("Background photo", color = colors.onBackground, fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Text("Saved privately on this device", color = colors.onBackground.copy(alpha = 0.6f), fontSize = 12.sp)
@@ -222,6 +281,44 @@ internal fun NavigationBlurSettings(
             }
         }
     }
+    if (editingAccent) {
+        var hex by remember(appearance.customAccentArgb) {
+            mutableStateOf("%06X".format(appearance.customAccentArgb and 0xFFFFFF))
+        }
+        val parsed = parseAccentHex(hex)
+        AlertDialog(onDismissRequest = { editingAccent = false }, title = { Text("Custom accent") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Enter a six-digit RGB color.")
+                    OutlinedTextField(value = hex, onValueChange = { hex = it.take(7) },
+                        singleLine = true, label = { Text("Hex color, for example F2293A") },
+                        isError = hex.isNotEmpty() && parsed == null)
+                    Box(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(12.dp))
+                        .background(parsed?.let { Color(it) } ?: colors.surfaceVariant))
+                }
+            },
+            confirmButton = { TextButton(enabled = parsed != null, onClick = {
+                if (parsed != null) onChange(appearance.copy(accent = AccentChoice.Custom, customAccentArgb = parsed))
+                editingAccent = false
+            }) { Text("Use color") } },
+            dismissButton = { TextButton(onClick = { editingAccent = false }) { Text("Cancel") } })
+    }
+    if (editingName) {
+        var name by remember(profileName) { mutableStateOf(profileName) }
+        AlertDialog(onDismissRequest = { editingName = false }, title = { Text("Your name") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it.take(28) },
+                singleLine = true, label = { Text("Name") }) },
+            confirmButton = { TextButton(enabled = name.trim().isNotEmpty(), onClick = {
+                onProfileNameChange(name.trim()); editingName = false
+            }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { editingName = false }) { Text("Cancel") } })
+    }
+}
+
+internal fun parseAccentHex(value: String): Int? {
+    val text = value.trim().removePrefix("#")
+    if (text.length != 6 || text.any { it !in '0'..'9' && it !in 'A'..'F' && it !in 'a'..'f' }) return null
+    return (0xFF000000L or text.toLong(16)).toInt()
 }
 
 /** A solid, sliding selector; unlike the surrounding cards it never samples live glass. */
@@ -280,7 +377,7 @@ private fun SleepTimerSetting(deadlineMs: Long, onSelectMinutes: (Int) -> Unit) 
                 }
                 if (deadlineMs > 0L) TextButton(onClick = { onSelectMinutes(0); choosing = false },
                     modifier = Modifier.fillMaxWidth()) { Text("Turn off") }
-                Text("Crescendo pauses when it leaves the foreground.", style = AppText.settingsDetail,
+                Text("Playback continues in the background until the timer ends.", style = AppText.settingsDetail,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
         },
@@ -296,14 +393,15 @@ private fun SettingsHeader(title: String) {
 @Composable
 private fun GlassSettingsGroup(backdrop: PrismalBackdrop, dark: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val density = LocalDensity.current
-    val shape = remember { PrismalRoundedRectangle(22.dp) }
+    val radius = styledCorner(22.dp)
+    val shape = remember(radius) { PrismalRoundedRectangle(radius) }
     Column(Modifier.fillMaxWidth().drawPrismalGlass(
         backdrop = backdrop, shape = { shape }, specular = null, depthShadow = null,
         effects = { applyPrismalGlassEffects(density = density, adaptiveLuminance = false, luminance = 0.5f,
             blurRadiusPx = with(density) { 10.dp.toPx() }, refractionHeightPx = with(density) { 16.dp.toPx() },
             refractionAmountPx = with(density) { 25.dp.toPx() }) },
         onDrawSurface = { drawRect(if (dark) Color(0xFF171719).copy(alpha = 0.50f) else Color.White.copy(alpha = 0.56f)) },
-    ).clip(RoundedCornerShape(22.dp)).padding(16.dp), content = content)
+    ).clip(RoundedCornerShape(radius)).padding(16.dp), content = content)
 }
 
 @Composable

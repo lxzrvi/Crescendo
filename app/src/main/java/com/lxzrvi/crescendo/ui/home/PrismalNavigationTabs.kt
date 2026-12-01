@@ -8,6 +8,8 @@ import android.content.res.Configuration
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -16,12 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -78,10 +82,13 @@ internal fun PrismalNavigationTabs(
     }
     BoxWithConstraints(modifier.blockTouchThrough().graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
         .then(if (controlsEnabled) Modifier else Modifier.clearAndSetSemantics { })) {
-        val showLabels = (maxWidth - 8.dp) / tabs.size.toFloat() >= 42.dp
-        // The legacy Prismal tier cannot run RenderEffect. Keep its actual
-        // droplet, but put Haze's platform-appropriate fallback underneath it.
-        if (useLegacyBlur) Box(Modifier.fillMaxSize().clip(PrismalCapsule())
+        val pillHeight = navigationPillHeight(maxWidth.value, tabs.size).dp.coerceAtMost(maxHeight)
+        val showLabels = (maxWidth - 8.dp) / tabs.size.toFloat() >= 42.dp &&
+            pillHeight >= 40.dp && LocalDensity.current.fontScale <= 1.1f
+        // The 48dp wrapper remains a touch barrier while the real glass and
+        // liquid thumb are shorter. Keep fallback blur on that same surface.
+        if (useLegacyBlur) Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(pillHeight)
+            .clip(PrismalCapsule())
             .hazeBlur(input = legacyInput, style = legacyStyle, performanceMode = HazePerformanceMode.Performance))
         val foreground = if (isLightTheme) Color.Black else Color.White
         CompositionLocalProvider(LocalConfiguration provides prismalConfig) {
@@ -90,6 +97,7 @@ internal fun PrismalNavigationTabs(
                 onTabSelected = { if (controlsEnabled) callback.value(it.coerceIn(0, tabs.lastIndex)) },
                 backdrop = if (useLegacyBlur) clearBackdrop else backdrop,
                 tabsCount = tabs.size,
+                modifier = Modifier.align(Alignment.CenterStart).fillMaxWidth().height(pillHeight),
                 tintDropletContent = true,
                 dropletContentTint = MaterialTheme.colorScheme.primary,
                 renderWithLowOverhead = true,
@@ -104,11 +112,11 @@ internal fun PrismalNavigationTabs(
                         },
                     ) {
                         Icon(painterResource(destination.icon), contentDescription = null, tint = foreground,
-                            modifier = Modifier.size(24.dp))
+                            modifier = Modifier.size(if (showLabels) 20.dp else 24.dp))
                         if (showLabels) Text(destination.label, color = foreground, maxLines = 1,
                             softWrap = false, overflow = TextOverflow.Clip, textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp,
-                                lineHeight = 12.sp, fontWeight = FontWeight.Medium))
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.sp,
+                                lineHeight = 10.sp, fontWeight = FontWeight.Medium))
                     }
                 }
             }

@@ -69,3 +69,7 @@ internal fun lyricsMatchScore(expected: LyricsMetadata, candidate: LyricsMetadat
         kotlin.math.abs(candidate.durationMs - expected.durationMs) / 1_000.0 else 0.0
     return albumPenalty + durationPenalty
 }
+
+/** Online-provider responses are only a short-lived cache, not an offline archive. */
+internal fun isOnlineLyricsCacheFresh(modifiedAtMs: Long, nowMs: Long): Boolean =
+    modifiedAtMs > 0L && nowMs >= modifiedAtMs && nowMs - modifiedAtMs < 24L * 60L * 60L * 1_000L

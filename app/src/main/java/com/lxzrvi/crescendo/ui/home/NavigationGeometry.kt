@@ -24,6 +24,12 @@ internal fun navigationCanDock(windowWidth: Float): Boolean {
     return available >= bar * 2f + gap * 2f + 4f * 36f
 }
 
+/** A shallow visible tab bar makes the liquid selection wider than it is tall. */
+internal fun navigationPillHeight(navWidth: Float, tabCount: Int = 4): Float {
+    val slot = ((navWidth - 8f).coerceAtLeast(0f) / tabCount.coerceAtLeast(1))
+    return minOf(40f, (slot - 4f).coerceAtLeast(28f))
+}
+
 /** The keyboard row needs room for both a usable search field and the player bubble. */
 internal fun navigationCanKeyboardDock(windowWidth: Float): Boolean {
     val width = windowWidth.coerceAtLeast(1f)

@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 internal class SongActionsController {
     var deleteCandidate by mutableStateOf<Song?>(null)
     var detailsSong by mutableStateOf<Song?>(null)
+    var shareCandidate by mutableStateOf<Song?>(null)
     var error by mutableStateOf<String?>(null)
 }
 
@@ -41,8 +42,11 @@ internal class SongActionsController {
 internal fun shareLocalSong(context: Context, song: Song, onError: (String) -> Unit) {
     try {
         val send = Intent(Intent.ACTION_SEND).apply {
-            type = "audio/*"
+            type = context.contentResolver.getType(song.uri)?.takeIf { it.startsWith("audio/") } ?: "audio/*"
             putExtra(Intent.EXTRA_STREAM, song.uri)
+            putExtra(Intent.EXTRA_TITLE, "${song.title} · ${song.artist}")
+            putExtra(Intent.EXTRA_SUBJECT, song.title)
+            putExtra(Intent.EXTRA_TEXT, "${song.title} — ${song.artist}\nShared from Crescendo")
             clipData = ClipData.newUri(context.contentResolver, song.title, song.uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

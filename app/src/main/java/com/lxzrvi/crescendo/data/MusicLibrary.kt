@@ -50,20 +50,32 @@ internal sealed interface MusicLibraryState {
     data class Error(val message: String) : MusicLibraryState
 }
 
-/** Reload on resume or MediaStore changes; scanning never blocks the UI thread. */
+internal data class MusicLibraryScan(
+    val state: MusicLibraryState,
+    val isRefreshing: Boolean,
+    val refresh: () -> Unit,
+)
+
+/** Reload the MediaStore index on resume, changes or an explicit pull; never block the UI. */
 @Composable
-internal fun rememberMusicLibrary(): MusicLibraryState {
+internal fun rememberMusicLibrary(): MusicLibraryScan {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var revision by remember(context) { mutableIntStateOf(0) }
+    var refreshing by remember(context) { androidx.compose.runtime.mutableStateOf(false) }
+    var manualRevision by remember(context) { mutableIntStateOf(-1) }
+    var changedDuringRefresh by remember(context) { androidx.compose.runtime.mutableStateOf(false) }
 
     DisposableEffect(context, lifecycle) {
+        fun mediaChanged() {
+            if (refreshing) changedDuringRefresh = true else revision++
+        }
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) { revision++ }
-            override fun onChange(selfChange: Boolean, uri: Uri?) { revision++ }
+            override fun onChange(selfChange: Boolean) { mediaChanged() }
+            override fun onChange(selfChange: Boolean, uri: Uri?) { mediaChanged() }
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) revision++
+            if (event == Lifecycle.Event.ON_RESUME) mediaChanged()
         }
         context.contentResolver.registerContentObserver(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -77,10 +89,12 @@ internal fun rememberMusicLibrary(): MusicLibraryState {
         }
     }
 
-    val state by produceState<MusicLibraryState>(MusicLibraryState.Loading, context, revision) {
+    val scanRevision = revision
+    val state by produceState<MusicLibraryState>(MusicLibraryState.Loading, context, scanRevision) {
         try {
             // Coalesce the bursts emitted by the system media scanner.
-            if (revision > 0) delay(180)
+            if (scanRevision > 0) delay(180)
+            if (scanRevision == manualRevision) rescanDiscoverableAudio(context)
             val songs = withContext(Dispatchers.IO) { queryDeviceSongs(context) }
             value = MusicLibraryState.Ready(songs)
         } catch (cancelled: CancellationException) {
@@ -88,11 +102,33 @@ internal fun rememberMusicLibrary(): MusicLibraryState {
         } catch (_: SecurityException) {
             value = MusicLibraryState.Error("Music permission is needed to read your library.")
         } catch (_: Exception) {
-            value = MusicLibraryState.Error("Couldn't load your music library. Try reopening the app.")
+            value = MusicLibraryState.Error("Couldn't load your music library. Pull down to try again.")
+        } finally {
+            if (revision == scanRevision) {
+                // The scanner emits changes. Keep the indicator for at most
+                // one final query; later changes still request a background
+                // re-query but cannot leave the pull indicator spinning forever.
+                val followUp = changedDuringRefresh
+                val keepIndicator = shouldKeepRefreshIndicator(refreshing, scanRevision == manualRevision, followUp)
+                changedDuringRefresh = false
+                refreshing = keepIndicator
+                if (followUp) revision++
+            }
         }
     }
-    return state
+    return MusicLibraryScan(state, refreshing) {
+        if (!refreshing) {
+            changedDuringRefresh = false
+            refreshing = true
+            revision++
+            manualRevision = revision
+        }
+    }
 }
+
+/** Only the initial manual pass can extend the indicator for a final query. */
+internal fun shouldKeepRefreshIndicator(refreshing: Boolean, manualPass: Boolean, changed: Boolean): Boolean =
+    refreshing && manualPass && changed
 
 private fun queryDeviceSongs(context: Context): List<Song> {
     val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -53,6 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +68,7 @@ import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.MusicLibraryState
 import com.lxzrvi.crescendo.data.Song
 import com.lxzrvi.crescendo.ui.theme.AppText
+import com.lxzrvi.crescendo.ui.theme.styledCorner
 
 internal enum class CollectionKind(val label: String, val tint: Color, val symbol: String) {
     Liked("Liked songs", Color(0xFF9F475F), "♥"),
@@ -127,16 +131,28 @@ internal fun LibraryCollectionsPage(
         ) { page ->
             val visibility = this
             if (page == null) {
+                val likedCover = remember(songs, liked) { songs.firstOrNull { it.historyKey in liked } }
+                val recentCover = remember(songs, recentTimes) {
+                    songs.filter { (recentTimes[it.historyKey] ?: 0L) > 0L }
+                        .maxByOrNull { recentTimes[it.historyKey] ?: 0L }
+                }
+                val otherCollections = remember { CollectionKind.entries.filterNot {
+                    it == CollectionKind.Liked || it == CollectionKind.Recent
+                } }
                 LazyColumn(
                     state = overviewState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = ContentSidePadding, end = ContentSidePadding,
+                    contentPadding = PaddingValues(start = ContentSidePadding + 6.dp, end = ContentSidePadding + 6.dp,
                         top = statusInset + 22.dp, bottom = bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "library-heading") {
-                        Text("Library", color = colors.onBackground, style = AppText.pageHeading,
-                            modifier = Modifier.padding(end = 56.dp, bottom = 12.dp))
+                        Column(Modifier.padding(end = 48.dp, bottom = 12.dp)) {
+                            Text("Your library", color = colors.onBackground, style = AppText.pageHeading)
+                            Text("${songs.size} songs · all yours, on this device",
+                                color = colors.onBackground.copy(alpha = 0.58f), fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 5.dp))
+                        }
                     }
                     if (library is MusicLibraryState.Error) {
                         item(key = "library-error") {
@@ -144,22 +160,35 @@ internal fun LibraryCollectionsPage(
                                 modifier = Modifier.padding(bottom = 8.dp))
                         }
                     }
-                    items(CollectionKind.entries.chunked(2), key = { it.first().name }) { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            row.forEach { tile ->
-                                CollectionTile(
-                                    category = tile,
-                                    count = counts[tile] ?: 0,
-                                    expanded = false,
-                                    modifier = Modifier.weight(1f).sharedBounds(
-                                        sharedContentState = rememberSharedContentState("collection-${tile.name}"),
-                                        animatedVisibilityScope = visibility,
-                                        boundsTransform = { _, _ -> tween(560, easing = FastOutSlowInEasing) },
-                                    ),
-                                    onOpen = { onCategoryChange(tile) },
-                                )
-                            }
+                    item(key = "library-featured") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            LibraryFeatureCard(CollectionKind.Liked, counts[CollectionKind.Liked] ?: 0,
+                                likedCover, artwork,
+                                Modifier.weight(1f).sharedBounds(
+                                    sharedContentState = rememberSharedContentState("collection-${CollectionKind.Liked.name}"),
+                                    animatedVisibilityScope = visibility,
+                                    boundsTransform = { _, _ -> tween(500, easing = FastOutSlowInEasing) },
+                                )) { onCategoryChange(CollectionKind.Liked) }
+                            LibraryFeatureCard(CollectionKind.Recent, counts[CollectionKind.Recent] ?: 0,
+                                recentCover, artwork,
+                                Modifier.weight(1f).sharedBounds(
+                                    sharedContentState = rememberSharedContentState("collection-${CollectionKind.Recent.name}"),
+                                    animatedVisibilityScope = visibility,
+                                    boundsTransform = { _, _ -> tween(500, easing = FastOutSlowInEasing) },
+                                )) { onCategoryChange(CollectionKind.Recent) }
                         }
+                    }
+                    item(key = "library-collections-heading") {
+                        Text("Explore your music", color = colors.onBackground, style = AppText.sectionHeading,
+                            modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
+                    }
+                    items(otherCollections, key = { it.name }) { tile ->
+                        LibraryCollectionRow(tile, counts[tile] ?: 0,
+                            Modifier.fillMaxWidth().sharedBounds(
+                                sharedContentState = rememberSharedContentState("collection-${tile.name}"),
+                                animatedVisibilityScope = visibility,
+                                boundsTransform = { _, _ -> tween(500, easing = FastOutSlowInEasing) },
+                            )) { onCategoryChange(tile) }
                     }
                 }
             } else {
@@ -262,6 +291,66 @@ internal fun LibraryCollectionsPage(
     }
 }
 
+private fun collectionCount(category: CollectionKind, count: Int): String = when (category) {
+    CollectionKind.Albums -> if (count == 1) "1 album" else "$count albums"
+    CollectionKind.Artists -> if (count == 1) "1 artist" else "$count artists"
+    else -> if (count == 1) "1 song" else "$count songs"
+}
+
+@Composable
+private fun LibraryFeatureCard(
+    category: CollectionKind,
+    count: Int,
+    cover: Song?,
+    artwork: AlbumArtworkLoader,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(styledCorner(22.dp))
+    val description = collectionCount(category, count)
+    Box(modifier.height(162.dp).clip(shape)
+        .background(Brush.linearGradient(listOf(category.tint, lerp(category.tint, Color(0xFF15151C), 0.62f))))
+        .clickable(role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = "${category.label}, $description" }.padding(14.dp)) {
+        if (cover != null) SongArtwork(cover, artwork, Modifier.align(Alignment.TopEnd).size(58.dp)
+            .clip(RoundedCornerShape(styledCorner(11.dp))), 58.dp)
+        else Box(Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+            Text(category.symbol, color = Color.White, fontSize = 24.sp)
+        }
+        Column(Modifier.align(Alignment.BottomStart)) {
+            Text(category.label, color = Color.White, fontSize = 17.sp, lineHeight = 20.sp,
+                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(description, color = Color.White.copy(alpha = 0.74f), fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun LibraryCollectionRow(category: CollectionKind, count: Int, modifier: Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val description = collectionCount(category, count)
+    Row(modifier.clip(RoundedCornerShape(styledCorner(16.dp)))
+        .background(colors.surfaceVariant.copy(alpha = 0.62f))
+        .clickable(role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = "${category.label}, $description" }
+        .padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(styledCorner(13.dp)))
+            .background(category.tint.copy(alpha = 0.86f)), contentAlignment = Alignment.Center) {
+            Text(category.symbol, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(category.label, color = colors.onSurface, style = AppText.songTitle, maxLines = 1)
+            Text(description, color = colors.onSurfaceVariant, style = AppText.songArtist)
+        }
+        Text("›", color = colors.onSurfaceVariant, fontSize = 26.sp,
+            modifier = Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f })
+    }
+}
+
 @Composable
 private fun CollectionTile(
     category: CollectionKind,
@@ -271,7 +360,7 @@ private fun CollectionTile(
     onOpen: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
 ) {
-    val shape = if (expanded) RoundedCornerShape(25.dp) else when (category) {
+    val shape = if (expanded) RoundedCornerShape(styledCorner(25.dp)) else when (category) {
         CollectionKind.Liked -> RoundedCornerShape(50)
         CollectionKind.Recent -> RoundedCornerShape(topStart = 14.dp, topEnd = 48.dp, bottomEnd = 14.dp, bottomStart = 48.dp)
         CollectionKind.MostPlayed -> RoundedCornerShape(29.dp)

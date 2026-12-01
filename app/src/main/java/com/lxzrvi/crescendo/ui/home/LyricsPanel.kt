@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,6 +59,7 @@ internal fun LyricsPanel(
     onSeekToMs: (Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
     val latestSong by rememberUpdatedState(song)
     var importing by remember { mutableStateOf(false) }
     var importTarget by remember { mutableStateOf<Song?>(null) }
@@ -108,8 +110,16 @@ internal fun LyricsPanel(
             }
             is LyricsResult.Found -> {
                 val document = state.document
+                val sourceUrl = when (document.source) {
+                    "LRCLIB" -> "https://lrclib.net/"
+                    "SyncLRC" -> "https://synclrc.dev/"
+                    else -> null
+                }
                 Text(document.source + if (document.synced.isNotEmpty()) " · Synced" else " · Plain text",
-                    color = Color.White.copy(alpha = 0.48f), fontSize = 11.sp)
+                    color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp,
+                    modifier = if (sourceUrl == null) Modifier else Modifier.clickable(role = Role.Button) {
+                        runCatching { uriHandler.openUri(sourceUrl) }
+                    }.semantics { contentDescription = "Lyrics source ${document.source}, open provider website" })
                 Spacer(Modifier.height(8.dp))
                 if (document.synced.isNotEmpty()) {
                     val listState = rememberLazyListState()

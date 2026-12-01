@@ -30,7 +30,7 @@ internal class MusicPreferencesStore(context: Context) {
             .putBoolean("online_lyrics", value.onlineLyrics).apply()
     }
 
-    /** An absolute deadline survives recreation; playback itself is foreground-only. */
+    /** The playback service honors this absolute deadline while playing in the background. */
     fun sleepDeadline(): Long = prefs.getLong("sleep_deadline", 0L).coerceAtLeast(0L)
     fun setSleepDeadline(deadlineMs: Long) {
         prefs.edit().putLong("sleep_deadline", deadlineMs.coerceAtLeast(0L)).apply()

@@ -88,8 +88,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
 
-    // Foreground in-app playback lets Crescendo build its own real play history.
+    // Playback lives in a MediaSessionService so it survives the activity.
     implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-session:1.11.1")
     // Extract actual album-cover colors for the Home cards, off the main thread.
     implementation("androidx.palette:palette:1.0.0")
     implementation("androidx.exifinterface:exifinterface:1.4.2")

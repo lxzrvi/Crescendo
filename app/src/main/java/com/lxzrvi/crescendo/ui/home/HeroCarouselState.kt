@@ -25,6 +25,14 @@ internal class HeroCarouselState(private val scope: CoroutineScope) {
     private var lastDragNanos = 0L
     private var settleJob: Job? = null
 
+    /** Freeze the actual artwork while its stationary song menu is visible. */
+    fun freeze() {
+        settleJob?.cancel()
+        settleJob = null
+        dragging = false
+        velocity = HERO_DEFAULT_SLOTS_PER_SECOND
+    }
+
     fun beginDrag() {
         settleJob?.cancel()
         dragging = true

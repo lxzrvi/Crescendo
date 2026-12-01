@@ -121,6 +121,9 @@ import com.lxzrvi.crescendo.data.LyricsRepository
 import com.lxzrvi.crescendo.data.PlaybackRepeatMode
 import com.lxzrvi.crescendo.data.Song
 import com.lxzrvi.crescendo.ui.theme.AppText
+import com.lxzrvi.crescendo.ui.theme.LocalUiStyle
+import com.lxzrvi.crescendo.ui.theme.UiStyle
+import com.lxzrvi.crescendo.ui.theme.styledCorner
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeSourceSelection
@@ -169,6 +172,7 @@ internal fun NowPlayingScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val lightApp = MaterialTheme.colorScheme.background.luminance() >= 0.5f
+    val uiStyle = LocalUiStyle.current
     SideEffect {
         (context as? Activity)?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).apply {
@@ -221,6 +225,7 @@ internal fun NowPlayingScreen(
     var gestureJob by remember { mutableStateOf<Job?>(null) }
     var playerWidthPx by remember { mutableIntStateOf(1) }
     var swipeCommitSongId by remember { mutableStateOf<String?>(null) }
+    val backdropCache = remember(artwork) { mutableStateMapOf<String, PlayerBackdrop>() }
     val latestSongs by rememberUpdatedState(songs)
     val latestStart by rememberUpdatedState(onSheetDragStart)
     val latestDrag by rememberUpdatedState(onSheetDrag)
@@ -246,6 +251,12 @@ internal fun NowPlayingScreen(
         gestureJob = scope.launch {
             val animation = Animatable(released)
             if (valid && target != null) {
+                // Warm the destination before committing so a fast next/previous
+                // cannot briefly replace a real cover with a placeholder.
+                val px = playerWidthPx.coerceAtLeast(1)
+                val key = playerBackdropKey(target, px)
+                if (backdropCache[key] == null) backdropCache[key] = loadPlayerBackdrop(target, artwork, px)
+                if (playback.currentSong?.id != song.id) { trackDrag = 0f; return@launch }
                 val sign = if ((direction > 0) != rtl) -1f else 1f
                 animation.animateTo(sign * playerWidthPx.coerceAtLeast(1),
                     tween(240, easing = FastOutSlowInEasing)) { trackDrag = value }
@@ -296,8 +307,7 @@ internal fun NowPlayingScreen(
             fallbackColorEffect(HazeColorEffect.tint(Color.Black.copy(alpha = 0.34f)))
         }
     }
-    val backdropCache = remember(artwork) { mutableStateMapOf<String, PlayerBackdrop>() }
-    LaunchedEffect(song.id) { swipeCommitSongId = null }
+    LaunchedEffect(song.id) { delay(600); swipeCommitSongId = null }
 
     BoxWithConstraints(modifier.fillMaxSize().onSizeChanged { playerWidthPx = it.width.coerceAtLeast(1) }
         .pointerInput(mode, rtl, haptics, song.id) {
@@ -395,12 +405,20 @@ internal fun NowPlayingScreen(
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val tight = screenHeight < 680.dp
         val horizontal = if (maxWidth < 340.dp) 22.dp else 32.dp
-        val normalArtHeight = screenHeight * 0.64f
+        val artMargin = when (uiStyle) {
+            UiStyle.Crescendo -> 0.dp
+            UiStyle.MaterialYou -> 24.dp
+            UiStyle.Ios -> 20.dp
+        }
+        val artRestWidth = (maxWidth - artMargin * 2).coerceAtLeast(1.dp)
+        val normalArtHeight = if (uiStyle == UiStyle.Crescendo) screenHeight * 0.64f
+            else minOf(artRestWidth, screenHeight * 0.49f)
+        val restArtY = if (uiStyle == UiStyle.Crescendo) 0.dp else statusInset + 48.dp
         val thumbnail = 62.dp.coerceAtMost(maxWidth)
-        val artWidth = maxWidth + (thumbnail - maxWidth) * detail
+        val artWidth = artRestWidth + (thumbnail - artRestWidth) * detail
         val artHeight = normalArtHeight + (thumbnail - normalArtHeight) * detail
-        val artX = horizontal * detail
-        val artY = (statusInset + 54.dp) * detail
+        val artX = artMargin + (horizontal - artMargin) * detail
+        val artY = restArtY + (statusInset + 54.dp - restArtY) * detail
         val bottomPadding = if (tight) 16.dp else 26.dp
         val controlsHeight = if (controlsPx > 0) with(density) { controlsPx.toDp() } else 235.dp
         val titleRestY = (screenHeight - navInset - bottomPadding - controlsHeight - TitleRowHeight - 12.dp)
@@ -456,7 +474,7 @@ internal fun NowPlayingScreen(
             // the finger exactly while the background blends with the same progress.
             Box(Modifier.align(Alignment.TopStart).offset(x = artX, y = artY)
                 .width(artWidth).height(artHeight).graphicsLayer { translationY = -upwardDrag * 0.08f }
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(styledCorner(14.dp)))
                 .clickable(role = Role.Button) {
                     onModeChange(if (mode == PlayerMode.Player) PlayerMode.Lyrics else PlayerMode.Player)
                 }.semantics {
@@ -605,16 +623,17 @@ internal fun NowPlayingScreen(
                     onCycleRepeat = playback::cycleRepeat,
                 )) })
         }
+        // Only the handle itself is glass. The larger hit target is invisible;
+        // there is deliberately no second pill around it.
         Box(Modifier.align(Alignment.TopCenter).statusBarsPadding()
-            .width(110.dp).height(36.dp).clip(RoundedCornerShape(50))
-            .then(if (liveBlur) Modifier.hazeBlur(input = playerInput, style = closePillStyle,
-                performanceMode = HazePerformanceMode.Balanced) else Modifier)
-            .background(Color.Black.copy(alpha = if (liveBlur) 0.18f else 0.40f))
+            .width(120.dp).height(44.dp)
             .clickable(role = Role.Button, onClick = onDismiss)
             .semantics { contentDescription = "Close now playing. Swipe down or tap." },
             contentAlignment = Alignment.Center) {
-            Box(Modifier.width(38.dp).height(5.dp).clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.82f)))
+            Box(Modifier.width(62.dp).height(6.dp).clip(RoundedCornerShape(50))
+                .then(if (liveBlur) Modifier.hazeBlur(input = playerInput, style = closePillStyle,
+                    performanceMode = HazePerformanceMode.Balanced) else Modifier)
+                .background(Color.White.copy(alpha = if (liveBlur) 0.64f else 0.82f)))
         }
     }
 }
@@ -779,11 +798,11 @@ private fun PlayerIconButton(
 private fun QueueSongRow(song: Song, artwork: AlbumArtworkLoader, onClick: () -> Unit) {
     val options = LocalSongOptions.current
     val anchor = remember(song.id) { SongAnchor() }
-    Row(Modifier.fillMaxWidth().height(64.dp).songAnchor(anchor).clip(RoundedCornerShape(12.dp))
+    Row(Modifier.fillMaxWidth().height(64.dp).songAnchor(anchor).clip(RoundedCornerShape(styledCorner(12.dp)))
         .combinedClickable(role = Role.Button, onClick = onClick, onLongClickLabel = "Song options",
             onLongClick = if (options == null) null else { { options.open(song, anchor) } }),
         verticalAlignment = Alignment.CenterVertically) {
-        SongArtwork(song, artwork, Modifier.size(50.dp).clip(RoundedCornerShape(8.dp)), 50.dp)
+        SongArtwork(song, artwork, Modifier.size(50.dp).clip(RoundedCornerShape(styledCorner(8.dp))), 50.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, color = Color.White, style = AppText.queueTitle,
