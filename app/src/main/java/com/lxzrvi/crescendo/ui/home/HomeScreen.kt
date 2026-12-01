@@ -195,14 +195,31 @@ private fun HomeScreenContent(
     val currentSong = playback.currentSong
     val sheetScope = rememberCoroutineScope()
     var sheetProgress by remember { mutableFloatStateOf(if (showNowPlaying) 1f else 0f) }
+    var sheetBackProgress by remember { mutableFloatStateOf(0f) }
     var detailBackProgress by remember { mutableFloatStateOf(0f) }
     var sheetHeightPx by remember { mutableIntStateOf(1) }
     var sheetJob by remember { mutableStateOf<Job?>(null) }
+    var sheetBackJob by remember { mutableStateOf<Job?>(null) }
     var detailBackJob by remember { mutableStateOf<Job?>(null) }
 
-    fun beginSheetDrag() { sheetJob?.cancel() }
+    fun beginSheetDrag() {
+        sheetJob?.cancel()
+        sheetBackJob?.cancel()
+        sheetBackProgress = 0f
+    }
     fun dragSheetBy(upwardPixels: Float) {
         sheetProgress = sheetProgressAfterDrag(sheetProgress, upwardPixels, sheetHeightPx)
+    }
+    fun dragSheetFromMini(upwardPixels: Float) {
+        sheetProgress = sheetProgressAfterDrag(sheetProgress, upwardPixels, miniSheetDragRange(sheetHeightPx))
+    }
+    fun restoreSheetBackPreview() {
+        sheetBackJob?.cancel()
+        sheetBackJob = sheetScope.launch {
+            Animatable(sheetBackProgress).animateTo(0f, spring(dampingRatio = 1f, stiffness = 350f)) {
+                sheetBackProgress = value.coerceIn(0f, 1f)
+            }
+        }
     }
     fun settleSheet(open: Boolean) {
         val targetOpen = open && currentSong != null
@@ -353,11 +370,10 @@ private fun HomeScreenContent(
     // Match the reference's persistent dock: enough downward Home scroll collapses;
     // sufficient upward movement, reaching the top, or leaving Home expands it.
     val density = LocalDensity.current
-    val activeListState = stateFor(destination)
-    val statusStrength by remember(activeListState, density) {
+    val statusStrength = remember(destination, homeState) {
         derivedStateOf {
-            statusScrollStrength(activeListState.firstVisibleItemIndex,
-                activeListState.firstVisibleItemScrollOffset, with(density) { 34.dp.toPx() })
+            statusScrollStrength(destination == Destination.Home, homeState.firstVisibleItemIndex,
+                homeState.firstVisibleItemScrollOffset)
         }
     }
     val dockScroll = remember(density) {
@@ -428,12 +444,13 @@ private fun HomeScreenContent(
             }
         } else {
             beginSheetDrag()
-            val start = sheetProgress
             try {
-                events.collect { sheetProgress = sheetBackPreview(start, it.progress) }
+                events.collect { sheetBackProgress = it.progress.coerceIn(0f, 1f) }
                 settleSheet(false)
+                restoreSheetBackPreview()
             } catch (cancelled: CancellationException) {
                 settleSheet(true)
+                restoreSheetBackPreview()
                 throw cancelled
             }
         }
@@ -547,7 +564,7 @@ private fun HomeScreenContent(
                         }
                     }
                 }
-                StatusBarBackdrop(input = pageInput, liveBlur = appearance.liveBlur, scrollStrength = statusStrength)
+                StatusBarBackdrop(input = pageInput, liveBlur = appearance.liveBlur, strength = { statusStrength.value })
                 FloatingNavigation(
                     selected = destination, previousTab = previousTab, query = query,
                     onQueryChange = { query = it.take(120) },
@@ -568,7 +585,7 @@ private fun HomeScreenContent(
                     onMiniNext = { playback.next(sessionSongs) },
                     onMiniOpen = { preparePlayerOpen(); settleSheet(true) },
                     onMiniSheetDragStart = { preparePlayerOpen(); beginSheetDrag() },
-                    onMiniSheetDrag = ::dragSheetBy,
+                    onMiniSheetDrag = ::dragSheetFromMini,
                     onMiniSheetDragEnd = { commit -> settleSheet(commit) },
                 )
             }
@@ -599,7 +616,8 @@ private fun HomeScreenContent(
                 liked = song.historyKey in liked, onLike = { liked = history.toggleLiked(song) },
                 mode = playerMode, onModeChange = { newMode ->
                     detailBackJob?.cancel(); detailBackProgress = 0f; playerMode = newMode
-                }, sheetProgress = sheetProgress, detailBackProgress = detailBackProgress,
+                }, sheetProgress = sheetProgress, sheetBackProgress = sheetBackProgress,
+                detailBackProgress = detailBackProgress,
                 onSheetDragStart = ::beginSheetDrag, onSheetDrag = ::dragSheetBy,
                 onSheetDragEnd = { close -> settleSheet(!close) }, onDismiss = { settleSheet(false) },
                 modifier = Modifier.fillMaxSize()

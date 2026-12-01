@@ -81,10 +81,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// A 45-degree turn places the original mark's 300-unit lobes at the corners
-// of a square. Scaling its 135-unit radius to 25dp makes this spacing 78.57dp.
-private const val PROFILE_STEP_DP = 78.56742f
-
 /** Four moving glass nodes around the profile anchor; no extra decorative background shape. */
 @Composable
 internal fun ProfileMenu(
@@ -124,10 +120,11 @@ internal fun ProfileMenu(
     val animation = remember { Animatable(0f) }
     LaunchedEffect(expanded) {
         animation.animateTo(if (expanded) 1f else 0f,
-            spring(dampingRatio = if (expanded) 0.82f else 1f, stiffness = 340f))
+            if (expanded) spring(dampingRatio = 0.74f, stiffness = 300f)
+            else spring(dampingRatio = 1f, stiffness = 520f))
     }
-    val progress = animation.value.coerceIn(0f, 1f)
-    val scrim = progress
+    val progress = animation.value.coerceIn(0f, 1.12f)
+    val scrim = progress.coerceIn(0f, 1f)
     val visible = expanded || progress > 0.001f
     BackHandler(enabled = expanded) { onExpandedChange(false) }
 
@@ -169,18 +166,22 @@ internal fun ProfileMenu(
                 .then(if (liveBlur) Modifier.hazeBlur(input = pageInput, style = style,
                     performanceMode = HazePerformanceMode.Balanced) else Modifier)
                 .background(if (liveBlur) tint else fallback).background(sheen))
-            val dx = if (rtl) PROFILE_STEP_DP else -PROFILE_STEP_DP
-            ProfileAction("Edit profile", R.drawable.ic_edit_profile, progress, stageReveal(progress, 0.12f), dx, 0f, expanded) {
+            val editOffset = profileLobeOffset(progress, ProfileLobe.Edit, rtl)
+            val settingsOffset = profileLobeOffset(progress, ProfileLobe.Settings, rtl)
+            val feedbackOffset = profileLobeOffset(progress, ProfileLobe.Feedback, rtl)
+            ProfileAction("Edit profile", R.drawable.ic_edit_profile, progress, stageReveal(progress, 0.30f),
+                editOffset.x, editOffset.y, expanded) {
                 draftName = profileName
                 onExpandedChange(false)
                 editing = true
             }
-            ProfileAction("Settings", R.drawable.ic_nav_settings, progress, stageReveal(progress, 0.23f), dx, PROFILE_STEP_DP, expanded) {
+            ProfileAction("Settings", R.drawable.ic_nav_settings, progress, stageReveal(progress, 0.40f),
+                settingsOffset.x, settingsOffset.y, expanded) {
                 onExpandedChange(false)
                 onSettings()
             }
-            ProfileAction("Feedback", R.drawable.ic_feedback, progress, stageReveal(progress, 0.34f), 0f, PROFILE_STEP_DP,
-                expanded) {
+            ProfileAction("Feedback", R.drawable.ic_feedback, progress, stageReveal(progress, 0.50f),
+                feedbackOffset.x, feedbackOffset.y, expanded) {
                 onExpandedChange(false)
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/lxzrvi/Crescendo/issues/new")))
@@ -189,7 +190,7 @@ internal fun ProfileMenu(
                 }
             }
             Box(Modifier.align(Alignment.TopEnd).size(68.dp), contentAlignment = Alignment.Center) {
-                val bubbleSize = 50.dp
+                val bubbleSize = (48f + 2f * progress.coerceIn(0f, 1f)).dp
                 Box(
                     Modifier.size(bubbleSize).clip(CircleShape)
                         .clickable(role = Role.Button) { onExpandedChange(!expanded) }
@@ -257,29 +258,29 @@ private class ProfileMarkShape(private val source: AndroidPath, private val prog
         val rtl = layoutDirection == LayoutDirection.Rtl
         val anchorX = if (rtl) with(density) { 34.dp.toPx() } else size.width - with(density) { 34.dp.toPx() }
         val anchorY = with(density) { 34.dp.toPx() }
-        val radius = with(density) { 25.dp.toPx() }
-        val scale = radius / 135f * progress.coerceIn(0f, 1f)
-        val c = 0.70710677f
-        val corner = 300f * c
+        val motion = profileMarkMotion(progress)
+        val scale = with(density) { 25.dp.toPx() } / 135f * motion.progress
+        val c = motion.cosine
+        val s = motion.sine
         val mirror = if (rtl) -1f else 1f
         val matrix = Matrix().apply {
+            // The original mark's top lobe is (0, -300); keep it fixed on the avatar.
             setValues(floatArrayOf(
-                mirror * scale * c, -mirror * scale * c, anchorX - mirror * scale * corner,
-                scale * c, scale * c, anchorY + scale * corner,
+                mirror * scale * c, -mirror * scale * s, anchorX - mirror * scale * 300f * s,
+                scale * s, scale * c, anchorY + scale * 300f * c,
                 0f, 0f, 1f,
             ))
         }
         val mark = AndroidPath(source).apply { transform(matrix) }
-        val avatar = AndroidPath().apply { addCircle(anchorX, anchorY, radius, AndroidPath.Direction.CW) }
+        val avatarRadius = with(density) { (24f + motion.progress.coerceAtMost(1f)).dp.toPx() }
+        val avatar = AndroidPath().apply { addCircle(anchorX, anchorY, avatarRadius, AndroidPath.Direction.CW) }
         mark.op(avatar, AndroidPath.Op.UNION)
         return Outline.Generic(mark.asComposePath())
     }
 }
 
-private fun stageReveal(progress: Float, delay: Float): Float {
-    val t = ((progress - delay) / (0.82f - delay)).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
-}
+private fun stageReveal(progress: Float, delay: Float): Float =
+    ((progress - delay) / 0.35f).coerceIn(0f, 1f)
 
 @Composable
 private fun BoxScope.ProfileAction(
@@ -300,9 +301,10 @@ private fun BoxScope.ProfileAction(
     val foreground = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White else Color.Black
     Box(
         modifier = Modifier.align(Alignment.TopEnd).size(68.dp).graphicsLayer {
-            translationX = travelX * progress
-            translationY = travelY * progress
-            val scale = 0.38f + 0.62f * progress.coerceIn(0f, 1.12f)
+            // Offsets already include the rotation and growth of the actual mark.
+            translationX = travelX
+            translationY = travelY
+            val scale = progress.coerceIn(0f, 1.1f)
             scaleX = scale; scaleY = scale
             alpha = reveal
         },

@@ -58,15 +58,15 @@ private fun richHeroTone(color: Int, dark: Boolean): Int {
     val hsl = toHsl(color)
     val saturation = when {
         hsl.saturation < 0.10 -> hsl.saturation
-        dark -> (hsl.saturation * 1.18 + 0.10).coerceAtMost(1.0)
+        dark -> (hsl.saturation * 0.96 + 0.08).coerceAtMost(0.96)
         else -> (hsl.saturation * 0.88 + 0.05).coerceAtMost(0.90)
     }
     // Give cover-derived hues a little more presence while the luminance limits
     // below continue to protect the light/dark foreground contrast.
-    val lightness = if (dark) 0.16 + 0.12 * hsl.lightness else 0.83 + 0.11 * hsl.lightness
+    val lightness = if (dark) 0.17 + 0.14 * hsl.lightness else 0.83 + 0.11 * hsl.lightness
     val tone = fromHsl(hsl.hue, saturation, lightness)
     // These limits also protect the unchanged white/black greeting and status icons.
-    return if (dark) constrainLuminance(tone, 0xff000000.toInt()) { it <= 0.09 }
+    return if (dark) constrainLuminance(tone, 0xff000000.toInt()) { it <= 0.085 }
         else constrainLuminance(tone, 0xffffffff.toInt()) { it >= 0.78 }
 }
 

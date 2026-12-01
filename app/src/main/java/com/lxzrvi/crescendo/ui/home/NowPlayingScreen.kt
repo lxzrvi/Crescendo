@@ -68,6 +68,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -90,6 +91,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -100,7 +103,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -127,6 +129,7 @@ import kotlin.math.roundToInt
 import kotlin.math.abs
 
 private data class PlayerPosition(val elapsed: Long, val duration: Long)
+private val TitleRowHeight = PLAYER_TITLE_HEIGHT_DP.dp
 internal enum class PlayerMode { Player, Lyrics, Queue }
 
 /** A single player surface: artwork and controls remain in the same sheet in every mode. */
@@ -141,6 +144,7 @@ internal fun NowPlayingScreen(
     mode: PlayerMode,
     onModeChange: (PlayerMode) -> Unit,
     sheetProgress: Float,
+    sheetBackProgress: Float,
     detailBackProgress: Float,
     onSheetDragStart: () -> Unit,
     onSheetDrag: (Float) -> Unit,
@@ -188,8 +192,10 @@ internal fun NowPlayingScreen(
     val progress = scrub ?: if (position.duration > 0L)
         (position.elapsed.toDouble() / position.duration).toFloat().coerceIn(0f, 1f) else 0f
     val options = LocalSongOptions.current
-    val normalMoreAnchor = remember(song.id) { SongAnchor() }
-    val detailMoreAnchor = remember(song.id) { SongAnchor() }
+    val moreAnchor = remember(song.id) { SongAnchor() }
+    var controlsPx by remember { mutableIntStateOf(0) }
+    val controlsScroll = rememberScrollState()
+    LaunchedEffect(mode) { controlsScroll.scrollTo(0) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -228,7 +234,7 @@ internal fun NowPlayingScreen(
     }
 
     val animatedDetail by animateFloatAsState(if (mode == PlayerMode.Player) 0f else 1f,
-        spring(dampingRatio = 0.92f, stiffness = 280f), label = "playerDetailMorph")
+        spring(dampingRatio = 0.88f, stiffness = 300f), label = "playerDetailMorph")
     val detail = (animatedDetail * (1f - detailBackProgress.coerceIn(0f, 1f))).coerceIn(0f, 1f)
     var lastDetailMode by remember { mutableStateOf(PlayerMode.Lyrics) }
     SideEffect { if (mode != PlayerMode.Player) lastDetailMode = mode }
@@ -305,9 +311,16 @@ internal fun NowPlayingScreen(
     }.graphicsLayer {
         // Pointer input stays in the stationary parent while this surface moves.
         val p = sheetProgress.coerceIn(0f, 1f)
-        translationY = size.height * (1f - p)
-        shape = RoundedCornerShape(topStart = 28.dp * (1f - p), topEnd = 28.dp * (1f - p),
-            bottomStart = 0.dp, bottomEnd = 0.dp)
+        val back = sheetBackProgress.coerceIn(0f, 1f)
+        translationY = size.height * (1f - p) + sheetBackOffsetDp(back).dp.toPx()
+        val scale = sheetBackScale(back)
+        scaleX = scale
+        scaleY = scale
+        alpha = (p * 4f).coerceIn(0f, 1f)
+        val backCorner = sheetBackCornerDp(back).dp
+        shape = RoundedCornerShape(topStart = 32.dp * (1f - p) + backCorner,
+            topEnd = 32.dp * (1f - p) + backCorner,
+            bottomStart = backCorner, bottomEnd = backCorner)
         clip = true
     }.background(Color(0xFF172126))) {
         val screenHeight = maxHeight
@@ -321,6 +334,14 @@ internal fun NowPlayingScreen(
         val artHeight = normalArtHeight + (thumbnail - normalArtHeight) * detail
         val artX = horizontal * detail
         val artY = (statusInset + 54.dp) * detail
+        val bottomPadding = if (tight) 8.dp else 14.dp
+        val controlsHeight = if (controlsPx > 0) with(density) { controlsPx.toDp() } else 320.dp
+        val controlScrollOffset = with(density) { controlsScroll.value.toDp() }
+        val titleReserve = (TitleRowHeight + PLAYER_TITLE_GAP_DP.dp) * (1f - detail)
+        val titleRestY = screenHeight - navInset - bottomPadding - controlsHeight - controlScrollOffset
+        val titleDetailY = statusInset + 55.dp
+        val maxControlsHeight = playerControlsViewportLimitDp(screenHeight.value, statusInset.value,
+            navInset.value, bottomPadding.value, detail).dp
 
         AnimatedContent(targetState = song,
             transitionSpec = { fadeIn(tween(500, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(500)) },
@@ -362,25 +383,10 @@ internal fun NowPlayingScreen(
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent))))
 
         if (detail > 0.001f) {
-            Row(Modifier.fillMaxWidth().padding(start = horizontal + 76.dp, end = horizontal,
-                top = statusInset + 54.dp).height(62.dp).graphicsLayer { alpha = detail },
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 4.dp)) {
-                    Text(song.title, color = Color.White, style = AppText.songTitle, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(song.artist, color = Color.White.copy(alpha = 0.65f), style = AppText.songArtist,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                PlayerIconButton(if (liked) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
-                    if (liked) "Remove from liked songs" else "Like song", size = 38.dp, iconSize = 20.dp,
-                    tint = if (liked) Color(0xFFFFD786) else Color.White, onClick = onLike)
-                PlayerIconButton(R.drawable.ic_more_horizontal, "Song options", size = 38.dp, iconSize = 20.dp,
-                    modifier = Modifier.songAnchor(detailMoreAnchor), onClick = { options?.open(song, detailMoreAnchor) })
-                PlayerIconButton(R.drawable.ic_close, "Back to now playing", size = 38.dp, iconSize = 20.dp,
-                    onClick = { onModeChange(PlayerMode.Player) })
-            }
-            val panelTop = statusInset + 132.dp
-            val bottomReserved = navInset + if (tight) 225.dp else 245.dp
+            val panelTop = statusInset + PLAYER_DETAIL_TOP_DP.dp
+            // Stop above the controls' actual hit region, not their transparent
+            // title spacer, so queue rows remain touchable during the transition.
+            val bottomReserved = navInset + bottomPadding + controlsHeight + PLAYER_DETAIL_GAP_DP.dp
             val panelHeight = (screenHeight - panelTop - bottomReserved).coerceAtLeast(0.dp)
             if (panelHeight > 0.dp) {
                 Box(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = horizontal, end = horizontal, top = panelTop)
@@ -396,30 +402,13 @@ internal fun NowPlayingScreen(
 
         // Transport and seek stay on screen while the upper area morphs to lyrics/queue.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
-            .padding(start = horizontal, end = horizontal, bottom = if (tight) 8.dp else 14.dp)
-            .heightIn(max = (screenHeight - statusInset - 40.dp).coerceAtLeast(120.dp))
-            .verticalScroll(rememberScrollState())) {
-            Box(Modifier.fillMaxWidth().height(62.dp * (1f - detail)).clipToBounds()
-                .then(if (mode != PlayerMode.Player) Modifier.clearAndSetSemantics { } else Modifier)
-                .graphicsLayer { alpha = 1f - detail }) {
-                Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text(song.title, color = Color.White, style = AppText.playerTitle,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(playback.errorMessage ?: song.artist, color = Color.White.copy(alpha = 0.68f),
-                            style = AppText.playerArtist, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    PlayerIconButton(if (liked) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
-                        if (liked) "Remove from liked songs" else "Like song", size = 42.dp,
-                        background = Color.White.copy(alpha = 0.13f),
-                        tint = if (liked) Color(0xFFFFD786) else Color.White, onClick = onLike)
-                    Spacer(Modifier.width(10.dp))
-                    PlayerIconButton(R.drawable.ic_more_horizontal, "Song options", size = 42.dp,
-                        background = Color.White.copy(alpha = 0.13f), modifier = Modifier.songAnchor(normalMoreAnchor),
-                        onClick = { options?.open(song, normalMoreAnchor) })
-                }
-            }
-            Spacer(Modifier.height((if (tight) 8.dp else 14.dp) * (1f - detail)))
+            .padding(start = horizontal, end = horizontal, bottom = bottomPadding)
+            .onSizeChanged { controlsPx = it.height }
+            .heightIn(max = maxControlsHeight)
+            .verticalScroll(controlsScroll)) {
+            // This reserved space is where the moving title starts in player mode.
+            Spacer(Modifier.height(titleReserve))
+            Spacer(Modifier.height(if (tight) 8.dp else 14.dp))
             ThinPlayerSlider(value = progress, description = "Playback position", enabled = position.duration > 0L,
                 onChange = { scrub = it; playback.seekToFraction(it) }, onFinish = {
                     scrub?.let { position = PlayerPosition((position.duration * it).toLong(), position.duration) }
@@ -470,7 +459,8 @@ internal fun NowPlayingScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 PlayerIconButton(R.drawable.ic_lyrics, "Lyrics", size = 44.dp, iconSize = 22.dp,
-                    tint = Color.White.copy(alpha = if (mode == PlayerMode.Lyrics) 1f else 0.62f)) {
+                    tint = Color.White.copy(alpha = if (mode == PlayerMode.Lyrics) 1f else 0.62f),
+                    background = if (mode == PlayerMode.Lyrics) Color.White.copy(alpha = 0.16f) else Color.Transparent) {
                     onModeChange(if (mode == PlayerMode.Lyrics) PlayerMode.Player else PlayerMode.Lyrics)
                 }
                 PlayerIconButton(R.drawable.ic_shuffle, if (playback.shuffleEnabled) "Turn shuffle off" else "Turn shuffle on",
@@ -489,10 +479,38 @@ internal fun NowPlayingScreen(
                 PlayerIconButton(R.drawable.ic_audio_output, "Choose audio output", size = 44.dp, iconSize = 22.dp,
                     tint = Color.White.copy(alpha = 0.62f)) { openAudioOutput(context) }
                 PlayerIconButton(R.drawable.ic_player_queue, "Show play queue", size = 44.dp, iconSize = 22.dp,
-                    tint = Color.White.copy(alpha = if (mode == PlayerMode.Queue) 1f else 0.62f)) {
+                    tint = Color.White.copy(alpha = if (mode == PlayerMode.Queue) 1f else 0.62f),
+                    background = if (mode == PlayerMode.Queue) Color.White.copy(alpha = 0.16f) else Color.Transparent) {
                     onModeChange(if (mode == PlayerMode.Queue) PlayerMode.Player else PlayerMode.Queue)
                 }
             }
+        }
+
+        // A single title/action row travels from the controls to the thumbnail.
+        Row(Modifier.align(Alignment.TopStart)
+            .offset(y = titleRestY + (titleDetailY - titleRestY) * detail).fillMaxWidth()
+            .padding(start = horizontal, end = horizontal).height(TitleRowHeight)
+            .padding(start = 76.dp * detail), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                AnimatedContent(targetState = song,
+                    transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(220)) },
+                    label = "playerTitle") { track ->
+                    Column {
+                        Text(track.title, color = Color.White, style = AppText.playerTitle,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(playback.errorMessage ?: track.artist, color = Color.White.copy(alpha = 0.68f),
+                            style = AppText.playerArtist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            PlayerIconButton(if (liked) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+                if (liked) "Remove from liked songs" else "Like song", size = 42.dp,
+                background = Color.White.copy(alpha = 0.13f),
+                tint = if (liked) Color(0xFFFFD786) else Color.White, onClick = onLike)
+            Spacer(Modifier.width(10.dp))
+            PlayerIconButton(R.drawable.ic_more_horizontal, "Song options", size = 42.dp,
+                background = Color.White.copy(alpha = 0.13f), modifier = Modifier.songAnchor(moreAnchor),
+                onClick = { options?.open(song, moreAnchor) })
         }
         Box(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 4.dp)
             .width(72.dp).height(40.dp).clip(RoundedCornerShape(50))
@@ -543,7 +561,7 @@ private fun PlayerDetailsPanel(
     }
 }
 
-private data class PlayerBackdrop(val thumbnail: Bitmap?, val bottomColor: Int?)
+private data class PlayerBackdrop(val thumbnail: Bitmap?, val colors: List<Int>)
 
 @Composable
 private fun SoftPlayerBackdrop(song: Song, artwork: AlbumArtworkLoader, requestedSize: Dp, artHeight: Dp, modifier: Modifier) {
@@ -551,38 +569,57 @@ private fun SoftPlayerBackdrop(song: Song, artwork: AlbumArtworkLoader, requeste
     val visual by produceState<PlayerBackdrop?>(null, song.id, song.dateModified, requestedPx, artwork) {
         val cover = artwork.load(song, requestedPx)
         val palette = cover?.let { artwork.edgePalette(song, it) }
-        val thumbnail = if (cover == null) null else withContext(Dispatchers.Default) {
+        val sample = if (cover == null) null else withContext(Dispatchers.Default) {
+            var software: Bitmap? = null
+            var thumbnail: Bitmap? = null
             try {
-                val software = if (cover.config == Bitmap.Config.HARDWARE) cover.copy(Bitmap.Config.ARGB_8888, false) else cover
-                if (software == null) null else {
-                    val longest = maxOf(software.width, software.height).coerceAtLeast(1)
-                    val w = (software.width * 24 / longest).coerceAtLeast(1)
-                    val h = (software.height * 24 / longest).coerceAtLeast(1)
-                    val result = Bitmap.createScaledBitmap(software, w, h, true)
-                    if (software !== cover && software !== result) software.recycle()
-                    result
+                software = if (cover.config == Bitmap.Config.HARDWARE) cover.copy(Bitmap.Config.ARGB_8888, false) else cover
+                val source = software
+                if (source == null) null else {
+                    val longest = maxOf(source.width, source.height).coerceAtLeast(1)
+                    val w = (source.width * 24 / longest).coerceAtLeast(1)
+                    val h = (source.height * 24 / longest).coerceAtLeast(1)
+                    val tiny = Bitmap.createScaledBitmap(source, w, h, true)
+                    thumbnail = tiny
+                    val pixels = IntArray(w * h)
+                    tiny.getPixels(pixels, 0, w, 0, 0, w, h)
+                    tiny to playerCoverColors(pixels, 5)
                 }
             } catch (_: Exception) { null }
+            finally {
+                if (software != null && software !== cover && software !== thumbnail) software.recycle()
+            }
         }
-        value = PlayerBackdrop(thumbnail, palette?.bottom ?: palette?.swatches?.firstOrNull())
+        val edge = palette?.bottom ?: palette?.swatches?.firstOrNull()
+        value = PlayerBackdrop(sample?.first, sample?.second?.takeIf { it.isNotEmpty() } ?: listOfNotNull(edge))
     }
-    val edge = visual?.bottomColor?.let { Color(it) } ?: Color(0xFF34454C)
-    val lower = lerp(edge, Color(0xFF172126), 0.55f)
-    val bottom = lerp(lower, Color(0xFF10191D), 0.62f)
-    Box(modifier.background(Brush.verticalGradient(
-        0f to lower, 0.55f to lower, 1f to bottom,
-    ))) {
+    val colors = visual?.colors.orEmpty()
+    val base = lerp(colors.firstOrNull()?.let { Color(it) } ?: Color(0xFF34454C), Color(0xFF0E1518), 0.62f)
+    val blobs = remember(song.id, colors) { playerColorBlobs(song.id, colors) }
+    Box(modifier.background(Brush.verticalGradient(0f to base, 1f to lerp(base, Color.Black, 0.5f)))) {
         visual?.thumbnail?.let { thumbnail ->
-            // The blurred copy has the same crop/position as the sharp cover.
-            // Its bottom fades into the sampled edge color, with no hard seam.
             ArtworkImage(thumbnail, Modifier.align(Alignment.TopCenter).fillMaxWidth().height(artHeight)
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    drawRect(Brush.verticalGradient(0f to Color.White, 0.72f to Color.White,
+                    drawRect(Brush.verticalGradient(0f to Color.White, 0.6f to Color.White,
                         1f to Color.Transparent), blendMode = BlendMode.DstIn)
                 }
                 .blur(32.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle))
+        }
+        // The gradients are soft even on older Android versions where blur is unavailable.
+        Canvas(Modifier.fillMaxSize().blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)) {
+            blobs.forEach { blob ->
+                val radius = size.width * blob.size
+                val center = Offset(size.width * blob.x, size.height * blob.y)
+                val color = Color(blob.color)
+                withTransform({ rotate(blob.angle, center); scale(1f, blob.squash, center) }) {
+                    drawCircle(Brush.radialGradient(
+                        0f to color.copy(alpha = blob.alpha),
+                        0.55f to color.copy(alpha = blob.alpha * 0.55f),
+                        1f to Color.Transparent, center = center, radius = radius), radius = radius, center = center)
+                }
+            }
         }
     }
 }

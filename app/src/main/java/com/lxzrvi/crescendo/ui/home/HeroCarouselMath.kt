@@ -16,7 +16,7 @@ internal fun carouselIndex(position: Float, count: Int): Int {
     return if (index < 0) index + count else index
 }
 
-/** Cylinder slots wrap continuously in either direction, including at the last card. */
+/** Front cards fade smoothly; the rear faces appear only while turning. */
 internal fun carouselCardMotion(index: Int, position: Float, count: Int): CarouselCardMotion {
     if (count <= 1) return CarouselCardMotion(0f, 1f, 1f)
     var relative = (index - position) % count
@@ -24,11 +24,11 @@ internal fun carouselCardMotion(index: Int, position: Float, count: Int): Carous
     if (relative > count / 2f) relative -= count
     val angle = relative * (2f * PI.toFloat() / count)
     val depth = ((cos(angle) + 1f) / 2f).coerceIn(0f, 1f)
-    // Opacity depends only on distance from the front. This monotonic
-    // smoothstep has zero slope at both ends and never switches formulas
-    // halfway through a turn or flashes at the wrapped rear seam.
-    val visibility = (1f - abs(relative)).coerceIn(0f, 1f)
-    val alpha = visibility * visibility * (3f - 2f * visibility)
+    val t = ((abs(relative) - 0.30f) / 0.70f).coerceIn(0f, 1f)
+    val front = 1f - t * t * (3f - 2f * t)
+    val offGrid = abs(position - position.roundToInt()) / 0.10f
+    val moving = offGrid.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    val alpha = maxOf(front, 0.62f * moving * (0.35f + 0.65f * depth))
     return CarouselCardMotion(angle, depth, alpha)
 }
 

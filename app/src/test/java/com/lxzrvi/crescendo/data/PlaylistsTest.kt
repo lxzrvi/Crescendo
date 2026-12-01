@@ -1,6 +1,7 @@
 package com.lxzrvi.crescendo.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaylistsTest {
@@ -18,5 +19,11 @@ class PlaylistsTest {
         assertEquals("Night drive", normalizePlaylistName("  Night drive  "))
         assertEquals(60, normalizePlaylistName("x".repeat(100)).length)
         assertEquals("", normalizePlaylistName("   "))
+    }
+
+    @Test fun creatingFromASongIncludesItInTheInitialSnapshot() {
+        assertEquals(UserPlaylist("id", "Drive", listOf("sd:1")), newPlaylist("id", "  Drive  ", "sd:1"))
+        assertEquals(UserPlaylist("id", "Drive", emptyList()), newPlaylist("id", "Drive", " "))
+        assertNull(newPlaylist("id", "   ", "sd:1"))
     }
 }

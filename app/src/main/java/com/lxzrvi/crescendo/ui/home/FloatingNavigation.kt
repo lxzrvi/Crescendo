@@ -154,13 +154,14 @@ internal fun FloatingNavigation(
     val compact by animateFloatAsState(
         // Search docks the player alongside the keyboard; Home still docks on scroll.
         targetValue = if (miniSong != null && (miniCollapsed || (searching && imeVisible))) 1f else 0f,
-        animationSpec = tween(440, easing = FastOutSlowInEasing),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 230f),
         label = "miniPlayerDock",
     )
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val imeSearch = searching && imeVisible
-        // Below this width a dock would make the tabs unusably narrow.
-        val dockFraction = if (imeSearch || navigationCanDock(maxWidth.value)) compact else 0f
+        // Keep tabs usable, and give keyboard search enough room to type.
+        val canDock = if (imeSearch) navigationCanKeyboardDock(maxWidth.value) else navigationCanDock(maxWidth.value)
+        val dockFraction = if (canDock) compact.coerceIn(0f, 1f) else 0f
         val geometry = navigationGeometry(maxWidth.value, dockFraction, morph, miniSong != null, imeSearch)
         val barHeight = geometry.barHeight.dp
         val navWidth = geometry.navWidth.dp
@@ -354,56 +355,62 @@ private fun SearchInput(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier.padding(start = 10.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(40.dp).clip(PrismalCapsule())
-                .clickable(enabled = enabled, role = Role.Button, onClick = onFocusSearch)
-                .semantics { contentDescription = "Focus search" },
-            contentAlignment = Alignment.Center,
+    BoxWithConstraints(modifier) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(Destination.Search.icon), contentDescription = null,
-                tint = foreground, modifier = Modifier.size(21.dp))
-        }
-        Spacer(Modifier.width(4.dp))
-        BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            enabled = enabled,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = foreground),
-            cursorBrush = SolidColor(colors.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearchDone() }),
-            modifier = Modifier.weight(1f).fillMaxHeight().focusRequester(focusRequester)
-                .semantics { contentDescription = "Search songs, artists, or albums" },
-            decorationBox = { innerTextField ->
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Search your music",
-                            color = foreground.copy(alpha = 0.55f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                        )
+            // The field itself can receive focus; on narrow screens omit the
+            // redundant focus button rather than squeezing typing to zero width.
+            if (maxWidth >= 180.dp) {
+                Box(
+                    Modifier.size(40.dp).clip(PrismalCapsule())
+                        .clickable(enabled = enabled, role = Role.Button, onClick = onFocusSearch)
+                        .semantics { contentDescription = "Focus search" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(Destination.Search.icon), contentDescription = null,
+                        tint = foreground, modifier = Modifier.size(21.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                enabled = enabled,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = foreground),
+                cursorBrush = SolidColor(colors.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearchDone() }),
+                modifier = Modifier.weight(1f).fillMaxHeight().focusRequester(focusRequester)
+                    .semantics { contentDescription = "Search songs, artists, or albums" },
+                decorationBox = { innerTextField ->
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search your music",
+                                color = foreground.copy(alpha = 0.55f),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                            )
+                        }
+                        innerTextField()
                     }
-                    innerTextField()
-                }
-            },
-        )
-        Spacer(Modifier.width(4.dp))
-        Box(
-            Modifier.size(40.dp).clip(PrismalCapsule())
-                .clickable(enabled = enabled, role = Role.Button) {
-                    if (query.isNotEmpty()) onQueryChange("") else onCloseSearch()
-                }
-                .semantics { contentDescription = if (query.isNotEmpty()) "Clear search" else "Close search" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(R.drawable.ic_close), contentDescription = null,
-                tint = foreground.copy(alpha = 0.78f), modifier = Modifier.size(19.dp))
+                },
+            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier.size(40.dp).clip(PrismalCapsule())
+                    .clickable(enabled = enabled, role = Role.Button) {
+                        if (query.isNotEmpty()) onQueryChange("") else onCloseSearch()
+                    }
+                    .semantics { contentDescription = if (query.isNotEmpty()) "Clear search" else "Close search" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(R.drawable.ic_close), contentDescription = null,
+                    tint = foreground.copy(alpha = 0.78f), modifier = Modifier.size(19.dp))
+            }
         }
     }
 }

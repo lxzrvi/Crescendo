@@ -66,7 +66,6 @@ import com.lxzrvi.crescendo.ui.theme.AppText
 
 internal class PlaylistDialogsState {
     var creating by mutableStateOf(false)
-    var createWithSong by mutableStateOf<Song?>(null)
     var renameId by mutableStateOf<String?>(null)
     var deleteId by mutableStateOf<String?>(null)
     var addSong by mutableStateOf<Song?>(null)
@@ -113,7 +112,7 @@ internal fun PlaylistsPage(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("Playlists", style = AppText.pageHeading, color = colors.onBackground,
                         modifier = Modifier.weight(1f))
-                    TextButton(onClick = { dialogs.createWithSong = null; dialogs.creating = true }) { Text("Create") }
+                    TextButton(onClick = { dialogs.creating = true }) { Text("Create") }
                 }
             }
             if (controller.playlists.isEmpty()) {
@@ -222,7 +221,7 @@ internal fun PlaylistDialogs(
     if (state.creating) {
         var name by rememberSaveable { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { state.creating = false; state.createWithSong = null },
+            onDismissRequest = { state.creating = false },
             title = { Text("Create playlist") },
             text = {
                 OutlinedTextField(name, onValueChange = { name = it.take(60) }, singleLine = true,
@@ -233,13 +232,12 @@ internal fun PlaylistDialogs(
                 TextButton(enabled = name.isNotBlank(), onClick = {
                     val created = controller.create(name)
                     if (created != null) {
-                        state.createWithSong?.let { controller.add(created.id, it.id) }
                         Toast.makeText(context, "Created ${created.name}", Toast.LENGTH_SHORT).show()
                     }
-                    state.createWithSong = null; state.creating = false
+                    state.creating = false
                 }) { Text("Create") }
             },
-            dismissButton = { TextButton(onClick = { state.creating = false; state.createWithSong = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { state.creating = false }) { Text("Cancel") } },
         )
     }
     state.renameId?.let { id ->
@@ -266,13 +264,18 @@ internal fun PlaylistDialogs(
             dismissButton = { TextButton(onClick = { state.deleteId = null }) { Text("Cancel") } })
     }
     state.addSong?.let { song ->
+        var newName by rememberSaveable(song.id) { mutableStateOf("") }
         AlertDialog(onDismissRequest = { state.addSong = null }, title = { Text("Add to playlist") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(newName, onValueChange = { newName = it.take(40) }, singleLine = true,
+                        label = { Text("New playlist name") }, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+                    Spacer(Modifier.height(8.dp))
                     if (controller.playlists.isEmpty()) Text("You don't have any playlists yet.", fontSize = 14.sp)
-                    else Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    else Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
                         controller.playlists.forEach { playlist ->
                             val added = song.id in playlist.songIds
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -281,17 +284,20 @@ internal fun PlaylistDialogs(
                                     state.addSong = null
                                     Toast.makeText(context, "Added to ${playlist.name}", Toast.LENGTH_SHORT).show()
                                 }.padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(playlist.name, modifier = Modifier.weight(1f), maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
+                                Text("${playlist.name} · ${playlist.songIds.size}", modifier = Modifier.weight(1f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(if (added) "Added" else "Add", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                             }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = {
-                state.addSong = null; state.createWithSong = song; state.creating = true
-            }) { Text("New playlist") } },
+            confirmButton = { TextButton(enabled = newName.isNotBlank(), onClick = {
+                controller.create(newName, firstSongId = song.id)?.let { created ->
+                    state.addSong = null
+                    Toast.makeText(context, "Added to ${created.name}", Toast.LENGTH_SHORT).show()
+                }
+            }) { Text("Create") } },
             dismissButton = { TextButton(onClick = { state.addSong = null }) { Text("Cancel") } })
     }
 }

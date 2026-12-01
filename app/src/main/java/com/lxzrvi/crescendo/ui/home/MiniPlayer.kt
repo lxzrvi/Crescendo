@@ -183,6 +183,7 @@ internal fun MiniPlayer(
     val latestSheetStart by rememberUpdatedState(onSheetDragStart)
     val latestSheetDrag by rememberUpdatedState(onSheetDrag)
     val latestSheetEnd by rememberUpdatedState(onSheetDragEnd)
+    val latestSheetProgress by rememberUpdatedState(sheetProgress)
     val hapticsEnabled = LocalMusicHaptics.current
     val view = LocalView.current
     val latestNextSong by rememberUpdatedState(nextSong)
@@ -201,6 +202,7 @@ internal fun MiniPlayer(
     val threshold = with(density) { 36.dp.toPx() }
     val openThreshold = with(density) { 54.dp.toPx() }
     val minimumTravel = with(density) { 100.dp.toPx() }
+    val sheetMaxDrag = with(density) { 900.dp.toPx() }
     fun finishSwipe(commit: Boolean) {
         swipeJob?.cancel()
         val requested = if (commit) miniSwipeDirection(drag, threshold, rtl) else 0
@@ -235,17 +237,18 @@ internal fun MiniPlayer(
     Box(
         modifier = modifier.fillMaxWidth().height(barHeight)
             // Keep gesture coordinates stationary while the visual layer follows the finger.
-            .pointerInput(rtl, threshold, openThreshold, hapticsEnabled, song.id) {
+            .pointerInput(rtl, threshold, openThreshold, hapticsEnabled, song.id, sheetTravelPx) {
                 var axis = SwipeAxis.Undecided
                 var armedDirection = 0
                 var openArmed = false
                 var verticalStarted = false
+                var appliedLimit = 0f
                 fun tick() {
                     if (hapticsEnabled) view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
                         HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
                 }
                 fun settleUp(open: Boolean) {
-                    if (verticalStarted) latestSheetEnd(open && upwardDrag >= openThreshold)
+                    if (verticalStarted) latestSheetEnd(open && upwardDrag >= openThreshold * 0.8f)
                     verticalStarted = false
                     upwardDrag = 0f
                 }
@@ -278,10 +281,17 @@ internal fun MiniPlayer(
                             SwipeAxis.Vertical -> {
                                 if (!verticalStarted) {
                                     latestSheetStart()
+                                    // Match Home's 55% drag range, including a sheet
+                                    // that is partway through a previous settle.
+                                    appliedLimit = miniSheetDragRange(sheetTravelPx) *
+                                        (1f - latestSheetProgress.coerceIn(0f, 1f))
                                     verticalStarted = true
                                 }
-                                upwardDrag = (upwardDrag - amount.y).coerceIn(0f, openThreshold * 4f)
-                                latestSheetDrag(-amount.y)
+                                val previous = upwardDrag
+                                upwardDrag = (upwardDrag - amount.y).coerceIn(0f, sheetMaxDrag)
+                                // Discard overscroll beyond the sheet's actual travel,
+                                // so reversing the finger doesn't make it jump.
+                                latestSheetDrag(miniSheetAppliedDelta(previous, upwardDrag, appliedLimit))
                                 val armed = upwardDrag >= openThreshold
                                 if (armed && !openArmed) tick()
                                 openArmed = armed
@@ -302,13 +312,11 @@ internal fun MiniPlayer(
             }
             .graphicsLayer {
                 val stretch = (abs(drag) / minimumTravel).coerceIn(0f, 1f)
-                // This is the very same animated progress as the full sheet;
-                // at gesture time one pixel of finger travel equals one pixel here.
-                val opening = (sheetProgress * 5f).coerceIn(0f, 1f)
-                scaleX = 1f + 0.035f * stretch - 0.025f * opening
-                scaleY = 1f - 0.025f * stretch + 0.035f * opening
-                translationY = -sheetProgress.coerceIn(0f, 1f) * sheetTravelPx
-                alpha = 1f - opening
+                // The same sheet progress keeps this fade stable on release/cancel.
+                val opening = (sheetProgress * miniSheetDragRange(sheetTravelPx) / openThreshold).coerceIn(0f, 1f)
+                scaleX = 1f + 0.035f * stretch - 0.02f * opening
+                scaleY = 1f - 0.025f * stretch + 0.02f * opening
+                alpha = 1f - opening * 0.6f
             }.blockTouchThrough().then(glass)
             .clickable(role = Role.Button, onClick = onOpen)
             .semantics {

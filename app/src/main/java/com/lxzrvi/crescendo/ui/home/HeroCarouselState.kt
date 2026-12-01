@@ -78,4 +78,4 @@ internal class HeroCarouselState(private val scope: CoroutineScope) {
     }
 }
 
-private val CarouselSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 240f)
+private val CarouselSpring = spring<Float>(dampingRatio = 0.70f, stiffness = 260f)

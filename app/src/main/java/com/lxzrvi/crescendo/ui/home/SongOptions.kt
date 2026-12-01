@@ -20,11 +20,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -42,20 +42,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -129,8 +134,8 @@ internal fun SongOptionsHost(
 ) {
     val progress by animateFloatAsState(
         targetValue = if (controller.visible) 1f else 0f,
-        animationSpec = if (controller.visible) spring(dampingRatio = 0.90f, stiffness = 360f)
-            else tween(240, easing = FastOutSlowInEasing),
+        animationSpec = if (controller.visible) spring(dampingRatio = 0.90f, stiffness = 420f)
+            else tween(200, easing = FastOutSlowInEasing),
         label = "songOptionsGrowth",
     )
     val target = controller.target
@@ -155,11 +160,13 @@ internal fun SongOptionsHost(
         Color.White.copy(alpha = if (darkSurface) 0.12f else 0.20f), Color.Transparent,
     )) }
     val interaction = remember { MutableInteractionSource() }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    var hostPosition by remember { mutableStateOf(Offset.Zero) }
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { hostPosition = it.positionInRoot() }) {
         val density = LocalDensity.current
         val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val bounds = target.bounds
+        // Anchor bounds are physical root coordinates, not logical start/end offsets.
+        val bounds = target.bounds.translate(-hostPosition)
         val placement = with(density) {
             placeSongMenu(
                 anchorLeft = bounds.left.roundToInt(), anchorTop = bounds.top.roundToInt(),
@@ -177,31 +184,45 @@ internal fun SongOptionsHost(
                 role = Role.Button) { controller.dismiss() }
             .semantics { contentDescription = "Dismiss song options" })
         if (bounds.width > 0f && bounds.height > 0f) {
-            // The selected row/card remains readable above the scrim, with a
-            // small soft glow rather than transparent text over a dimmed page.
-            Box(Modifier.offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
-                .size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
-                .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }
-                .shadow(14.dp, RoundedCornerShape(12.dp), clip = false,
-                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                .background(if (darkSurface) Color(0xFF252A31) else Color(0xFFF5F5F8), RoundedCornerShape(12.dp)))
-            Canvas(Modifier.offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
+            // Concentric rounded rectangles give a soft halo even on Android 8,
+            // without clipping a wide selection to the host's layout constraints.
+            val glow = MaterialTheme.colorScheme.primary
+            val plate = if (darkSurface) Color(0xFF2A2F38).copy(alpha = 0.86f) else Color.White.copy(alpha = 0.88f)
+            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = progress.coerceIn(0f, 1f) }) {
+                val pad = 18.dp.toPx()
+                val corner = 16.dp.toPx()
+                val p = progress.coerceIn(0f, 1.08f)
+                withTransform({ scale(1f + 0.03f * p, 1f + 0.03f * p, bounds.center) }) {
+                    for (step in 8 downTo 1) {
+                        val spread = pad * step / 8f
+                        drawRoundRect(
+                            color = glow.copy(alpha = 0.04f * (1f - 0.5f * step / 8f)),
+                            topLeft = Offset(bounds.left - spread, bounds.top - spread),
+                            size = Size(bounds.width + 2f * spread, bounds.height + 2f * spread),
+                            cornerRadius = CornerRadius(corner + spread),
+                        )
+                    }
+                    drawRoundRect(plate, topLeft = Offset(bounds.left, bounds.top),
+                        size = Size(bounds.width, bounds.height), cornerRadius = CornerRadius(corner))
+                }
+            }
+            Canvas(Modifier.align(AbsoluteAlignment.TopLeft)
+                .absoluteOffset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
                 .size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
                 .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }) {
                 drawLayer(controller.selectionLayer)
             }
         }
         Column(
-            Modifier.offset { IntOffset(placement.x, placement.y) }
+            Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { IntOffset(placement.x, placement.y) }
                 .width(with(density) { placement.width.toDp() }).height(with(density) { placement.height.toDp() })
                 .graphicsLayer {
                     val p = progress.coerceIn(0f, 1.08f)
                     transformOrigin = TransformOrigin(originX, if (placement.above) 1f else 0f)
-                    scaleX = 0.90f + 0.10f * p
-                    scaleY = 0.86f + 0.14f * p
+                    scaleX = 0.88f + 0.12f * p
+                    scaleY = 0.84f + 0.16f * p
                     translationY = (if (placement.above) 6.dp.toPx() else -6.dp.toPx()) * (1f - p)
-                    alpha = (p * 2.4f).coerceIn(0f, 1f)
+                    alpha = ((p - 0.05f) / 0.45f).coerceIn(0f, 1f)
                 }
                 .clip(RoundedCornerShape(22.dp)).blockTouchThrough()
                 .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
@@ -227,11 +248,11 @@ internal fun SongOptionsHost(
             Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(0.7.dp)
                 .background(foreground.copy(alpha = 0.18f)))
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                MenuOption("Play next", R.drawable.ic_queue, foreground, controller.visible) {
-                    controller.dismiss(); onPlayNext(song)
-                }
                 MenuOption("Add to playlist", R.drawable.ic_nav_playlist, foreground, controller.visible) {
                     controller.dismiss(); onAddToPlaylist(song)
+                }
+                MenuOption("Play next", R.drawable.ic_queue, foreground, controller.visible) {
+                    controller.dismiss(); onPlayNext(song)
                 }
                 MenuOption("Song details", R.drawable.ic_info, foreground, controller.visible) {
                     controller.dismiss(); onDetails(song)

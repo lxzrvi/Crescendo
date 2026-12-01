@@ -21,6 +21,13 @@ internal fun removePlaylistSong(playlist: UserPlaylist, songId: String): UserPla
 
 internal fun normalizePlaylistName(name: String): String = name.trim().take(60)
 
+/** Construct the initial snapshot before the controller persists it once. */
+internal fun newPlaylist(id: String, name: String, firstSongId: String? = null): UserPlaylist? {
+    val normalized = normalizePlaylistName(name)
+    if (normalized.isBlank()) return null
+    return UserPlaylist(id, normalized, listOfNotNull(firstSongId?.takeIf { it.isNotBlank() }))
+}
+
 /** A single JSON value keeps playlist order and song order across activity/process recreation. */
 internal class PlaylistStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("playlists", Context.MODE_PRIVATE)
@@ -72,10 +79,8 @@ internal class PlaylistController(private val store: PlaylistStore) {
         store.save(value)
     }
 
-    fun create(name: String): UserPlaylist? {
-        val normalized = normalizePlaylistName(name)
-        if (normalized.isBlank()) return null
-        val playlist = UserPlaylist(UUID.randomUUID().toString(), normalized, emptyList())
+    fun create(name: String, firstSongId: String? = null): UserPlaylist? {
+        val playlist = newPlaylist(UUID.randomUUID().toString(), name, firstSongId) ?: return null
         update(playlists + playlist)
         return playlist
     }

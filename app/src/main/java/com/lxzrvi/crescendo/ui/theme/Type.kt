@@ -62,6 +62,16 @@ val AppTypography = Typography().let { base ->
 /** Consistent SF Pro roles used throughout Home, playlists, settings and playback. */
 object AppText {
     private val base = TextStyle(fontFamily = SfProFamily)
+
+    // General hierarchy from the design spec, alongside the existing component roles.
+    val LargeTitle = base.copy(fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.7).sp)
+    val Title = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.3).sp)
+    val Headline = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp)
+    val Body = base.copy(fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 20.sp)
+    val Subhead = base.copy(fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 17.sp)
+    val Caption = base.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.2.sp)
+    val Overline = base.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 1.2.sp)
+
     val pageHeading = base.copy(fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
     val sectionHeading = base.copy(fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
     val heroTitle = base.copy(fontSize = 19.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)

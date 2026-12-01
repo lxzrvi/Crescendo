@@ -24,18 +24,18 @@ import dev.chrisbanes.haze.blur.hazeBlur
 
 /** Live status-area blur with a soft, continuous fade into the page. */
 @Composable
-internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean, scrollStrength: Float) {
-    val strength = scrollStrength.coerceIn(0f, 1f)
-    if (strength <= 0f) return
+internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean, strength: () -> Float) {
     val background = MaterialTheme.colorScheme.background
     val statusHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // The mask ends fully transparent 34dp below the status-bar inset.
     val totalHeight = statusHeight + 34.dp
-    val fadeMask = remember {
+    val statusFraction = (statusHeight / totalHeight).coerceIn(0.2f, 0.9f)
+    val fadeMask = remember(statusFraction) {
         Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.88f),
-            0.28f to Color.Black.copy(alpha = 0.72f),
-            0.58f to Color.Black.copy(alpha = 0.32f),
+            0f to Color.Black,
+            statusFraction * 0.55f to Color.Black.copy(alpha = 0.94f),
+            statusFraction to Color.Black.copy(alpha = 0.66f),
+            statusFraction + (1f - statusFraction) * 0.5f to Color.Black.copy(alpha = 0.24f),
             1f to Color.Transparent,
         )
     }
@@ -52,11 +52,10 @@ internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean, scro
             mask(fadeMask)
         }
     }
-    val solidFade = remember(background) {
+    val solidFade = remember(background, statusFraction) {
         Brush.verticalGradient(
-            0f to background.copy(alpha = 0.58f),
-            0.32f to background.copy(alpha = 0.40f),
-            0.65f to background.copy(alpha = 0.16f),
+            0f to background.copy(alpha = 0.62f),
+            statusFraction to background.copy(alpha = 0.38f),
             1f to Color.Transparent,
         )
     }
@@ -64,7 +63,7 @@ internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean, scro
         modifier = Modifier
             .fillMaxWidth()
             .height(totalHeight)
-            .graphicsLayer { alpha = strength }
+            .graphicsLayer { alpha = strength().coerceIn(0f, 1f) }
             .then(
                 if (liveBlur) Modifier.hazeBlur(
                     input = input,
