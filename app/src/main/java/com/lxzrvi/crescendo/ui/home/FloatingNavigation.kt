@@ -356,13 +356,14 @@ private fun SearchInput(
 ) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(modifier) {
+        val showFocusButton = maxWidth >= 180.dp
         Row(
             modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // The field itself can receive focus; on narrow screens omit the
             // redundant focus button rather than squeezing typing to zero width.
-            if (maxWidth >= 180.dp) {
+            if (showFocusButton) {
                 Box(
                     Modifier.size(40.dp).clip(PrismalCapsule())
                         .clickable(enabled = enabled, role = Role.Button, onClick = onFocusSearch)
