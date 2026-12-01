@@ -22,6 +22,17 @@ class PlayerSheetMathTest {
         assertEquals(0f, miniSheetAppliedDelta(0f, -20f, remaining), 0.001f)
     }
 
+    @Test fun coverAndBackdropFollowTheSamePhysicalSwipeInEitherDirection() {
+        val left = playerSwipeFrame(-100f, 400, true)
+        assertEquals(300f, left.incomingOffsetPx, 0.001f)
+        assertEquals(0.25f, left.backdropBlend, 0.001f)
+        val right = playerSwipeFrame(100f, 400, true)
+        assertEquals(-300f, right.incomingOffsetPx, 0.001f)
+        assertEquals(0.25f, right.backdropBlend, 0.001f)
+        assertEquals(1f, playerSwipeFrame(-900f, 400, true).backdropBlend, 0.001f)
+        assertEquals(0f, playerSwipeFrame(-200f, 400, false).backdropBlend, 0.001f)
+    }
+
     @Test fun predictiveBackScalesRoundsAndOffsetsWithoutLeavingTheSheet() {
         assertEquals(1f, sheetBackScale(0f), 0.0001f)
         assertEquals(0.94f, sheetBackScale(0.5f), 0.0001f)
@@ -32,27 +43,25 @@ class PlayerSheetMathTest {
         assertEquals(28f, sheetBackOffsetDp(2f), 0.0001f)
     }
 
-    @Test fun detailPanelKeepsSpaceOnShortScreensWhileControlsRemainScrollable() {
+    @Test fun theSameControlViewportReservesDetailSpaceEvenOnShortScreens() {
         val height = 400f
         val status = 24f
         val nav = 24f
         val bottom = 8f
-        val normal = playerControlsViewportLimitDp(height, status, nav, bottom, 0f)
-        val detail = playerControlsViewportLimitDp(height, status, nav, bottom, 1f)
-        assertEquals(336f, normal, 0.001f)
-        assertEquals(108f, detail, 0.001f)
-        val panelBottom = height - nav - bottom - detail - PLAYER_DETAIL_GAP_DP
+        val viewport = playerControlsViewportLimitDp(height, status, nav, bottom)
+        assertEquals(108f, viewport, 0.001f)
+        val panelBottom = height - nav - bottom - viewport - PLAYER_DETAIL_GAP_DP
         assertEquals(96f, panelBottom - (status + PLAYER_DETAIL_TOP_DP), 0.001f)
-        assertEquals((normal + detail) / 2f,
-            playerControlsViewportLimitDp(height, status, nav, bottom, 0.5f), 0.001f)
+        // There is deliberately no mode argument: opening lyrics or queue cannot move controls.
+        assertEquals(viewport, playerControlsViewportLimitDp(height, status, nav, bottom), 0.001f)
     }
 
     @Test fun homeStatusEffectFadesInWithScrollOtherPagesStayVisible() {
-        assertEquals(0f, statusScrollStrength(true, 0, 0), 0.0001f)
-        assertEquals(0.5f, statusScrollStrength(true, 0, 60), 0.0001f)
+        assertEquals(0.65f, statusScrollStrength(true, 0, 0), 0.0001f)
+        assertEquals(0.825f, statusScrollStrength(true, 0, 60), 0.0001f)
         assertEquals(1f, statusScrollStrength(true, 0, 120), 0.0001f)
         assertEquals(1f, statusScrollStrength(true, 1, 0), 0.0001f)
         assertEquals(1f, statusScrollStrength(false, 0, 0), 0.0001f)
-        assertEquals(0f, statusScrollStrength(true, 0, -10), 0.0001f)
+        assertEquals(0.65f, statusScrollStrength(true, 0, -10), 0.0001f)
     }
 }

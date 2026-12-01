@@ -15,6 +15,16 @@ internal fun miniSheetAppliedDelta(previous: Float, current: Float, remainingTra
     return current.coerceIn(0f, limit) - previous.coerceIn(0f, limit)
 }
 
+/** Cover displacement and background opacity share exactly the same finger progress. */
+internal data class PlayerSwipeFrame(val incomingOffsetPx: Float, val backdropBlend: Float)
+internal fun playerSwipeFrame(distancePx: Float, widthPx: Int, hasPreview: Boolean): PlayerSwipeFrame {
+    val width = widthPx.coerceAtLeast(1).toFloat()
+    val distance = distancePx.coerceIn(-width, width)
+    val incoming = if (distance < 0f) width + distance else -width + distance
+    val blend = if (hasPreview) (kotlin.math.abs(distance) / width).coerceIn(0f, 1f) else 0f
+    return PlayerSwipeFrame(incoming, blend)
+}
+
 /** Predictive back keeps the sheet present while scaling and rounding the preview. */
 internal fun sheetBackScale(backProgress: Float): Float = 1f - 0.12f * backProgress.coerceIn(0f, 1f)
 internal fun sheetBackOffsetDp(backProgress: Float): Float = 28f * backProgress.coerceIn(0f, 1f)
@@ -25,18 +35,17 @@ internal const val PLAYER_TITLE_GAP_DP = 12f
 internal const val PLAYER_DETAIL_TOP_DP = 132f
 internal const val PLAYER_DETAIL_GAP_DP = 8f
 
-/** On short screens keep room for the queue/lyrics; the controls can scroll. */
+/** A mode-independent viewport keeps every transport control in place. */
 internal fun playerControlsViewportLimitDp(
-    screenHeight: Float, statusInset: Float, navInset: Float, bottomPadding: Float, detail: Float,
+    screenHeight: Float, statusInset: Float, navInset: Float, bottomPadding: Float,
 ): Float {
     val normal = (screenHeight - statusInset - 40f).coerceAtLeast(120f)
-    val detailLimit = (screenHeight - navInset - bottomPadding - statusInset - PLAYER_DETAIL_TOP_DP -
+    return (screenHeight - navInset - bottomPadding - statusInset - PLAYER_DETAIL_TOP_DP -
         96f - PLAYER_DETAIL_GAP_DP).coerceIn(72f, normal)
-    return normal + (detailLimit - normal) * detail.coerceIn(0f, 1f)
 }
 
 /** Home fades in on scroll; the other pages retain a stable status backdrop. */
 internal fun statusScrollStrength(isHome: Boolean, firstItemIndex: Int, firstOffsetPx: Int): Float = when {
     !isHome || firstItemIndex > 0 -> 1f
-    else -> (firstOffsetPx / 120f).coerceIn(0f, 1f)
+    else -> 0.65f + 0.35f * (firstOffsetPx / 120f).coerceIn(0f, 1f)
 }

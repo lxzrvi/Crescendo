@@ -8,6 +8,7 @@ internal data class MusicPreferences(
     val pauseOnUnplug: Boolean = true,
     val hideShortSongs: Boolean = false,
     val haptics: Boolean = true,
+    val onlineLyrics: Boolean = true,
 )
 
 internal class MusicPreferencesStore(context: Context) {
@@ -18,13 +19,15 @@ internal class MusicPreferencesStore(context: Context) {
         pauseOnUnplug = prefs.getBoolean("pause_on_unplug", true),
         hideShortSongs = prefs.getBoolean("hide_short_songs", false),
         haptics = prefs.getBoolean("haptics", true),
+        onlineLyrics = prefs.getBoolean("online_lyrics", true),
     )
 
     fun save(value: MusicPreferences) {
         prefs.edit().putBoolean("skip_silence", value.skipSilence)
             .putBoolean("pause_on_unplug", value.pauseOnUnplug)
             .putBoolean("hide_short_songs", value.hideShortSongs)
-            .putBoolean("haptics", value.haptics).apply()
+            .putBoolean("haptics", value.haptics)
+            .putBoolean("online_lyrics", value.onlineLyrics).apply()
     }
 
     /** An absolute deadline survives recreation; playback itself is foreground-only. */

@@ -3,10 +3,18 @@ package com.lxzrvi.crescendo.ui.home
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
 
 internal const val HERO_MAX_CARDS = 6
-internal const val HERO_AUTO_ADVANCE_MS = 60_000L
+internal const val HERO_DEFAULT_SLOTS_PER_SECOND = 0.10f
+
+/** Exponential damping approaches the same slow positive speed from either direction. */
+internal fun carouselRelaxVelocity(velocity: Float, seconds: Float): Float {
+    val current = if (velocity.isFinite()) velocity.coerceIn(-4f, 4f) else HERO_DEFAULT_SLOTS_PER_SECOND
+    val t = seconds.coerceIn(0f, 0.25f)
+    return HERO_DEFAULT_SLOTS_PER_SECOND + (current - HERO_DEFAULT_SLOTS_PER_SECOND) * exp(-1.65f * t)
+}
 
 internal data class CarouselCardMotion(val angleRadians: Float, val depth: Float, val alpha: Float)
 
@@ -26,9 +34,10 @@ internal fun carouselCardMotion(index: Int, position: Float, count: Int): Carous
     val depth = ((cos(angle) + 1f) / 2f).coerceIn(0f, 1f)
     val t = ((abs(relative) - 0.30f) / 0.70f).coerceIn(0f, 1f)
     val front = 1f - t * t * (3f - 2f * t)
-    val offGrid = abs(position - position.roundToInt()) / 0.10f
-    val moving = offGrid.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-    val alpha = maxOf(front, 0.62f * moving * (0.35f + 0.65f * depth))
+    // Even when nearly still, dim side and rear faces remain visible. The
+    // depth component is continuous as either neighboring card reaches front.
+    val sideAlpha = 0.08f + 0.42f * depth * depth
+    val alpha = front + (1f - front) * sideAlpha
     return CarouselCardMotion(angle, depth, alpha)
 }
 

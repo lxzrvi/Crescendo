@@ -164,12 +164,13 @@ private fun <T> GlassDropdown(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    // The former 78% opaque gray hid the sampled page. A light tint over a
-    // source-backed blur keeps artwork and scrolling content visibly alive.
-    val glassTint = if (dark) Color(0xFF202630).copy(alpha = 0.25f)
-        else Color(0xFFF8F8FC).copy(alpha = 0.28f)
-    val fallback = if (dark) Color(0xFF252A34).copy(alpha = 0.92f)
-        else Color(0xFFF8F8FC).copy(alpha = 0.94f)
+    // Both states retain source-backed blur while sharing one material tint.
+    // Use the same dominant material for the closed pill and open panel. Their
+    // independent live sources cannot recursively sample the popup itself.
+    val glassTint = if (dark) Color(0xFF141519).copy(alpha = 0.76f)
+        else Color(0xFFFAFAFC).copy(alpha = 0.80f)
+    val fallback = if (dark) Color(0xFF141519).copy(alpha = 0.96f)
+        else Color(0xFFFAFAFC).copy(alpha = 0.96f)
     val glass = remember(fallback) {
         HazeBlurStyle {
             blurEnabled(true)

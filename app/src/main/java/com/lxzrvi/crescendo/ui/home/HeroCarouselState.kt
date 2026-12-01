@@ -4,78 +4,106 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Finger movement is direct; only the released cylinder is spring-settled. */
+/** One continuous position drives the covers, label, progress and cover-color field. */
 internal class HeroCarouselState(private val scope: CoroutineScope) {
-    private val rotation = Animatable(0f)
-    private var dragPosition by mutableFloatStateOf(0f)
+    var position by mutableFloatStateOf(0f)
+        private set
     var dragging by mutableStateOf(false)
         private set
-    var interaction by mutableIntStateOf(0)
-        private set
+    private var automatic = false
+    private var velocity = HERO_DEFAULT_SLOTS_PER_SECOND
+    private var dragVelocity = 0f
+    private var lastDragNanos = 0L
     private var settleJob: Job? = null
 
-    val position: Float get() = if (dragging) dragPosition else rotation.value
-
     fun beginDrag() {
-        val current = position
         settleJob?.cancel()
-        dragPosition = current
         dragging = true
-        interaction++
+        dragVelocity = 0f
+        lastDragNanos = System.nanoTime()
     }
 
-    fun dragBy(slots: Float) {
-        if (dragging) dragPosition += slots
+    private fun moveDrag(newPosition: Float) {
+        if (!dragging) return
+        val now = System.nanoTime()
+        val seconds = ((now - lastDragNanos) / 1_000_000_000f).coerceIn(0.001f, 0.15f)
+        val instant = ((newPosition - position) / seconds).coerceIn(-4f, 4f)
+        dragVelocity = dragVelocity * 0.55f + instant * 0.45f
+        position = newPosition
+        lastDragNanos = now
     }
+
+    fun dragBy(slots: Float) = moveDrag(position + slots)
 
     /** Map the glass track to the nearest unwrapped cylinder turn. */
     fun dragToFraction(fraction: Float, count: Int) {
         if (!dragging || count <= 1) return
         val desired = fraction.coerceIn(0f, 1f) * (count - 1)
-        val turns = ((dragPosition - desired) / count).roundToInt()
-        dragPosition = desired + turns * count
+        val turns = ((position - desired) / count).roundToInt()
+        moveDrag(desired + turns * count)
     }
 
     fun endDrag() {
         if (!dragging) return
-        val released = dragPosition
-        val generation = ++interaction
-        settleJob?.cancel()
-        settleJob = scope.launch {
-            // Publish the identical position before changing ownership to the spring.
-            rotation.snapTo(released)
-            if (generation != interaction) return@launch
-            dragging = false
-            rotation.animateTo(released.roundToInt().toFloat(), CarouselSpring)
-        }
+        dragging = false
+        // A pause before lifting the finger should not produce a surprising fling.
+        val pauseSeconds = (System.nanoTime() - lastDragNanos) / 1_000_000_000f
+        velocity = if (pauseSeconds > 0.18f) HERO_DEFAULT_SLOTS_PER_SECOND else dragVelocity
+        if (!automatic) settleTo(position.roundToInt().toFloat())
+    }
+
+    /** A vertical Home scroll briefly adds energy without changing scroll behavior. */
+    fun boostFromScroll(consumedPixels: Float) {
+        if (!automatic || dragging || settleJob?.isActive == true) return
+        velocity = (maxOf(velocity, HERO_DEFAULT_SLOTS_PER_SECOND) + abs(consumedPixels) * 0.0035f)
+            .coerceAtMost(2f)
     }
 
     fun advance(direction: Int) {
         if (dragging || direction == 0) return
-        interaction++
-        settleJob?.cancel()
-        val target = rotation.value.roundToInt() + if (direction > 0) 1 else -1
-        settleJob = scope.launch { rotation.animateTo(target.toFloat(), CarouselSpring) }
+        val target = position.roundToInt() + if (direction > 0) 1 else -1
+        settleTo(target.toFloat())
     }
 
-    suspend fun settleIfNeeded() {
-        if (!dragging && settleJob?.isActive != true) {
-            val nearest = rotation.value.roundToInt().toFloat()
-            if (kotlin.math.abs(rotation.value - nearest) > 0.001f) rotation.animateTo(nearest, CarouselSpring)
+    private fun settleTo(target: Float) {
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            Animatable(position).animateTo(target, CarouselSpring) { position = value }
+            velocity = HERO_DEFAULT_SLOTS_PER_SECOND
         }
     }
 
-    suspend fun advanceAutomatically() {
-        if (!dragging) rotation.animateTo((rotation.value.roundToInt() + 1).toFloat(), CarouselSpring)
+    /** Smoothly relax finger/scroll momentum to the slow default, without snapping. */
+    suspend fun runAutomatic(count: Int) {
+        automatic = true
+        var previousFrame = 0L
+        try {
+            while (true) withFrameNanos { frame ->
+                if (previousFrame != 0L && !dragging && settleJob?.isActive != true) {
+                    // Never jump through many covers when a frame or window is delayed.
+                    val seconds = ((frame - previousFrame) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    velocity = carouselRelaxVelocity(velocity, seconds)
+                    position += velocity * seconds
+                    // Avoid losing fractional precision after exceptionally long sessions.
+                    if (count > 1 && abs(position) > 4096f) {
+                        position -= (position / count).roundToInt() * count
+                    }
+                }
+                previousFrame = frame
+            }
+        } finally {
+            automatic = false
+        }
     }
 }
 
-private val CarouselSpring = spring<Float>(dampingRatio = 0.70f, stiffness = 260f)
+private val CarouselSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 260f)

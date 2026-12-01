@@ -152,8 +152,8 @@ internal fun FloatingNavigation(
         label = "navigationSearchMorph",
     )
     val compact by animateFloatAsState(
-        // Search docks the player alongside the keyboard; Home still docks on scroll.
-        targetValue = if (miniSong != null && (miniCollapsed || (searching && imeVisible))) 1f else 0f,
+        // Search always places the player immediately before the search field.
+        targetValue = if (miniSong != null && (miniCollapsed || searching)) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 230f),
         label = "miniPlayerDock",
     )
@@ -329,9 +329,9 @@ private fun Modifier.prismalNavigationSurface(
             adaptiveLuminance = false,
             luminance = 0.5f,
             // Search visibly blurs the live content directly beneath it.
-            blurRadiusPx = with(density) { 10.dp.toPx() },
-            refractionHeightPx = with(density) { 16.dp.toPx() },
-            refractionAmountPx = with(density) { 28.dp.toPx() },
+            blurRadiusPx = with(density) { 12.dp.toPx() },
+            refractionHeightPx = with(density) { 19.dp.toPx() },
+            refractionAmountPx = with(density) { 32.dp.toPx() },
         )
     },
     onDrawSurface = {

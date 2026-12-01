@@ -48,11 +48,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -189,7 +187,9 @@ internal fun MiniPlayer(
     val latestNextSong by rememberUpdatedState(nextSong)
     val latestPreviousSong by rememberUpdatedState(previousSong)
     val latestCompact by rememberUpdatedState(fraction)
-    val previewSizePx = with(density) { 48.dp.roundToPx() }
+    val artworkGap = 4.dp
+    val artworkSize = (barHeight - artworkGap * 2).coerceAtLeast(1.dp)
+    val previewSizePx = with(density) { artworkSize.roundToPx() }
     LaunchedEffect(previousSong?.id, nextSong?.id, artwork, previewSizePx) {
         // The adjacent real covers are ready before a swipe reveals them.
         listOfNotNull(previousSong, nextSong).distinctBy { it.id }.forEach { artwork.load(it, previewSizePx) }
@@ -311,12 +311,12 @@ internal fun MiniPlayer(
                 )
             }
             .graphicsLayer {
-                val stretch = (abs(drag) / minimumTravel).coerceIn(0f, 1f)
-                // The same sheet progress keeps this fade stable on release/cancel.
-                val opening = (sheetProgress * miniSheetDragRange(sheetTravelPx) / openThreshold).coerceIn(0f, 1f)
-                scaleX = 1f + 0.035f * stretch - 0.02f * opening
-                scaleY = 1f - 0.025f * stretch + 0.02f * opening
-                alpha = 1f - opening * 0.6f
+                // Sideways swipes never move or stretch the glass container.
+                // Crossfade it against the same progress that opens the full sheet.
+                val opening = sheetProgress.coerceIn(0f, 1f)
+                scaleX = 1f - 0.025f * opening
+                scaleY = 1f - 0.025f * opening
+                alpha = (1f - opening * 1.35f).coerceIn(0f, 1f)
             }.blockTouchThrough().then(glass)
             .clickable(role = Role.Button, onClick = onOpen)
             .semantics {
@@ -350,7 +350,7 @@ internal fun MiniPlayer(
         val expandedAlpha = (1f - fraction * 1.8f).coerceIn(0f, 1f)
         if (expandedAlpha > 0.01f) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = expandedAlpha }
-                .padding(start = 4.dp, end = 3.dp, top = 4.dp, bottom = 4.dp).clipToBounds()) {
+                .padding(start = artworkGap, end = 3.dp, top = artworkGap, bottom = artworkGap).clipToBounds()) {
                 // Track content is clipped at the OUTER edge, not at the buttons.
                 // It therefore passes underneath the stationary controls on a swipe.
                 Box(Modifier.fillMaxSize().onSizeChanged {
@@ -361,21 +361,16 @@ internal fun MiniPlayer(
                     val amount = (abs(drag) / width).coerceIn(0f, 1f)
                     val preview = if (miniSwipeDirection(drag, 0f, rtl) > 0) nextSong else previousSong
                     if (abs(drag) > 0.5f && preview != null && preview.id != song.id) {
-                        MiniTrackContent(preview, artwork, null, radius,
+                        MiniTrackContent(preview, artwork, null, radius, artworkSize, artworkGap,
                             Modifier.width(contentWidth).fillMaxHeight().graphicsLayer {
                                 translationX = (if (drag < 0f) width else -width) + drag
                                 alpha = (amount * 2f).coerceIn(0f, 1f)
                             })
                     }
-                    MiniTrackContent(song, artwork, error, radius,
+                    MiniTrackContent(song, artwork, error, radius, artworkSize, artworkGap,
                         Modifier.width(contentWidth).fillMaxHeight().graphicsLayer {
                             translationX = drag
-                            scaleX = 1f + 0.08f * amount
-                            scaleY = 1f - 0.035f * amount
                             alpha = (1f - amount * 1.12f).coerceIn(0f, 1f)
-                            val blurPx = with(density) { 6.dp.toPx() } * amount
-                            renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.05f)
-                                BlurEffect(blurPx, blurPx, TileMode.Decal) else null
                         })
                 }
                 Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
@@ -395,10 +390,8 @@ internal fun MiniPlayer(
         }
         val bubbleAlpha = ((fraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
         if (bubbleAlpha > 0.01f) {
-            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer {
-                alpha = bubbleAlpha
-                translationX = drag * 0.18f
-            }, contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = bubbleAlpha },
+                contentAlignment = Alignment.Center) {
                 val showLabel = maxWidth > 72.dp
                 val labelAlpha = ((maxWidth.value - 72f) / 24f).coerceIn(0f, 1f)
                 Row(Modifier.fillMaxSize().padding(horizontal = 2.dp),
@@ -434,12 +427,15 @@ private fun MiniTrackContent(
     song: Song,
     artwork: AlbumArtworkLoader,
     error: String?,
-    radius: androidx.compose.ui.unit.Dp,
+    radius: Dp,
+    artworkSize: Dp,
+    artworkGap: Dp,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        SongArtwork(song, artwork, Modifier.size(48.dp).clip(RoundedCornerShape(radius - 4.dp)), 48.dp)
+        SongArtwork(song, artwork, Modifier.size(artworkSize)
+            .clip(RoundedCornerShape((radius - artworkGap).coerceAtLeast(0.dp))), artworkSize)
         Spacer(Modifier.width(5.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, color = colors.onBackground, style = AppText.miniTitle,

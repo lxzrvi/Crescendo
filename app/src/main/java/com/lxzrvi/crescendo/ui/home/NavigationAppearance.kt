@@ -191,6 +191,10 @@ internal fun NavigationBlurSettings(
                 onMusicChange(music.copy(haptics = it))
             }
             GlassDivider()
+            SettingSwitch("Online lyrics", "If local lyrics are missing, send title, artist, album and duration to LRCLIB when opened; LRCLIB also sees your IP", music.onlineLyrics, source) {
+                onMusicChange(music.copy(onlineLyrics = it))
+            }
+            GlassDivider()
             SleepTimerSetting(sleepDeadlineMs, onSleepTimer)
         }
         Spacer(Modifier.height(6.dp))

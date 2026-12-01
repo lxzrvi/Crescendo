@@ -34,7 +34,7 @@ internal fun navigationCanKeyboardDock(windowWidth: Float): Boolean {
     return available >= bar + gap + 120f
 }
 
-/** Keep tab widths fixed while the dock slides in after Search; center the group. */
+/** Keep tab widths fixed while the dock slides between tabs and Search. */
 internal fun navigationGeometry(
     windowWidth: Float,
     compact: Float,
@@ -61,9 +61,11 @@ internal fun navigationGeometry(
         val canKeyboardDock = hasMini && navigationCanKeyboardDock(width)
         val c = if (canKeyboardDock) compact.coerceIn(0f, 1f) else 0f
         val targetSearch = if (canKeyboardDock) available - bar - gap else available
-        val searchStart = if (canKeyboardDock) normalStart + (edge - normalStart) * c else edge
+        // The keyboard row is player, then Search (mirrored naturally in RTL).
+        val targetStart = edge + bar + gap
+        val searchStart = if (canKeyboardDock) normalStart + (targetStart - normalStart) * c else edge
         val searchWidth = if (canKeyboardDock) normalSearch + (targetSearch - normalSearch) * c else available
-        val miniStart = edge + (available - bar) * c
+        val miniStart = edge
         val miniWidth = available + (bar - available) * c
         return NavigationGeometry(edge, bar, gap, groupStart, nav, searchStart, searchWidth,
             miniStart, miniWidth, bar)
@@ -81,8 +83,8 @@ internal fun navigationGeometry(
     val groupWidth = nav + gap + searchWidth + miniSpace
     val groupStart = ((width - groupWidth) / 2f).coerceAtLeast(0f)
     val navStart = groupStart
-    val searchStart = navStart + nav + gap
-    val dockStart = searchStart + searchWidth + gap
+    val dockStart = navStart + nav + gap
+    val searchStart = dockStart + miniSpace
     val miniWidth = available + (dock - available) * c
     // A wide, partially docked player must not overshoot the window while
     // Search simultaneously expands or contracts.

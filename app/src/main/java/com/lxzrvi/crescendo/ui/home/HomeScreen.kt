@@ -57,7 +57,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +73,7 @@ import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.ForegroundPlayback
 import com.lxzrvi.crescendo.data.ListeningHistory
+import com.lxzrvi.crescendo.data.LyricsRepository
 import com.lxzrvi.crescendo.data.MusicLibraryState
 import com.lxzrvi.crescendo.data.MusicPreferencesStore
 import com.lxzrvi.crescendo.data.PlaylistController
@@ -162,8 +162,7 @@ private fun HomeScreenContent(
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var playerMode by rememberSaveable { mutableStateOf(PlayerMode.Player) }
     var allSongsMenu by remember { mutableStateOf<AllSongsMenu?>(null) }
-    val songSelectionLayer = rememberGraphicsLayer()
-    val songOptions = remember(songSelectionLayer) { SongOptionsController(songSelectionLayer) }
+    val songOptions = remember { SongOptionsController() }
     val songActions = remember { SongActionsController() }
     val profilePrefs = remember(context) { context.getSharedPreferences("profile", android.content.Context.MODE_PRIVATE) }
     var profileName by remember(profilePrefs) {
@@ -182,6 +181,7 @@ private fun HomeScreenContent(
         }) else rawLibrary
     }
     val artwork = remember(context) { AlbumArtworkLoader(context) }
+    val lyrics = remember(context) { LyricsRepository(context) }
     val history = remember(context) { ListeningHistory(context) }
     var playCounts by remember(history) { mutableStateOf(history.counts()) }
     var recentTimes by remember(history) { mutableStateOf(history.recentTimes()) }
@@ -258,10 +258,19 @@ private fun HomeScreenContent(
         }
     }
 
-    // Show the branded startup while the real library and first covers warm in the background.
-    var startedAt by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    // The branded loader is a one-time introduction, not a resume screen.
+    // Persist completion across cold starts and retain it through activity recreation.
+    val startupPrefs = remember(context) { context.getSharedPreferences("startup", android.content.Context.MODE_PRIVATE) }
+    val startedAt = rememberSaveable { SystemClock.elapsedRealtime() }
     var startupCycle by remember { mutableIntStateOf(0) }
-    var startupReady by remember { mutableStateOf(false) }
+    var startupReady by rememberSaveable { mutableStateOf(startupPrefs.getBoolean("animation_shown", false)) }
+    fun finishStartup() {
+        startupReady = true
+        startupPrefs.edit().putBoolean("animation_shown", true).apply()
+    }
+    LaunchedEffect(Unit) {
+        if (!startupReady) startupPrefs.edit().putBoolean("animation_shown", true).apply()
+    }
     // New recommendations and greeting on every fresh launch or foreground reopen.
     val sessionSeed = remember(startupCycle) { Random.nextLong() }
     val previousFirst = remember(sessionSeed) {
@@ -291,8 +300,10 @@ private fun HomeScreenContent(
     }
     // Avoid leaving the branded screen up forever if a device's media provider hangs.
     LaunchedEffect(startupCycle) {
-        delay(5_000)
-        startupReady = true
+        if (!startupReady) {
+            delay(5_000)
+            finishStartup()
+        }
     }
     LaunchedEffect(library, startupCycle) {
         if (!startupReady && library !is MusicLibraryState.Loading) {
@@ -308,7 +319,7 @@ private fun HomeScreenContent(
             }
             val remaining = 1_800L - (SystemClock.elapsedRealtime() - startedAt)
             if (remaining > 0) delay(remaining)
-            startupReady = true
+            finishStartup()
         }
     }
 
@@ -322,9 +333,7 @@ private fun HomeScreenContent(
                     wasStopped = true
                 }
                 Lifecycle.Event.ON_RESUME -> if (wasStopped) {
-                    // Reopening also preloads underneath the same smooth transition.
-                    startedAt = SystemClock.elapsedRealtime()
-                    startupReady = false
+                    // Refresh this session's recommendations without replaying the loader.
                     startupCycle++
                     wasStopped = false
                 }
@@ -613,6 +622,7 @@ private fun HomeScreenContent(
         if (playerSurfaceVisible) currentSong?.let { song ->
             NowPlayingScreen(
                 song = song, artwork = artwork, playback = playback, songs = sessionSongs,
+                lyrics = lyrics, onlineLyrics = musicPreferences.onlineLyrics, liveBlur = appearance.liveBlur,
                 liked = song.historyKey in liked, onLike = { liked = history.toggleLiked(song) },
                 mode = playerMode, onModeChange = { newMode ->
                     detailBackJob?.cancel(); detailBackProgress = 0f; playerMode = newMode

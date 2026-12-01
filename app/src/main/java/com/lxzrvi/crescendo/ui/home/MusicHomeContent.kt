@@ -105,7 +105,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal val ContentSidePadding = 6.dp
+internal val ContentSidePadding = 10.dp
 private val DurationAutoSize = TextAutoSize.StepBased(minFontSize = 5.sp, maxFontSize = 10.sp, stepSize = 0.5.sp)
 
 @Composable
@@ -146,15 +146,6 @@ internal fun HomeMusicPage(
             fallbackColorEffect(HazeColorEffect.tint(Color.Transparent))
         }
     }
-    val latestVerticalScroll by rememberUpdatedState(onVerticalScroll)
-    val scrollConnection = remember {
-        object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (consumed.y != 0f) latestVerticalScroll(consumed.y)
-                return Offset.Zero
-            }
-        }
-    }
     var showAll by rememberSaveable { mutableStateOf(false) }
     var collapsing by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -181,6 +172,19 @@ internal fun HomeMusicPage(
     val topSongs = featuredSongs
     val topIds = remember(topSongs) { topSongs.map { it.id } }
     val carousel = remember(topIds, scope) { HeroCarouselState(scope) }
+    val latestVerticalScroll by rememberUpdatedState(onVerticalScroll)
+    val latestCarousel by rememberUpdatedState(carousel)
+    val scrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed.y != 0f) {
+                    latestVerticalScroll(consumed.y)
+                    latestCarousel.boostFromScroll(consumed.y)
+                }
+                return Offset.Zero
+            }
+        }
+    }
     val carouselPosition = remember(carousel) { derivedStateOf { carousel.position } }
     val featuredIndex by remember(carousel, topIds) {
         derivedStateOf { carouselIndex(carousel.position, topIds.size) }
@@ -215,19 +219,13 @@ internal fun HomeMusicPage(
         }
     }
 
-    // One minute of visible, idle time; a gesture restarts the clock. Turning
-    // off hero animation retains the existing preference and disables auto-advance.
-    LaunchedEffect(topIds, animateHero, carousel.interaction, carousel.dragging) {
-        if (animateHero && topIds.size > 1 && !carousel.dragging) {
+    // Tick only while the hero is visible; the frame clock gives continuous motion.
+    // Disabling the user's animation preference stops automatic rotation.
+    LaunchedEffect(topIds, animateHero, carousel) {
+        if (animateHero && topIds.size > 1) {
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "home-hero" } }
                 .distinctUntilChanged().collectLatest { visible ->
-                    if (visible) {
-                        carousel.settleIfNeeded()
-                        while (true) {
-                            delay(HERO_AUTO_ADVANCE_MS)
-                            carousel.advanceAutomatically()
-                        }
-                    }
+                    if (visible) carousel.runAutomatic(topIds.size)
                 }
         }
     }

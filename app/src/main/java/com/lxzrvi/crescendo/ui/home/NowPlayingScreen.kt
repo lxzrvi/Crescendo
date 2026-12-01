@@ -69,8 +69,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -117,16 +117,27 @@ import androidx.core.view.WindowCompat
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.AlbumArtworkLoader
 import com.lxzrvi.crescendo.data.ForegroundPlayback
+import com.lxzrvi.crescendo.data.LyricsRepository
 import com.lxzrvi.crescendo.data.PlaybackRepeatMode
 import com.lxzrvi.crescendo.data.Song
 import com.lxzrvi.crescendo.ui.theme.AppText
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.HazeSourceSelection
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
-import kotlin.math.abs
 
 private data class PlayerPosition(val elapsed: Long, val duration: Long)
 private val TitleRowHeight = PLAYER_TITLE_HEIGHT_DP.dp
@@ -139,6 +150,9 @@ internal fun NowPlayingScreen(
     artwork: AlbumArtworkLoader,
     playback: ForegroundPlayback,
     songs: List<Song>,
+    lyrics: LyricsRepository,
+    onlineLyrics: Boolean,
+    liveBlur: Boolean,
     liked: Boolean,
     onLike: () -> Unit,
     mode: PlayerMode,
@@ -195,7 +209,6 @@ internal fun NowPlayingScreen(
     val moreAnchor = remember(song.id) { SongAnchor() }
     var controlsPx by remember { mutableIntStateOf(0) }
     val controlsScroll = rememberScrollState()
-    LaunchedEffect(mode) { controlsScroll.scrollTo(0) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -206,23 +219,52 @@ internal fun NowPlayingScreen(
     var trackDrag by remember { mutableFloatStateOf(0f) }
     var upwardDrag by remember { mutableFloatStateOf(0f) }
     var gestureJob by remember { mutableStateOf<Job?>(null) }
+    var playerWidthPx by remember { mutableIntStateOf(1) }
+    var swipeCommitSongId by remember { mutableStateOf<String?>(null) }
     val latestSongs by rememberUpdatedState(songs)
     val latestStart by rememberUpdatedState(onSheetDragStart)
     val latestDrag by rememberUpdatedState(onSheetDrag)
     val latestEnd by rememberUpdatedState(onSheetDragEnd)
     val latestModeChange by rememberUpdatedState(onModeChange)
 
+    fun animateTrack(direction: Int, released: Float, fromButton: Boolean = false) {
+        val target = when {
+            direction > 0 -> playback.peekNext(latestSongs)
+            direction < 0 -> playback.peekPrevious(latestSongs)
+            else -> null
+        }
+        val valid = direction != 0 && target != null && target.id != song.id
+        gestureJob?.cancel()
+        if (fromButton && mode != PlayerMode.Player && direction != 0) {
+            if (direction > 0) playback.next(latestSongs) else playback.previous(latestSongs)
+            return
+        }
+        if (!valid && fromButton && direction != 0) {
+            if (direction > 0) playback.next(latestSongs) else playback.previous(latestSongs)
+            return
+        }
+        gestureJob = scope.launch {
+            val animation = Animatable(released)
+            if (valid && target != null) {
+                val sign = if ((direction > 0) != rtl) -1f else 1f
+                animation.animateTo(sign * playerWidthPx.coerceAtLeast(1),
+                    tween(240, easing = FastOutSlowInEasing)) { trackDrag = value }
+                // The preview has reached the center before the actual queue advances.
+                val stillCurrent = playback.currentSong?.id == song.id
+                val stillNext = if (direction > 0) playback.peekNext(latestSongs) else playback.peekPrevious(latestSongs)
+                if (stillCurrent && stillNext?.id == target.id) {
+                    swipeCommitSongId = target.id
+                    if (direction > 0) playback.next(latestSongs) else playback.previous(latestSongs)
+                }
+                trackDrag = 0f
+            } else {
+                animation.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 300f)) { trackDrag = value }
+            }
+        }
+    }
     fun settleTrack(commit: Boolean) {
         val released = trackDrag
-        val direction = if (commit) miniSwipeDirection(released, trackThreshold, rtl) else 0
-        val next = playback.peekNext(latestSongs)
-        val previous = playback.peekPrevious(latestSongs)
-        if (direction > 0 && next != null && next.id != song.id) playback.next(latestSongs)
-        if (direction < 0 && previous != null && previous.id != song.id) playback.previous(latestSongs)
-        gestureJob?.cancel()
-        gestureJob = scope.launch {
-            Animatable(released).animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 300f)) { trackDrag = value }
-        }
+        animateTrack(if (commit) miniSwipeDirection(released, trackThreshold, rtl) else 0, released)
     }
     fun settleUp(commit: Boolean) {
         val released = upwardDrag
@@ -239,10 +281,29 @@ internal fun NowPlayingScreen(
     var lastDetailMode by remember { mutableStateOf(PlayerMode.Lyrics) }
     SideEffect { if (mode != PlayerMode.Player) lastDetailMode = mode }
     val shownDetail = if (mode == PlayerMode.Player) lastDetailMode else mode
+    val playerHaze = rememberHazeState()
+    val playerInput = remember(playerHaze) {
+        HazeInput.Sources(state = playerHaze,
+            selection = HazeSourceSelection.All.where { it.key == "player-artwork" })
+    }
+    val closePillStyle = remember {
+        HazeBlurStyle {
+            blurEnabled(true)
+            blurRadius(20.dp)
+            backgroundColor(Color.Transparent)
+            noiseFactor(0f)
+            colorEffects(emptyList())
+            fallbackColorEffect(HazeColorEffect.tint(Color.Black.copy(alpha = 0.34f)))
+        }
+    }
+    val backdropCache = remember(artwork) { mutableStateMapOf<String, PlayerBackdrop>() }
+    LaunchedEffect(song.id) { swipeCommitSongId = null }
 
-    BoxWithConstraints(modifier.fillMaxSize().pointerInput(mode, rtl, haptics, song.id) {
+    BoxWithConstraints(modifier.fillMaxSize().onSizeChanged { playerWidthPx = it.width.coerceAtLeast(1) }
+        .pointerInput(mode, rtl, haptics, song.id) {
         var axis = SwipeAxis.Undecided
         var canSwipeTrack = false
+        var canMoveSheet = false
         var armed = 0
         var vertical = 0f
         var sheetStarted = false
@@ -254,25 +315,30 @@ internal fun NowPlayingScreen(
             onDragStart = { start ->
                 gestureJob?.cancel()
                 axis = SwipeAxis.Undecided
-                canSwipeTrack = start.y < size.height * 0.68f
+                canSwipeTrack = mode == PlayerMode.Player && start.y < size.height * 0.68f
+                // In detail mode, gestures in the list belong to lyrics/queue scrolling.
+                canMoveSheet = mode == PlayerMode.Player || start.y < 100.dp.toPx()
                 armed = 0; vertical = 0f; sheetStarted = false; upwardDrag = 0f
             },
             onDrag = { change, amount ->
                 if (axis == SwipeAxis.Undecided) axis = swipeAxis(amount.x, amount.y)
                 when (axis) {
                     SwipeAxis.Horizontal -> if (canSwipeTrack) {
-                        trackDrag = (trackDrag + amount.x).coerceIn(-size.width * 0.65f, size.width * 0.65f)
-                        val direction = miniSwipeDirection(trackDrag, trackThreshold, rtl)
+                        val desired = trackDrag + amount.x
+                        val requested = miniSwipeDirection(desired, 0f, rtl)
                         val next = playback.peekNext(latestSongs)
                         val previous = playback.peekPrevious(latestSongs)
-                        val available = (direction > 0 && next != null && next.id != song.id) ||
-                            (direction < 0 && previous != null && previous.id != song.id)
+                        val available = (requested > 0 && next != null && next.id != song.id) ||
+                            (requested < 0 && previous != null && previous.id != song.id)
+                        trackDrag = (trackDrag + amount.x * (if (available) 1f else 0.3f))
+                            .coerceIn(-size.width.toFloat(), size.width.toFloat())
+                        val direction = miniSwipeDirection(trackDrag, trackThreshold, rtl)
                         val nextArmed = if (available) direction else 0
                         if (nextArmed != 0 && nextArmed != armed) tick()
                         armed = nextArmed
                         change.consume()
                     } else Unit
-                    SwipeAxis.Vertical -> {
+                    SwipeAxis.Vertical -> if (canMoveSheet) {
                         vertical = (vertical + amount.y).coerceIn(-queueThreshold * 2f, size.height.toFloat())
                         upwardDrag = (-vertical).coerceAtLeast(0f)
                         if (!sheetStarted && vertical > 0f) {
@@ -288,7 +354,7 @@ internal fun NowPlayingScreen(
                         if (nextArmed != 0 && nextArmed != armed) tick()
                         armed = nextArmed
                         change.consume()
-                    }
+                    } else Unit
                     SwipeAxis.Undecided -> Unit
                 }
             },
@@ -316,7 +382,7 @@ internal fun NowPlayingScreen(
         val scale = sheetBackScale(back)
         scaleX = scale
         scaleY = scale
-        alpha = (p * 4f).coerceIn(0f, 1f)
+        alpha = (p * 2f).coerceIn(0f, 1f)
         val backCorner = sheetBackCornerDp(back).dp
         shape = RoundedCornerShape(topStart = 32.dp * (1f - p) + backCorner,
             topEnd = 32.dp * (1f - p) + backCorner,
@@ -324,6 +390,7 @@ internal fun NowPlayingScreen(
         clip = true
     }.background(Color(0xFF172126))) {
         val screenHeight = maxHeight
+        val screenWidth = maxWidth
         val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val tight = screenHeight < 680.dp
@@ -334,53 +401,84 @@ internal fun NowPlayingScreen(
         val artHeight = normalArtHeight + (thumbnail - normalArtHeight) * detail
         val artX = horizontal * detail
         val artY = (statusInset + 54.dp) * detail
-        val bottomPadding = if (tight) 8.dp else 14.dp
-        val controlsHeight = if (controlsPx > 0) with(density) { controlsPx.toDp() } else 320.dp
-        val controlScrollOffset = with(density) { controlsScroll.value.toDp() }
-        val titleReserve = (TitleRowHeight + PLAYER_TITLE_GAP_DP.dp) * (1f - detail)
-        val titleRestY = screenHeight - navInset - bottomPadding - controlsHeight - controlScrollOffset
+        val bottomPadding = if (tight) 16.dp else 26.dp
+        val controlsHeight = if (controlsPx > 0) with(density) { controlsPx.toDp() } else 235.dp
+        val titleRestY = (screenHeight - navInset - bottomPadding - controlsHeight - TitleRowHeight - 12.dp)
+            .coerceAtLeast(statusInset + 44.dp)
         val titleDetailY = statusInset + 55.dp
         val maxControlsHeight = playerControlsViewportLimitDp(screenHeight.value, statusInset.value,
-            navInset.value, bottomPadding.value, detail).dp
+            navInset.value, bottomPadding.value).dp
 
-        AnimatedContent(targetState = song,
-            transitionSpec = { fadeIn(tween(500, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(500)) },
-            label = "playerBackdrop", modifier = Modifier.fillMaxSize()) { track ->
-            SoftPlayerBackdrop(track, artwork, maxWidth, normalArtHeight, Modifier.fillMaxSize())
+        val requestedPx = with(density) { screenWidth.roundToPx() }
+        val previousTrack = playback.peekPrevious(songs)?.takeIf { it.id != song.id }
+        val nextTrack = playback.peekNext(songs)?.takeIf { it.id != song.id }
+        val backdropTracks = listOfNotNull(song, previousTrack, nextTrack).distinctBy { it.id }
+        LaunchedEffect(backdropTracks.map { "${it.id}:${it.dateModified}" }, requestedPx) {
+            coroutineScope {
+                backdropTracks.map { track -> async {
+                    val key = playerBackdropKey(track, requestedPx)
+                    if (backdropCache[key] == null) backdropCache[key] = loadPlayerBackdrop(track, artwork, requestedPx)
+                } }.awaitAll()
+            }
+            // Tiny thumbnails are retained briefly so a completed swipe never flashes
+            // back to the old song while the composable changes ownership.
+            val keep = backdropTracks.map { playerBackdropKey(it, requestedPx) }.toSet()
+            val extra = (backdropCache.size - 12).coerceAtLeast(0)
+            backdropCache.keys.toList().filterNot { it in keep }.take(extra).forEach { backdropCache.remove(it) }
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.16f), 0.47f to Color.Black.copy(alpha = 0.28f),
-            1f to Color.Black.copy(alpha = 0.64f))))
+        val swipeDirection = miniSwipeDirection(trackDrag, 0f, rtl)
+        val previewTrack = if (swipeDirection > 0) nextTrack else if (swipeDirection < 0) previousTrack else null
+        val swipeFrame = playerSwipeFrame(trackDrag, playerWidthPx, previewTrack != null)
+        val swipeAmount = swipeFrame.backdropBlend
+        val incomingX = swipeFrame.incomingOffsetPx
 
-        // One artwork element changes bounds continuously into the in-sheet thumbnail.
-        AnimatedContent(targetState = song,
-            transitionSpec = { fadeIn(tween(400)) togetherWith fadeOut(tween(400)) },
-            label = "playerArtwork",
-            modifier = Modifier.align(Alignment.TopStart).offset(x = artX, y = artY)
-                .width(artWidth).height(artHeight).graphicsLayer {
-                    val stretch = (abs(trackDrag) / trackThreshold).coerceIn(0f, 1f)
-                    translationX = trackDrag * 0.24f
-                    translationY = -upwardDrag * 0.08f
-                    scaleX = 1f + 0.025f * stretch
-                    scaleY = 1f - 0.022f * stretch
-                }.clip(RoundedCornerShape(14.dp))
+        // The pill samples this dedicated artwork/backdrop source, never itself.
+        Box(Modifier.fillMaxSize().then(if (liveBlur) Modifier.hazeSource(
+            state = playerHaze, zIndex = 0f, key = "player-artwork") else Modifier)) {
+            AnimatedContent(targetState = song,
+                transitionSpec = {
+                    if (targetState.id == swipeCommitSongId) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    else fadeIn(tween(500, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(500))
+                },
+                label = "playerBackdrop", modifier = Modifier.fillMaxSize()) { track ->
+                SoftPlayerBackdrop(track, backdropCache[playerBackdropKey(track, requestedPx)],
+                    normalArtHeight, Modifier.fillMaxSize())
+            }
+            if (previewTrack != null && swipeAmount > 0f) {
+                SoftPlayerBackdrop(previewTrack, backdropCache[playerBackdropKey(previewTrack, requestedPx)],
+                    normalArtHeight, Modifier.fillMaxSize().graphicsLayer { alpha = swipeAmount })
+            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.16f), 0.47f to Color.Black.copy(alpha = 0.28f),
+                1f to Color.Black.copy(alpha = 0.64f))))
+
+            // A stationary touch target contains two covers; their positions follow
+            // the finger exactly while the background blends with the same progress.
+            Box(Modifier.align(Alignment.TopStart).offset(x = artX, y = artY)
+                .width(artWidth).height(artHeight).graphicsLayer { translationY = -upwardDrag * 0.08f }
+                .clip(RoundedCornerShape(14.dp))
                 .clickable(role = Role.Button) {
                     onModeChange(if (mode == PlayerMode.Player) PlayerMode.Lyrics else PlayerMode.Player)
                 }.semantics {
                     contentDescription = if (mode == PlayerMode.Player) "Artwork for ${song.title}. Tap for lyrics."
                         else "Return to now playing"
-                }) { track ->
-            SongArtwork(track, artwork,
-                Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(Brush.verticalGradient(0f to Color.White, 0.62f to Color.White,
-                            0.83f to Color.White.copy(alpha = 0.75f + 0.25f * detail),
-                            1f to Color.White.copy(alpha = detail)), blendMode = BlendMode.DstIn)
-                    }, maxWidth)
+                }) {
+                AnimatedContent(targetState = song,
+                    transitionSpec = {
+                        if (targetState.id == swipeCommitSongId) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        else fadeIn(tween(400)) togetherWith fadeOut(tween(400))
+                    }, label = "playerArtwork", modifier = Modifier.fillMaxSize()) { track ->
+                    SongArtwork(track, artwork, Modifier.fillMaxSize().graphicsLayer { translationX = trackDrag }
+                        .playerArtworkFade(detail), screenWidth)
+                }
+                if (previewTrack != null && swipeAmount > 0f) {
+                    SongArtwork(previewTrack, artwork, Modifier.fillMaxSize().graphicsLayer { translationX = incomingX }
+                        .playerArtworkFade(detail), screenWidth)
+                }
+            }
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusInset + 50.dp)
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent))))
         }
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusInset + 50.dp)
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent))))
 
         if (detail > 0.001f) {
             val panelTop = statusInset + PLAYER_DETAIL_TOP_DP.dp
@@ -390,8 +488,14 @@ internal fun NowPlayingScreen(
             val panelHeight = (screenHeight - panelTop - bottomReserved).coerceAtLeast(0.dp)
             if (panelHeight > 0.dp) {
                 Box(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = horizontal, end = horizontal, top = panelTop)
-                    .height(panelHeight).graphicsLayer { alpha = detail }) {
-                    PlayerDetailsPanel(shownDetail, artwork, playback, songs,
+                    .height(panelHeight).graphicsLayer { alpha = detail; compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(Brush.verticalGradient(0f to Color.White, 0.88f to Color.White,
+                            1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                    }) {
+                    PlayerDetailsPanel(shownDetail, song, artwork, playback, songs, lyrics, onlineLyrics, elapsed,
+
                         onSelect = { index, selected ->
                             playback.selectFromQueue(index, selected, songs)
                             onModeChange(PlayerMode.Player)
@@ -406,8 +510,6 @@ internal fun NowPlayingScreen(
             .onSizeChanged { controlsPx = it.height }
             .heightIn(max = maxControlsHeight)
             .verticalScroll(controlsScroll)) {
-            // This reserved space is where the moving title starts in player mode.
-            Spacer(Modifier.height(titleReserve))
             Spacer(Modifier.height(if (tight) 8.dp else 14.dp))
             ThinPlayerSlider(value = progress, description = "Playback position", enabled = position.duration > 0L,
                 onChange = { scrub = it; playback.seekToFraction(it) }, onFinish = {
@@ -423,13 +525,13 @@ internal fun NowPlayingScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 PlayerIconButton(R.drawable.ic_previous, "Previous song", size = 60.dp, iconSize = 32.dp) {
-                    playback.previous(songs)
+                    animateTrack(-1, 0f, fromButton = true)
                 }
                 val playInteraction = remember { MutableInteractionSource() }
                 val pressed by playInteraction.collectIsPressedAsState()
                 val playScale by animateFloatAsState(if (pressed) 0.90f else 1f,
                     spring(dampingRatio = 0.7f, stiffness = 450f), label = "playerPlayPress")
-                Box(Modifier.size(74.dp - 12.dp * detail).graphicsLayer { scaleX = playScale; scaleY = playScale }
+                Box(Modifier.size(74.dp).graphicsLayer { scaleX = playScale; scaleY = playScale }
                     .clip(CircleShape).clickable(interactionSource = playInteraction, indication = null,
                         role = Role.Button, onClick = playback::toggle)
                     .semantics { contentDescription = if (playback.isPlaying) "Pause" else "Play" },
@@ -439,10 +541,10 @@ internal fun NowPlayingScreen(
                         contentDescription = null, tint = Color.White, modifier = Modifier.size(44.dp))
                 }
                 PlayerIconButton(R.drawable.ic_next, "Next song", size = 60.dp, iconSize = 32.dp) {
-                    playback.next(songs)
+                    animateTrack(1, 0f, fromButton = true)
                 }
             }
-            Box(Modifier.fillMaxWidth().height((if (tight) 38.dp else 52.dp) - 12.dp * detail)
+            Box(Modifier.fillMaxWidth().height(if (tight) 38.dp else 52.dp)
                 .clipToBounds(), contentAlignment = Alignment.Center) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_volume_low), contentDescription = null,
@@ -462,19 +564,6 @@ internal fun NowPlayingScreen(
                     tint = Color.White.copy(alpha = if (mode == PlayerMode.Lyrics) 1f else 0.62f),
                     background = if (mode == PlayerMode.Lyrics) Color.White.copy(alpha = 0.16f) else Color.Transparent) {
                     onModeChange(if (mode == PlayerMode.Lyrics) PlayerMode.Player else PlayerMode.Lyrics)
-                }
-                PlayerIconButton(R.drawable.ic_shuffle, if (playback.shuffleEnabled) "Turn shuffle off" else "Turn shuffle on",
-                    size = 44.dp, iconSize = 22.dp,
-                    tint = Color.White.copy(alpha = if (playback.shuffleEnabled) 1f else 0.58f)) {
-                    playback.toggleShuffle(songs, startRandom = false)
-                }
-                Box(contentAlignment = Alignment.Center) {
-                    PlayerIconButton(R.drawable.ic_repeat, "Repeat: ${playback.repeatMode.name}", size = 44.dp, iconSize = 22.dp,
-                        tint = Color.White.copy(alpha = if (playback.repeatMode != PlaybackRepeatMode.Off) 1f else 0.58f)) {
-                        playback.cycleRepeat()
-                    }
-                    if (playback.repeatMode == PlaybackRepeatMode.One) Text("1", color = Color.White,
-                        fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
                 }
                 PlayerIconButton(R.drawable.ic_audio_output, "Choose audio output", size = 44.dp, iconSize = 22.dp,
                     tint = Color.White.copy(alpha = 0.62f)) { openAudioOutput(context) }
@@ -510,10 +599,17 @@ internal fun NowPlayingScreen(
             Spacer(Modifier.width(10.dp))
             PlayerIconButton(R.drawable.ic_more_horizontal, "Song options", size = 42.dp,
                 background = Color.White.copy(alpha = 0.13f), modifier = Modifier.songAnchor(moreAnchor),
-                onClick = { options?.open(song, moreAnchor) })
+                onClick = { options?.open(song, moreAnchor, PlayerMenuActions(
+                    shuffleEnabled = playback.shuffleEnabled, repeatMode = playback.repeatMode,
+                    onToggleShuffle = { playback.toggleShuffle(songs, startRandom = false) },
+                    onCycleRepeat = playback::cycleRepeat,
+                )) })
         }
-        Box(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 4.dp)
-            .width(72.dp).height(40.dp).clip(RoundedCornerShape(50))
+        Box(Modifier.align(Alignment.TopCenter).statusBarsPadding()
+            .width(110.dp).height(36.dp).clip(RoundedCornerShape(50))
+            .then(if (liveBlur) Modifier.hazeBlur(input = playerInput, style = closePillStyle,
+                performanceMode = HazePerformanceMode.Balanced) else Modifier)
+            .background(Color.Black.copy(alpha = if (liveBlur) 0.18f else 0.40f))
             .clickable(role = Role.Button, onClick = onDismiss)
             .semantics { contentDescription = "Close now playing. Swipe down or tap." },
             contentAlignment = Alignment.Center) {
@@ -523,13 +619,17 @@ internal fun NowPlayingScreen(
     }
 }
 
-/** Lyrics are explicitly unavailable; the queue is the actual foreground player's order. */
+/** Lyrics and the real, occurrence-aware queue share one stable detail region. */
 @Composable
 private fun PlayerDetailsPanel(
     mode: PlayerMode,
+    song: Song,
     artwork: AlbumArtworkLoader,
     playback: ForegroundPlayback,
     songs: List<Song>,
+    lyrics: LyricsRepository,
+    onlineLyrics: Boolean,
+    elapsedMs: Long,
     onSelect: (Int, Song) -> Unit,
 ) {
     AnimatedContent(targetState = mode,
@@ -551,11 +651,9 @@ private fun PlayerDetailsPanel(
                 }
             }
         } else {
-            Column(Modifier.fillMaxWidth()) {
-                Text("Lyrics", color = Color.White, style = AppText.sectionHeading)
-                Spacer(Modifier.height(18.dp))
-                Text("Lyrics aren't available for this local song yet.", color = Color.White.copy(alpha = 0.70f),
-                    fontSize = 15.sp, lineHeight = 22.sp)
+            LyricsPanel(song, lyrics, onlineLyrics, elapsedMs) { time ->
+                val duration = playback.durationMs()
+                if (duration > 0L) playback.seekToFraction((time.toDouble() / duration).toFloat().coerceIn(0f, 1f))
             }
         }
     }
@@ -563,10 +661,9 @@ private fun PlayerDetailsPanel(
 
 private data class PlayerBackdrop(val thumbnail: Bitmap?, val colors: List<Int>)
 
-@Composable
-private fun SoftPlayerBackdrop(song: Song, artwork: AlbumArtworkLoader, requestedSize: Dp, artHeight: Dp, modifier: Modifier) {
-    val requestedPx = with(LocalDensity.current) { requestedSize.roundToPx() }
-    val visual by produceState<PlayerBackdrop?>(null, song.id, song.dateModified, requestedPx, artwork) {
+private fun playerBackdropKey(song: Song, requestedPx: Int) = "${song.id}:${song.dateModified}:$requestedPx"
+
+private suspend fun loadPlayerBackdrop(song: Song, artwork: AlbumArtworkLoader, requestedPx: Int): PlayerBackdrop {
         val cover = artwork.load(song, requestedPx)
         val palette = cover?.let { artwork.edgePalette(song, it) }
         val sample = if (cover == null) null else withContext(Dispatchers.Default) {
@@ -591,8 +688,20 @@ private fun SoftPlayerBackdrop(song: Song, artwork: AlbumArtworkLoader, requeste
             }
         }
         val edge = palette?.bottom ?: palette?.swatches?.firstOrNull()
-        value = PlayerBackdrop(sample?.first, sample?.second?.takeIf { it.isNotEmpty() } ?: listOfNotNull(edge))
+        return PlayerBackdrop(sample?.first, sample?.second?.takeIf { it.isNotEmpty() } ?: listOfNotNull(edge))
+}
+
+/** A masked artwork layer removes the hard boundary with the controls. */
+private fun Modifier.playerArtworkFade(detail: Float): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        drawRect(Brush.verticalGradient(0f to Color.White, 0.60f to Color.White,
+            0.82f to Color.White.copy(alpha = 0.72f + 0.28f * detail),
+            1f to Color.White.copy(alpha = detail)), blendMode = BlendMode.DstIn)
     }
+
+@Composable
+private fun SoftPlayerBackdrop(song: Song, visual: PlayerBackdrop?, artHeight: Dp, modifier: Modifier) {
     val colors = visual?.colors.orEmpty()
     val base = lerp(colors.firstOrNull()?.let { Color(it) } ?: Color(0xFF34454C), Color(0xFF0E1518), 0.62f)
     val blobs = remember(song.id, colors) { playerColorBlobs(song.id, colors) }

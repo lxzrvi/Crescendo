@@ -6,6 +6,7 @@
 package com.lxzrvi.crescendo.ui.home
 
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -61,6 +62,8 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -391,7 +394,7 @@ internal fun HomeHero(
     }
 }
 
-/** Six equal angular slots on a perspective cylinder, spring-snapped between real songs. */
+/** Perspective cylinder: real side and rear covers remain softly blurred and faded. */
 @Composable
 private fun HeroCylinder(
     songs: List<Song>,
@@ -420,8 +423,11 @@ private fun HeroCylinder(
                     scaleX = scale
                     scaleY = scale
                     alpha = motion.alpha
-                    // Do not toggle a RenderEffect as faces pass the front: that
-                    // changed graphics layers mid-gesture and caused visible pops.
+                    // Keep one effect installed on API 31+; only its radius varies
+                    // continuously so changing depth cannot pop the graphics layer.
+                    val blur = (0.10f + (1f - motion.depth) * 8.dp.toPx())
+                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                        BlurEffect(blur, blur, TileMode.Decal) else null
                     shape = roundedCard
                     clip = true
                 },

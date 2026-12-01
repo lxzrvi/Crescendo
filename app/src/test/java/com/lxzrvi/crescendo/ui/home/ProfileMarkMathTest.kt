@@ -22,6 +22,15 @@ class ProfileMarkMathTest {
         assertEquals(78.567f, feedback.y, 0.01f)
     }
 
+    @Test fun fluidStretchDisappearsAtBothEndpoints() {
+        assertEquals(1f, profileMarkMotion(0f).stretchX, 0.0001f)
+        assertEquals(1f, profileMarkMotion(1f).stretchX, 0.0001f)
+        assertEquals(1f, profileMarkMotion(0f).stretchY, 0.0001f)
+        assertEquals(1f, profileMarkMotion(1f).stretchY, 0.0001f)
+        assertTrue(profileMarkMotion(0.5f).stretchX > 1f)
+        assertTrue(profileMarkMotion(0.5f).stretchY < 1f)
+    }
+
     @Test fun rotationAndOvershootStayAnchoredAndMirrorInRtl() {
         assertTrue(profileMarkMotion(0f).sine < profileMarkMotion(1f).sine)
         for (progress in listOf(0.25f, 0.6f, 1f, 1.08f)) for (lobe in ProfileLobe.entries) {

@@ -27,8 +27,8 @@ import dev.chrisbanes.haze.blur.hazeBlur
 internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean, strength: () -> Float) {
     val background = MaterialTheme.colorScheme.background
     val statusHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // The mask ends fully transparent 34dp below the status-bar inset.
-    val totalHeight = statusHeight + 34.dp
+    // Strongest at the top, fading gradually well below the status bar.
+    val totalHeight = statusHeight + 58.dp
     val statusFraction = (statusHeight / totalHeight).coerceIn(0.2f, 0.9f)
     val fadeMask = remember(statusFraction) {
         Brush.verticalGradient(
@@ -42,7 +42,7 @@ internal fun StatusBarBackdrop(input: HazeInput.Sources, liveBlur: Boolean, stre
     val style = remember(fadeMask, background) {
         HazeBlurStyle {
             blurEnabled(true)
-            blurRadius(24.dp)
+            blurRadius(32.dp)
             noiseFactor(0f)
             // Blur the sampled page itself. Devices without blur get a soft tint instead.
             backgroundColor(Color.Transparent)

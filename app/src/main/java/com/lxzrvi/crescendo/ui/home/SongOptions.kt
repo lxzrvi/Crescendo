@@ -8,7 +8,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,18 +45,13 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -73,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.Song
+import com.lxzrvi.crescendo.data.PlaybackRepeatMode
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -80,17 +75,26 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlin.math.roundToInt
 
-internal data class SongOptionsTarget(val song: Song, val bounds: Rect, val anchor: SongAnchor)
+/** Playback-only entries are supplied by the player's three-dot button. */
+internal data class PlayerMenuActions(
+    val shuffleEnabled: Boolean,
+    val repeatMode: PlaybackRepeatMode,
+    val onToggleShuffle: () -> Unit,
+    val onCycleRepeat: () -> Unit,
+)
 
-/** One shared layer captures only the selected item, never every visible row. */
-internal class SongOptionsController(val selectionLayer: GraphicsLayer) {
+internal data class SongOptionsTarget(
+    val song: Song, val bounds: Rect, val anchor: SongAnchor, val playerActions: PlayerMenuActions? = null,
+)
+
+internal class SongOptionsController {
     var target by mutableStateOf<SongOptionsTarget?>(null)
         private set
     var visible by mutableStateOf(false)
         private set
 
-    fun open(song: Song, anchor: SongAnchor) {
-        target = SongOptionsTarget(song, anchor.bounds, anchor)
+    fun open(song: Song, anchor: SongAnchor, playerActions: PlayerMenuActions? = null) {
+        target = SongOptionsTarget(song, anchor.bounds, anchor, playerActions)
         visible = true
     }
 
@@ -104,18 +108,8 @@ internal class SongAnchor {
     var bounds: Rect = Rect.Zero
 }
 
-@Composable
-internal fun Modifier.songAnchor(anchor: SongAnchor): Modifier {
-    val controller = LocalSongOptions.current
-    return onGloballyPositioned { anchor.bounds = it.boundsInRoot() }.drawWithContent {
-        if (controller?.visible == true && controller.target?.anchor === anchor) {
-            // Record before the parent blur is applied, then reuse the same
-            // display list above the dimmed backdrop. No bitmap readback.
-            controller.selectionLayer.record { this@drawWithContent.drawContent() }
-            drawLayer(controller.selectionLayer)
-        } else drawContent()
-    }
-}
+internal fun Modifier.songAnchor(anchor: SongAnchor): Modifier =
+    onGloballyPositioned { anchor.bounds = it.boundsInRoot() }
 
 @Composable
 internal fun SongOptionsHost(
@@ -143,9 +137,9 @@ internal fun SongOptionsHost(
     BackHandler(enabled = controller.visible) { controller.dismiss() }
     val song = target.song
     val foreground = if (darkSurface) Color.White else Color(0xFF17191F)
-    val tint = if (darkSurface) Color(0xFF20252E).copy(alpha = 0.40f)
-        else Color(0xFFF8F8FC).copy(alpha = 0.46f)
-    val fallback = if (darkSurface) Color(0xF2232830) else Color(0xF2F8F8FC)
+    val tint = if (darkSurface) Color(0xFF08090B).copy(alpha = 0.82f)
+        else Color.White.copy(alpha = 0.91f)
+    val fallback = if (darkSurface) Color(0xF508090B) else Color(0xFAFFFFFF)
     val style = remember(fallback) {
         HazeBlurStyle {
             blurEnabled(true)
@@ -173,7 +167,8 @@ internal fun SongOptionsHost(
                 anchorRight = bounds.right.roundToInt(), anchorBottom = bounds.bottom.roundToInt(),
                 windowWidth = constraints.maxWidth, windowHeight = constraints.maxHeight,
                 topInset = statusInset.roundToPx(), bottomInset = navInset.roundToPx(),
-                requestedWidth = 252.dp.roundToPx(), requestedHeight = 252.dp.roundToPx(),
+                requestedWidth = 252.dp.roundToPx(),
+                requestedHeight = (if (target.playerActions == null) 252.dp else 344.dp).roundToPx(),
                 gap = 6.dp.roundToPx(), margin = 8.dp.roundToPx(), minimumHeight = 110.dp.roundToPx(),
             )
         }
@@ -184,33 +179,34 @@ internal fun SongOptionsHost(
                 role = Role.Button) { controller.dismiss() }
             .semantics { contentDescription = "Dismiss song options" })
         if (bounds.width > 0f && bounds.height > 0f) {
-            // Concentric rounded rectangles give a soft halo even on Android 8,
-            // without clipping a wide selection to the host's layout constraints.
-            val glow = MaterialTheme.colorScheme.primary
-            val plate = if (darkSurface) Color(0xFF2A2F38).copy(alpha = 0.86f) else Color.White.copy(alpha = 0.88f)
-            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = progress.coerceIn(0f, 1f) }) {
-                val pad = 18.dp.toPx()
-                val corner = 16.dp.toPx()
-                val p = progress.coerceIn(0f, 1.08f)
-                withTransform({ scale(1f + 0.03f * p, 1f + 0.03f * p, bounds.center) }) {
-                    for (step in 8 downTo 1) {
-                        val spread = pad * step / 8f
-                        drawRoundRect(
-                            color = glow.copy(alpha = 0.04f * (1f - 0.5f * step / 8f)),
-                            topLeft = Offset(bounds.left - spread, bounds.top - spread),
-                            size = Size(bounds.width + 2f * spread, bounds.height + 2f * spread),
-                            cornerRadius = CornerRadius(corner + spread),
-                        )
-                    }
-                    drawRoundRect(plate, topLeft = Offset(bounds.left, bounds.top),
-                        size = Size(bounds.width, bounds.height), cornerRadius = CornerRadius(corner))
-                }
-            }
-            Canvas(Modifier.align(AbsoluteAlignment.TopLeft)
-                .absoluteOffset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
-                .size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
-                .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }) {
-                drawLayer(controller.selectionLayer)
+            // Show only floating metadata, without a separate plate or halo.
+            // The dimmed, blurred page supplies depth behind this selection.
+            val marginPx = with(density) { 8.dp.roundToPx() }
+            val previewWidthPx = minOf(with(density) { 240.dp.roundToPx() },
+                (constraints.maxWidth - 2 * marginPx).coerceAtLeast(1))
+            val previewHeightPx = with(density) { 66.dp.roundToPx() }
+            val previewX = (bounds.center.x - previewWidthPx / 2f).roundToInt()
+                .coerceIn(marginPx, (constraints.maxWidth - marginPx - previewWidthPx).coerceAtLeast(marginPx))
+            val desiredY = if (placement.above) maxOf(bounds.top, (placement.y + placement.height + marginPx).toFloat())
+                else minOf(bounds.bottom - previewHeightPx, (placement.y - marginPx - previewHeightPx).toFloat())
+            val minY = with(density) { statusInset.roundToPx() } + marginPx
+            val maxY = (constraints.maxHeight - with(density) { navInset.roundToPx() } - marginPx - previewHeightPx)
+                .coerceAtLeast(minY)
+            Column(Modifier.align(AbsoluteAlignment.TopLeft)
+                .absoluteOffset { IntOffset(previewX, desiredY.roundToInt().coerceIn(minY, maxY)) }
+                .width(with(density) { previewWidthPx.toDp() })
+                .graphicsLayer {
+                    alpha = progress.coerceIn(0f, 1f)
+                    val p = progress.coerceIn(0f, 1f)
+                    scaleX = 0.96f + 0.04f * p
+                    scaleY = 0.96f + 0.04f * p
+                }) {
+                Text(song.title, color = foreground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.artist, color = foreground.copy(alpha = 0.77f), fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(formatSongDuration(song.durationMs) ?: "Unknown duration",
+                    color = foreground.copy(alpha = 0.62f), fontSize = 12.sp, maxLines = 1)
             }
         }
         Column(
@@ -224,6 +220,7 @@ internal fun SongOptionsHost(
                     translationY = (if (placement.above) 6.dp.toPx() else -6.dp.toPx()) * (1f - p)
                     alpha = ((p - 0.05f) / 0.45f).coerceIn(0f, 1f)
                 }
+                .shadow(14.dp, RoundedCornerShape(22.dp), clip = false)
                 .clip(RoundedCornerShape(22.dp)).blockTouchThrough()
                 .then(if (liveBlur) Modifier.hazeBlur(input = input, style = style,
                     performanceMode = HazePerformanceMode.Balanced) else Modifier)
@@ -248,6 +245,16 @@ internal fun SongOptionsHost(
             Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(0.7.dp)
                 .background(foreground.copy(alpha = 0.18f)))
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                target.playerActions?.let { actions ->
+                    MenuOption(if (actions.shuffleEnabled) "Shuffle: on" else "Shuffle: off",
+                        R.drawable.ic_shuffle, foreground, controller.visible) {
+                        controller.dismiss(); actions.onToggleShuffle()
+                    }
+                    MenuOption("Repeat: ${actions.repeatMode.name.lowercase()}",
+                        R.drawable.ic_repeat, foreground, controller.visible) {
+                        controller.dismiss(); actions.onCycleRepeat()
+                    }
+                }
                 MenuOption("Add to playlist", R.drawable.ic_nav_playlist, foreground, controller.visible) {
                     controller.dismiss(); onAddToPlaylist(song)
                 }

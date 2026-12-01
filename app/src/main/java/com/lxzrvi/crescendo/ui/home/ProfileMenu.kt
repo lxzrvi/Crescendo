@@ -120,8 +120,8 @@ internal fun ProfileMenu(
     val animation = remember { Animatable(0f) }
     LaunchedEffect(expanded) {
         animation.animateTo(if (expanded) 1f else 0f,
-            if (expanded) spring(dampingRatio = 0.74f, stiffness = 300f)
-            else spring(dampingRatio = 1f, stiffness = 520f))
+            if (expanded) spring(dampingRatio = 0.66f, stiffness = 210f)
+            else spring(dampingRatio = 0.84f, stiffness = 310f))
     }
     val progress = animation.value.coerceIn(0f, 1.12f)
     val scrim = progress.coerceIn(0f, 1f)
@@ -266,8 +266,10 @@ private class ProfileMarkShape(private val source: AndroidPath, private val prog
         val matrix = Matrix().apply {
             // The original mark's top lobe is (0, -300); keep it fixed on the avatar.
             setValues(floatArrayOf(
-                mirror * scale * c, -mirror * scale * s, anchorX - mirror * scale * 300f * s,
-                scale * s, scale * c, anchorY + scale * 300f * c,
+                mirror * scale * c * motion.stretchX, -mirror * scale * s * motion.stretchX,
+                anchorX - mirror * scale * 300f * s * motion.stretchX,
+                scale * s * motion.stretchY, scale * c * motion.stretchY,
+                anchorY + scale * 300f * c * motion.stretchY,
                 0f, 0f, 1f,
             ))
         }
