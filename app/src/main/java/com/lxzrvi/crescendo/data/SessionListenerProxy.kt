@@ -12,7 +12,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
-import androidx.media3.common.video.VideoSize
+import androidx.media3.common.VideoSize
 
 /**
  * Java default listener methods cannot be safely forwarded with Kotlin `by`

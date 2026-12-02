@@ -244,6 +244,9 @@ internal fun HomeMusicPage(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // Capture BoxWithConstraints values before entering LazyColumn's
+        // different layout scope, where its implicit receiver is hidden.
+        val heroCoverSize = (maxWidth * 0.54f).coerceIn(148.dp, 242.dp)
         val allRows = remember(sortedSongs, columnCount) { allSongsRows(sortedSongs, columnCount) }
         val shownRows = remember(allRows, showAll) { visibleAllSongsRows(allRows, showAll) }
         val cardWidth = ((maxWidth - ContentSidePadding * 2 - 6.dp * (columnCount - 1)) / columnCount)
@@ -263,7 +266,7 @@ internal fun HomeMusicPage(
                     song = featured,
                     songs = topSongs,
                     carouselPosition = carouselPosition,
-                    coverSize = (maxWidth * 0.54f).coerceIn(148.dp, 242.dp),
+                    coverSize = heroCoverSize,
                     artwork = artwork,
                     currentSong = currentSong,
                     isPlaying = isPlaying,

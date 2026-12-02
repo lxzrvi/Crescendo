@@ -95,7 +95,12 @@ private suspend fun discoverUnindexedAudio(context: Context): List<String> {
             )?.use { rows ->
                 val column = rows.getColumnIndex(MediaStore.MediaColumns.DATA)
                 if (column < 0) return@use null
-                buildSet { while (rows.moveToNext()) rows.getString(column)?.let(::add) }
+                buildSet<String> {
+                    while (rows.moveToNext()) {
+                        val path = rows.getString(column)
+                        if (path != null) add(path)
+                    }
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
