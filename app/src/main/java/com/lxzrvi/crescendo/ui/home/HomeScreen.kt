@@ -612,42 +612,44 @@ private fun HomeScreenContent(
                             }
                         }
                     }
-                    StatusBarBackdrop(input = pageInput, liveBlur = appearance.liveBlur, strength = { statusStrength.value })
-                    CrescendoTopBar(
-                        profileName = profileName, profilePhotoVersion = profilePhotoVersion,
-                        profileExpanded = showProfile, searching = destination == Destination.Search, query = query,
-                        onQueryChange = { query = it.take(120) },
-                        onProfileClick = {
-                            if (imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
-                            showProfile = !showProfile
-                        },
-                        onOpenSearch = ::openSearch, onCloseSearch = ::closeSearch,
-                        onSearchDone = { keyboard?.hide(); focusManager.clearFocus(force = true) },
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = statusInset),
-                    )
-                    AnimatedVisibility(
-                        visible = destination != Destination.Search,
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = statusInset + 64.dp),
-                    ) {
-                        SmoothSwipeTabRow(pagerState = mainPagerState, onTabSelected = ::selectTab)
-                    }
-                    MiniPlayerDock(
-                        searching = destination == Destination.Search, imeVisible = imeVisible,
-                        miniSong = currentSong, miniPreviousSong = playback.peekPrevious(sessionSongs),
-                        miniNextSong = playback.peekNext(sessionSongs), artwork = artwork,
-                        miniPlaying = playback.isPlaying, miniLoading = playback.isLoading,
-                        miniError = playback.errorMessage, miniProgress = progress,
-                        miniCollapsed = miniCollapsed, miniSheetProgress = sheetProgress,
-                        sheetTravelPx = sheetHeightPx, onMiniToggle = playback::toggle,
-                        onMiniPrevious = { playback.previous(sessionSongs) },
-                        onMiniNext = { playback.next(sessionSongs) },
-                        onMiniOpen = { preparePlayerOpen(); settleSheet(true) },
-                        onMiniSheetDragStart = { preparePlayerOpen(); beginSheetDrag() },
-                        onMiniSheetDrag = ::dragSheetFromMini,
-                        onMiniSheetDragEnd = { commit -> settleSheet(commit) },
-                        pageBackdrop = pageBackdrop, pageInput = pageInput, liveBlur = appearance.liveBlur,
-                    )
-            }
+                }
+                // Keep sampling surfaces outside their source. Haze rejects an effect
+                // that tries to consume the hazeSource enclosing that same effect.
+                StatusBarBackdrop(input = pageInput, liveBlur = appearance.liveBlur, strength = { statusStrength.value })
+                CrescendoTopBar(
+                    profileName = profileName, profilePhotoVersion = profilePhotoVersion,
+                    profileExpanded = showProfile, searching = destination == Destination.Search, query = query,
+                    onQueryChange = { query = it.take(120) },
+                    onProfileClick = {
+                        if (imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
+                        showProfile = !showProfile
+                    },
+                    onOpenSearch = ::openSearch, onCloseSearch = ::closeSearch,
+                    onSearchDone = { keyboard?.hide(); focusManager.clearFocus(force = true) },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = statusInset),
+                )
+                AnimatedVisibility(
+                    visible = destination != Destination.Search,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = statusInset + 64.dp),
+                ) {
+                    SmoothSwipeTabRow(pagerState = mainPagerState, onTabSelected = ::selectTab)
+                }
+                MiniPlayerDock(
+                    searching = destination == Destination.Search, imeVisible = imeVisible,
+                    miniSong = currentSong, miniPreviousSong = playback.peekPrevious(sessionSongs),
+                    miniNextSong = playback.peekNext(sessionSongs), artwork = artwork,
+                    miniPlaying = playback.isPlaying, miniLoading = playback.isLoading,
+                    miniError = playback.errorMessage, miniProgress = progress,
+                    miniCollapsed = miniCollapsed, miniSheetProgress = sheetProgress,
+                    sheetTravelPx = sheetHeightPx, onMiniToggle = playback::toggle,
+                    onMiniPrevious = { playback.previous(sessionSongs) },
+                    onMiniNext = { playback.next(sessionSongs) },
+                    onMiniOpen = { preparePlayerOpen(); settleSheet(true) },
+                    onMiniSheetDragStart = { preparePlayerOpen(); beginSheetDrag() },
+                    onMiniSheetDrag = ::dragSheetFromMini,
+                    onMiniSheetDragEnd = { commit -> settleSheet(commit) },
+                    pageBackdrop = pageBackdrop, pageInput = pageInput, liveBlur = appearance.liveBlur,
+                )
             Box(Modifier.fillMaxSize().then(if (playerSurfaceVisible || songOptions.visible)
                 Modifier.clearAndSetSemantics { } else Modifier)) {
                 ProfileMenu(
