@@ -11,15 +11,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -90,7 +87,6 @@ internal fun PlaylistsPage(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val songs = (library as? MusicLibraryState.Ready)?.songs.orEmpty()
     val byId = remember(songs) { songs.associateBy { it.id } }
     val selected = controller.playlists.firstOrNull { it.id == selectedId }
@@ -104,7 +100,7 @@ internal fun PlaylistsPage(
         state = if (selected == null) overviewState else detailState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = ContentSidePadding, end = ContentSidePadding,
-            top = statusInset + 24.dp, bottom = bottomPadding),
+            top = 18.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (selected == null) {

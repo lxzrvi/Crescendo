@@ -1,7 +1,6 @@
 package com.lxzrvi.crescendo.ui.home
 
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Path as AndroidPath
 import android.net.Uri
@@ -11,7 +10,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,7 +37,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,10 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -63,7 +58,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -77,11 +71,9 @@ import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-/** Four moving glass nodes around the profile anchor; no extra decorative background shape. */
+/** Three source-backed glass actions bloom from the rounded profile pill. */
 @Composable
 internal fun ProfileMenu(
     profileName: String,
@@ -91,6 +83,7 @@ internal fun ProfileMenu(
     pageInput: HazeInput.Sources,
     liveBlur: Boolean,
     onSettings: () -> Unit,
+    onPhotoVersionChange: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -103,14 +96,12 @@ internal fun ProfileMenu(
     var editing by rememberSaveable { mutableStateOf(false) }
     var draftName by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    val photo by produceState<Bitmap?>(null, photoVersion) {
-        value = if (photoVersion > 0L) withContext(Dispatchers.IO) { store.load(maxSide = 256) } else null
-    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             if (store.importPhoto(uri)) {
                 photoVersion = System.currentTimeMillis().coerceAtLeast(1L)
                 prefs.edit().putLong("photo_version", photoVersion).apply()
+                onPhotoVersionChange(photoVersion)
             } else error = "Couldn't use that photo. Please choose another image."
         }
     }
@@ -159,7 +150,9 @@ internal fun ProfileMenu(
                     .semantics { contentDescription = "Close profile menu" },
             )
         }
-        Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 10.dp).size(150.dp)) {
+        // The profile trigger is the rounded header pill; this origin stays under
+        // its center while the menu's glass mark opens around it.
+        if (visible) Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 108.dp).size(150.dp)) {
             // One changing contour clips a live, source-backed Haze blur rather
             // than scaling a static logo or drawing a separate shape behind it.
             Box(Modifier.fillMaxSize().clip(shape)
@@ -189,26 +182,6 @@ internal fun ProfileMenu(
                     error = "No browser is available. Visit github.com/lxzrvi/Crescendo/issues to share feedback."
                 }
             }
-            Box(Modifier.align(Alignment.TopEnd).size(68.dp), contentAlignment = Alignment.Center) {
-                val bubbleSize = (48f + 2f * progress.coerceIn(0f, 1f)).dp
-                Box(
-                    Modifier.size(bubbleSize).clip(CircleShape)
-                        .clickable(role = Role.Button) { onExpandedChange(!expanded) }
-                        .semantics {
-                            contentDescription = "Profile, $profileName"
-                            stateDescription = if (expanded) "Menu open" else "Menu closed"
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (photo != null) {
-                        Image(bitmap = photo!!.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(bubbleSize - 4.dp).clip(CircleShape))
-                    } else {
-                        Icon(painterResource(R.drawable.ic_profile_filled), contentDescription = null,
-                            tint = if (dark) Color.White else Color.Black, modifier = Modifier.size(28.dp))
-                    }
-                }
-            }
         }
     }
 
@@ -234,6 +207,7 @@ internal fun ProfileMenu(
                         store.remove()
                         photoVersion = 0L
                         prefs.edit().remove("photo_version").apply()
+                        onPhotoVersionChange(photoVersion)
                     }) { Text("Remove photo") }
                 }
             }

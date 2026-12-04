@@ -28,14 +28,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -83,7 +80,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -98,7 +94,6 @@ import com.lxzrvi.crescendo.data.ArtworkEdgePalette
 import com.lxzrvi.crescendo.data.Song
 import com.lxzrvi.crescendo.ui.theme.styledCorner
 import com.lxzrvi.crescendo.ui.theme.AppText
-import com.lxzrvi.crescendo.ui.theme.BorelFamily
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeSourceSelection
@@ -113,7 +108,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -150,7 +144,6 @@ internal fun HomeHero(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // Exactly the size requested by HeroCylinder/SongArtwork, not a guessed 300dp.
     val heroPixels = with(LocalDensity.current) { coverSize.roundToPx() }
     var cover by remember { mutableStateOf<HeroCover?>(null) }
@@ -245,7 +238,7 @@ internal fun HomeHero(
         // Leave a small breathing space at the right of the featured cover.
         val textWidth = (maxWidth - coverSize - ContentSidePadding * 2 - 12.dp).coerceAtLeast(100.dp)
         val playWidth = (textWidth - 50.dp).coerceIn(68.dp, 112.dp)
-        val heroHeight = status + maxOf(350.dp, coverSize + 158.dp)
+        val heroHeight = maxOf(326.dp, coverSize + 116.dp)
         Box(Modifier.fillMaxWidth()) {
             // The single source captures the blurred color field and the six real
             // covers, but never the buttons that sample it.
@@ -259,7 +252,7 @@ internal fun HomeHero(
                 val coverPx = with(density) { coverSize.toPx() }.coerceAtLeast(1f)
                 Box(
                     Modifier.align(Alignment.TopEnd)
-                        .padding(top = status + 112.dp, end = 8.dp)
+                        .padding(top = 50.dp, end = 8.dp)
                         .size(coverSize)
                         .songAnchor(coverAnchor)
                         .combinedClickable(
@@ -298,14 +291,9 @@ internal fun HomeHero(
             }
             Column(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(heroHeight)) {
-                    HeroWordmark(
-                        color = titleColor,
-                        modifier = Modifier.align(Alignment.TopStart)
-                            .padding(start = ContentSidePadding, top = status + 6.dp, end = 58.dp),
-                    )
                     Column(
                         Modifier.align(Alignment.TopStart)
-                            .padding(start = ContentSidePadding, top = status + 57.dp, end = 58.dp),
+                            .padding(start = ContentSidePadding, top = 0.dp, end = 58.dp),
                     ) {
                         Text("${greeting.first}, $profileName", color = colors.onBackground,
                             fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold,
@@ -315,7 +303,7 @@ internal fun HomeHero(
                     }
                     Box(
                         Modifier.align(Alignment.TopStart)
-                            .padding(start = ContentSidePadding + 8.dp, top = status + 139.dp)
+                            .padding(start = ContentSidePadding + 8.dp, top = 78.dp)
                             .width(textWidth).height(126.dp),
                     ) {
                         AnimatedContent(
@@ -353,7 +341,7 @@ internal fun HomeHero(
                             // Keep the short track centered under the actual artwork,
                             // while retaining a much taller finger target.
                             modifier = Modifier.align(Alignment.TopEnd)
-                                .padding(top = status + 116.dp + coverSize,
+                                .padding(top = 56.dp + coverSize,
                                     end = 8.dp + coverSize * 0.20f)
                                 .width(coverSize * 0.60f).height(30.dp),
                         )
@@ -361,7 +349,7 @@ internal fun HomeHero(
                     if (displayedSong != null) {
                         Row(
                             Modifier.align(Alignment.TopStart)
-                                .padding(start = ContentSidePadding + 8.dp, top = status + 274.dp),
+                                .padding(start = ContentSidePadding + 8.dp, top = 230.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -517,15 +505,6 @@ private fun HeroProgressPill(
             }
         }
     }
-}
-
-@Composable
-private fun HeroWordmark(color: State<Color>, modifier: Modifier = Modifier) {
-    Text(
-        "Crescendo", fontFamily = BorelFamily, fontStyle = FontStyle.Normal,
-        color = color.value, fontSize = 27.sp, lineHeight = 39.sp,
-        maxLines = 1, modifier = modifier,
-    )
 }
 
 /** Blurred live pixels with a subtle tint: no lens, refraction, specular effect or border. */

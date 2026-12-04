@@ -25,15 +25,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -106,7 +103,6 @@ internal fun LibraryCollectionsPage(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val songs = (library as? MusicLibraryState.Ready)?.songs.orEmpty()
     val counts = remember(songs, playCounts, recentTimes, liked) {
         mapOf(
@@ -143,7 +139,7 @@ internal fun LibraryCollectionsPage(
                     state = overviewState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = ContentSidePadding + 6.dp, end = ContentSidePadding + 6.dp,
-                        top = statusInset + 22.dp, bottom = bottomPadding),
+                        top = 18.dp, bottom = bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "library-heading") {
@@ -221,7 +217,7 @@ internal fun LibraryCollectionsPage(
                         state = detailState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = ContentSidePadding, end = ContentSidePadding,
-                            top = statusInset + 16.dp, bottom = bottomPadding),
+                            top = 14.dp, bottom = bottomPadding),
                     ) {
                         item(key = "collection-header") {
                             CollectionTile(
