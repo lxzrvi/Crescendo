@@ -434,7 +434,7 @@ private fun HomeScreenContent(
         showProfile = false
         previousTab = tab
         destination = tab
-        sheetScope.launch { tabPagerState.animateScrollToPage(index) }
+        sheetScope.launch { mainPagerState.animateScrollToPage(index) }
     }
     fun openSearch() {
         if (destination == Destination.Search) return
