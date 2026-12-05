@@ -11,10 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,11 +20,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -37,10 +34,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,7 +48,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -66,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,8 +70,6 @@ import com.lxzrvi.crescendo.ui.theme.BorelFamily
 import com.lxzrvi.crescendo.ui.theme.SfProFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
@@ -93,9 +86,10 @@ internal data class TopBarSlotWidths(val brand: Float, val profile: Float, val g
 internal fun topBarSlotWidths(rowWidth: Float, expansion: Float): TopBarSlotWidths {
     val available = rowWidth.coerceAtLeast(48f)
     val progress = expansion.coerceIn(0f, 1f)
-    val collapsedSearch = minOf(64f, available)
+    val collapsedSearch = minOf(48f, available)
     val maxGap = minOf(8f, (available - collapsedSearch).coerceAtLeast(0f))
-    val maxProfile = (available - collapsedSearch - maxGap - 72f).coerceAtLeast(0f).coerceAtMost(122f)
+    val brandReserve = minOf(72f, (available - collapsedSearch - maxGap).coerceAtLeast(0f))
+    val maxProfile = minOf(48f, (available - collapsedSearch - maxGap - brandReserve).coerceAtLeast(0f))
     val profile = maxProfile * (1f - progress)
     val gap = maxGap * (1f - progress)
     val search = collapsedSearch + (available - collapsedSearch) * progress
@@ -103,7 +97,7 @@ internal fun topBarSlotWidths(rowWidth: Float, expansion: Float): TopBarSlotWidt
     return TopBarSlotWidths(brand, profile, gap, search)
 }
 
-/** Crescendo wordmark, profile pill, and a right-anchored expanding search field. */
+/** Crescendo wordmark, circular profile button, and a right-anchored expanding search field. */
 @Composable
 internal fun CrescendoTopBar(
     profileName: String,
@@ -148,8 +142,8 @@ internal fun CrescendoTopBar(
         val searchWidth = slots.search.dp
         val profileGap = slots.gap.dp
         val foreground = colors.onBackground
-        val surface = if (isLightTheme) Color.White.copy(alpha = 0.66f)
-            else colors.surfaceContainerHigh.copy(alpha = 0.72f)
+        val surface = if (isLightTheme) Color.White.copy(alpha = 0.30f)
+            else colors.surfaceContainerHigh.copy(alpha = 0.38f)
         val outline = foreground.copy(alpha = if (isLightTheme) 0.11f else 0.16f)
         val capsule = RoundedCornerShape(50)
 
@@ -180,20 +174,20 @@ internal fun CrescendoTopBar(
                 contentAlignment = Alignment.Center,
             ) {
                 if (profileWidth > 0.dp) {
-                    ProfileHeaderPill(
+                    ProfileHeaderCircle(
                         profileName = profileName,
                         photoVersion = profilePhotoVersion,
                         expanded = profileExpanded,
                         surface = surface,
                         outline = outline,
                         onClick = onProfileClick,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - morph },
+                        modifier = Modifier.requiredSize(48.dp).graphicsLayer { alpha = 1f - morph },
                     )
                 }
             }
             Spacer(Modifier.width(profileGap))
             Box(
-                modifier = Modifier.width(searchWidth).height(64.dp)
+                modifier = Modifier.width(searchWidth).height(48.dp)
                     .clip(capsule)
                     .background(surface)
                     .border(0.8.dp, outline, capsule),
@@ -241,7 +235,7 @@ internal fun CrescendoTopBar(
 }
 
 @Composable
-private fun ProfileHeaderPill(
+private fun ProfileHeaderCircle(
     profileName: String,
     photoVersion: Long,
     expanded: Boolean,
@@ -256,44 +250,30 @@ private fun ProfileHeaderPill(
     val photo by produceState<Bitmap?>(null, photoVersion, store) {
         value = if (photoVersion > 0L) withContext(Dispatchers.IO) { store.load(maxSide = 96) } else null
     }
-    val capsule = RoundedCornerShape(50)
-    Row(
-        modifier = modifier.clip(capsule).background(surface).border(0.8.dp, outline, capsule)
+    Box(
+        modifier = modifier.clip(CircleShape).background(surface).border(0.8.dp, outline, CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
-                contentDescription = "Profile, $profileName"
+                contentDescription = "Profile, ${profileName.ifBlank { "Listener" }}"
                 this.selected = expanded
-            }
-            .padding(horizontal = 9.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+            },
+        contentAlignment = Alignment.Center,
     ) {
         if (photo != null) {
             Image(
                 bitmap = photo!!.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)),
+                modifier = Modifier.fillMaxSize().padding(2.dp).clip(CircleShape),
             )
         } else {
             Icon(
                 painter = painterResource(R.drawable.ic_profile_filled),
                 contentDescription = null,
                 tint = colors.onSurface,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
-        Spacer(Modifier.width(7.dp))
-        Text(
-            text = profileName.ifBlank { "Listener" },
-            color = colors.onSurface,
-            fontFamily = SfProFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
     }
 }
 
@@ -360,7 +340,7 @@ private fun TopSearchInput(
     }
 }
 
-/** Pager-driven tab strip: selection follows fractional swipe progress, not only settled pages. */
+/** Fixed tab cells stay put while the pager's selection highlight follows its swipe. */
 @Composable
 internal fun SmoothSwipeTabRow(
     pagerState: PagerState,
@@ -369,66 +349,61 @@ internal fun SmoothSwipeTabRow(
 ) {
     val tabs = appTabDestinations
     if (tabs.isEmpty()) return
-    val tabListState = rememberLazyListState()
-    val tabWidthsPx = remember { mutableStateMapOf<Int, Int>() }
     val liveProgress by remember(pagerState, tabs.size) {
         androidx.compose.runtime.derivedStateOf {
             (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                .coerceIn(0f, (tabs.lastIndex).toFloat())
+                .coerceIn(0f, tabs.lastIndex.toFloat())
         }
     }
-    LaunchedEffect(pagerState, tabs.size) {
-        snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction }
-            .distinctUntilChanged()
-            .collect { rawProgress ->
-                val progress = rawProgress.coerceIn(0f, tabs.lastIndex.toFloat())
-                val index = progress.toInt().coerceIn(0, tabs.lastIndex)
-                val fraction = progress - index
-                val widthPx = tabWidthsPx[index] ?: 0
-                tabListState.scrollToItem(index, (fraction * widthPx).toInt().coerceAtLeast(0))
-            }
-    }
     val colors = MaterialTheme.colorScheme
-    LazyRow(
-        state = tabListState,
-        userScrollEnabled = false,
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
-        contentPadding = PaddingValues(start = 22.dp, end = 150.dp),
+    Row(
+        modifier = modifier.fillMaxWidth().height(46.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth().height(46.dp),
     ) {
-        itemsIndexed(tabs, key = { index, tab -> "${tab.name}-$index" }) { index, tab ->
+        tabs.forEachIndexed { index, tab ->
             val distance = abs(index - liveProgress)
             val focus = 1f - distance.coerceIn(0f, 1f)
-            val alpha = 0.50f + 0.50f * focus
-            val scale = 0.94f + 0.06f * focus
-            val focused = distance < 0.5f
-            Text(
-                text = tab.label,
-                color = if (focused) colors.primary else colors.onBackground.copy(alpha = alpha),
-                fontFamily = SfProFamily,
-                fontSize = 22.sp,
-                fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier
-                    .onGloballyPositioned { tabWidthsPx[index] = it.size.width }
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        this.alpha = alpha
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                    }
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                    ) { onTabSelected(tab) }
-                    .semantics {
-                        contentDescription = tab.label
-                        selected = focused
-                    },
-            )
+            val highlighted = focus > 0.5f
+            val labelAlpha = 0.60f + 0.40f * focus
+            Box(
+                modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(38.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.primary.copy(alpha = 0.12f * focus))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                            onClick = { onTabSelected(tab) },
+                        )
+                        .semantics {
+                            contentDescription = tab.label
+                            selected = index == pagerState.currentPage
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tab.label,
+                        color = if (highlighted) colors.primary else colors.onBackground.copy(alpha = labelAlpha),
+                        fontFamily = SfProFamily,
+                        fontSize = 18.sp,
+                        fontWeight = if (highlighted) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 5.dp).graphicsLayer {
+                            val scale = 0.97f + 0.03f * focus
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = labelAlpha
+                        },
+                    )
+                }
+            }
         }
     }
 }

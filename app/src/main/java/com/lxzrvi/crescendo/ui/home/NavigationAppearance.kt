@@ -257,10 +257,10 @@ internal fun NavigationBlurSettings(
             SleepTimerSetting(sleepDeadlineMs, onSleepTimer)
         }
         Spacer(Modifier.height(6.dp))
-        SettingsHeader("Your background")
+        SettingsHeader("Home background")
         GlassSettingsGroup(source, dark) {
             Text("Background photo", color = colors.onBackground, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-            Text("Saved privately on this device", color = colors.onBackground.copy(alpha = 0.6f), fontSize = 12.sp)
+            Text("Shown on Home · saved privately on this device", color = colors.onBackground.copy(alpha = 0.6f), fontSize = 12.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !importing, onClick = {
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

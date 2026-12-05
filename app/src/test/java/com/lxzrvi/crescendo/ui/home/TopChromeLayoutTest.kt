@@ -8,7 +8,8 @@ class TopChromeLayoutTest {
     @Test fun searchExpandsFromTheRightAndTheProfileYieldsSpace() {
         val collapsed = topBarSlotWidths(rowWidth = 336f, expansion = 0f)
         val expanded = topBarSlotWidths(rowWidth = 336f, expansion = 1f)
-        assertEquals(64f, collapsed.search, 0.001f)
+        assertEquals(48f, collapsed.search, 0.001f)
+        assertEquals(48f, collapsed.profile, 0.001f)
         assertTrue(collapsed.brand > 0f)
         assertTrue(collapsed.profile > 0f)
         assertEquals(336f, expanded.search, 0.001f)

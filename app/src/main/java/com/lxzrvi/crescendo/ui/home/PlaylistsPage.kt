@@ -83,6 +83,7 @@ internal fun PlaylistsPage(
     onPlay: (List<Song>, Song) -> Unit,
     overviewState: LazyListState,
     detailState: LazyListState,
+    contentTopInset: Dp,
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -100,7 +101,7 @@ internal fun PlaylistsPage(
         state = if (selected == null) overviewState else detailState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = ContentSidePadding, end = ContentSidePadding,
-            top = 18.dp, bottom = bottomPadding),
+            top = contentTopInset + 18.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (selected == null) {

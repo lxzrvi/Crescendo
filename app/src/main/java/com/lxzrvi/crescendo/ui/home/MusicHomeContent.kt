@@ -126,11 +126,11 @@ internal fun HomeMusicPage(
     onAllSongsMenuChange: (AllSongsMenu?) -> Unit,
     onSongClick: (Song) -> Unit,
     onShuffle: () -> Unit,
-    onVerticalScroll: (Float) -> Unit,
     refreshing: Boolean,
     onRefresh: () -> Unit,
     listState: LazyListState,
     quickState: PagerState,
+    contentTopInset: Dp,
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -173,15 +173,11 @@ internal fun HomeMusicPage(
     val topSongs = featuredSongs
     val topIds = remember(topSongs) { topSongs.map { it.id } }
     val carousel = remember(topIds, scope) { HeroCarouselState(scope) }
-    val latestVerticalScroll by rememberUpdatedState(onVerticalScroll)
     val latestCarousel by rememberUpdatedState(carousel)
     val scrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (consumed.y != 0f) {
-                    latestVerticalScroll(consumed.y)
-                    latestCarousel.boostFromScroll(consumed.y)
-                }
+                if (consumed.y != 0f) latestCarousel.boostFromScroll(consumed.y)
                 return Offset.Zero
             }
         }
@@ -255,7 +251,7 @@ internal fun HomeMusicPage(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(scrollConnection),
-            contentPadding = PaddingValues(bottom = bottomPadding),
+            contentPadding = PaddingValues(top = contentTopInset, bottom = bottomPadding),
         ) {
             item(key = "home-hero") {
                 HomeHero(
@@ -656,6 +652,7 @@ internal fun MusicListPage(
     onProfileNameChange: (String) -> Unit,
     settingsBackdrop: PrismalBackdrop,
     listState: LazyListState,
+    contentTopInset: Dp,
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -675,7 +672,7 @@ internal fun MusicListPage(
         contentPadding = PaddingValues(
             start = ContentSidePadding,
             end = ContentSidePadding,
-            top = 18.dp,
+            top = contentTopInset + 18.dp,
             bottom = bottomPadding,
         ),
         verticalArrangement = Arrangement.spacedBy(5.dp),

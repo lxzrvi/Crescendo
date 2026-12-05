@@ -35,7 +35,6 @@ internal fun MiniPlayerDock(
     miniLoading: Boolean,
     miniError: String?,
     miniProgress: State<Float>,
-    miniCollapsed: Boolean,
     miniSheetProgress: Float,
     sheetTravelPx: Int,
     onMiniToggle: () -> Unit,
@@ -49,7 +48,7 @@ internal fun MiniPlayerDock(
     pageInput: HazeInput.Sources,
     liveBlur: Boolean,
 ) {
-    val compactTarget = miniSong != null && (miniCollapsed || searching)
+    val compactTarget = miniSong != null && searching
     val compact by animateFloatAsState(
         targetValue = if (compactTarget) 1f else 0f,
         animationSpec = tween(360, easing = FastOutSlowInEasing),

@@ -314,8 +314,10 @@ internal fun MiniPlayer(
                 // Sideways swipes never move or stretch the glass container.
                 // Crossfade it against the same progress that opens the full sheet.
                 val opening = sheetProgress.coerceIn(0f, 1f)
-                scaleX = 1f - 0.025f * opening
-                scaleY = 1f - 0.025f * opening
+                val lift = minOf(sheetTravelPx.coerceAtLeast(1) * 0.14f, with(density) { 112.dp.toPx() })
+                translationY = -lift * opening
+                scaleX = 1f - 0.018f * opening
+                scaleY = 1f - 0.035f * opening
                 alpha = (1f - opening * 1.35f).coerceIn(0f, 1f)
             }.blockTouchThrough().then(glass)
             .clickable(role = Role.Button, onClick = onOpen)

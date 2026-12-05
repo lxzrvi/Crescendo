@@ -1,30 +1,35 @@
 package com.lxzrvi.crescendo.ui.home
 
 import android.content.Intent
-import android.graphics.Matrix
-import android.graphics.Path as AndroidPath
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -33,7 +38,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,51 +48,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.PathParser
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazePerformanceMode
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
 import kotlinx.coroutines.launch
 
-/** Three source-backed glass actions bloom from the rounded profile pill. */
+/** A compact, text-labelled profile options card anchored below the avatar. */
 @Composable
 internal fun ProfileMenu(
     profileName: String,
     onNameChange: (String) -> Unit,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
-    pageInput: HazeInput.Sources,
-    liveBlur: Boolean,
     onSettings: () -> Unit,
     onPhotoVersionChange: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { context.getSharedPreferences("profile", android.content.Context.MODE_PRIVATE) }
     val store = remember(context) { BackgroundPhotoStore(context, "crescendo_profile_photo") }
@@ -105,81 +92,67 @@ internal fun ProfileMenu(
             } else error = "Couldn't use that photo. Please choose another image."
         }
     }
-
-    // One spring drives the silhouette, avatar, staged icons and scrim.
-    // A critically damped close avoids bouncing the mark after dismissal.
-    val animation = remember { Animatable(0f) }
-    LaunchedEffect(expanded) {
-        animation.animateTo(if (expanded) 1f else 0f,
-            if (expanded) spring(dampingRatio = 0.66f, stiffness = 210f)
-            else spring(dampingRatio = 0.84f, stiffness = 310f))
-    }
-    val progress = animation.value.coerceIn(0f, 1.12f)
-    val scrim = progress.coerceIn(0f, 1f)
-    val visible = expanded || progress > 0.001f
     BackHandler(enabled = expanded) { onExpandedChange(false) }
 
-    val tint = if (dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.28f)
-    val fallback = if (dark) Color(0xFF222832).copy(alpha = 0.90f) else Color(0xFFF4F5F9).copy(alpha = 0.94f)
-    val style = remember(fallback) {
-        HazeBlurStyle {
-            blurEnabled(true)
-            blurRadius(26.dp)
-            backgroundColor(Color.Transparent)
-            noiseFactor(0f)
-            colorEffects(emptyList())
-            // Real blur requires API 31+. Haze supplies a tint on older devices.
-            fallbackColorEffect(HazeColorEffect.tint(fallback))
-        }
-    }
-    val sheen = remember(dark) { Brush.verticalGradient(listOf(
-        Color.White.copy(alpha = if (dark) 0.15f else 0.18f), Color.Transparent,
-        Color.Black.copy(alpha = if (dark) 0.10f else 0.04f),
-    )) }
-    val sourcePath = remember(context) {
-        PathParser.createPathFromPathData(context.getString(R.string.launcher_mark_path)) ?: AndroidPath()
-    }
-    val shape = remember(sourcePath, progress) { ProfileMarkShape(sourcePath, progress) }
+    val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val foreground = colors.onSurface
+    val surface = if (dark) Color(0xFF202126).copy(alpha = 0.98f)
+        else Color(0xFFFAFAFC).copy(alpha = 0.98f)
+    val outline = foreground.copy(alpha = if (dark) 0.12f else 0.10f)
+    val shape = RoundedCornerShape(18.dp)
 
     Box(Modifier.fillMaxSize()) {
-        if (visible) {
+        if (expanded) {
             Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.36f * scrim))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
-                        role = Role.Button) { onExpandedChange(false) }
+                Modifier.fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = { onExpandedChange(false) },
+                    )
                     .semantics { contentDescription = "Close profile menu" },
             )
         }
-        // The profile trigger is the rounded header pill; this origin stays under
-        // its center while the menu's glass mark opens around it.
-        if (visible) Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 108.dp).size(150.dp)) {
-            // One changing contour clips a live, source-backed Haze blur rather
-            // than scaling a static logo or drawing a separate shape behind it.
-            Box(Modifier.fillMaxSize().clip(shape)
-                .then(if (liveBlur) Modifier.hazeBlur(input = pageInput, style = style,
-                    performanceMode = HazePerformanceMode.Balanced) else Modifier)
-                .background(if (liveBlur) tint else fallback).background(sheen))
-            val editOffset = profileLobeOffset(progress, ProfileLobe.Edit, rtl)
-            val settingsOffset = profileLobeOffset(progress, ProfileLobe.Settings, rtl)
-            val feedbackOffset = profileLobeOffset(progress, ProfileLobe.Feedback, rtl)
-            ProfileAction("Edit profile", R.drawable.ic_edit_profile, progress, stageReveal(progress, 0.30f),
-                editOffset.x, editOffset.y, expanded) {
-                draftName = profileName
-                onExpandedChange(false)
-                editing = true
-            }
-            ProfileAction("Settings", R.drawable.ic_nav_settings, progress, stageReveal(progress, 0.40f),
-                settingsOffset.x, settingsOffset.y, expanded) {
-                onExpandedChange(false)
-                onSettings()
-            }
-            ProfileAction("Feedback", R.drawable.ic_feedback, progress, stageReveal(progress, 0.50f),
-                feedbackOffset.x, feedbackOffset.y, expanded) {
-                onExpandedChange(false)
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/lxzrvi/Crescendo/issues/new")))
-                } catch (_: Exception) {
-                    error = "No browser is available. Visit github.com/lxzrvi/Crescendo/issues to share feedback."
+        AnimatedVisibility(
+            visible = expanded,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = statusInset + 58.dp, end = 68.dp),
+            enter = fadeIn(tween(150)) + scaleIn(
+                initialScale = 0.96f,
+                transformOrigin = TransformOrigin(1f, 0f),
+                animationSpec = tween(170),
+            ),
+            exit = fadeOut(tween(120)) + scaleOut(
+                targetScale = 0.96f,
+                transformOrigin = TransformOrigin(1f, 0f),
+                animationSpec = tween(120),
+            ),
+        ) {
+            Column(
+                Modifier.width(224.dp)
+                    .shadow(14.dp, shape)
+                    .clip(shape)
+                    .background(surface)
+                    .border(0.8.dp, outline, shape)
+                    .padding(vertical = 7.dp),
+            ) {
+                ProfileMenuItem("Edit profile", R.drawable.ic_edit_profile, foreground) {
+                    draftName = profileName
+                    onExpandedChange(false)
+                    editing = true
+                }
+                ProfileMenuItem("Settings", R.drawable.ic_nav_settings, foreground) {
+                    onExpandedChange(false)
+                    onSettings()
+                }
+                ProfileMenuItem("Feedback", R.drawable.ic_feedback, foreground) {
+                    onExpandedChange(false)
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/lxzrvi/Crescendo/issues/new")))
+                    } catch (_: Exception) {
+                        error = "No browser is available. Visit github.com/lxzrvi/Crescendo/issues to share feedback."
+                    }
                 }
             }
         }
@@ -191,14 +164,20 @@ internal fun ProfileMenu(
         text = {
             Column {
                 OutlinedTextField(
-                    value = draftName, onValueChange = { draftName = it.take(28) },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    value = draftName,
+                    onValueChange = { draftName = it.take(28) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
                     label = { Text("Display name") },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                 )
                 Spacer(Modifier.height(10.dp))
-                Text("Your name and photo stay on this device.",
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), fontSize = 12.sp, lineHeight = 17.sp)
+                Text(
+                    "Your name and photo stay on this device.",
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
                 Row {
                     TextButton(onClick = {
                         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -221,76 +200,23 @@ internal fun ProfileMenu(
         dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
     )
     if (error != null) AlertDialog(
-        onDismissRequest = { error = null }, title = { Text("Profile") }, text = { Text(error.orEmpty()) },
+        onDismissRequest = { error = null },
+        title = { Text("Profile") },
+        text = { Text(error.orEmpty()) },
         confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } },
     )
 }
 
-/** The same SVG path as the launcher, rotated 45° and anchored on the avatar lobe. */
-private class ProfileMarkShape(private val source: AndroidPath, private val progress: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val rtl = layoutDirection == LayoutDirection.Rtl
-        val anchorX = if (rtl) with(density) { 34.dp.toPx() } else size.width - with(density) { 34.dp.toPx() }
-        val anchorY = with(density) { 34.dp.toPx() }
-        val motion = profileMarkMotion(progress)
-        val scale = with(density) { 25.dp.toPx() } / 135f * motion.progress
-        val c = motion.cosine
-        val s = motion.sine
-        val mirror = if (rtl) -1f else 1f
-        val matrix = Matrix().apply {
-            // The original mark's top lobe is (0, -300); keep it fixed on the avatar.
-            setValues(floatArrayOf(
-                mirror * scale * c * motion.stretchX, -mirror * scale * s * motion.stretchX,
-                anchorX - mirror * scale * 300f * s * motion.stretchX,
-                scale * s * motion.stretchY, scale * c * motion.stretchY,
-                anchorY + scale * 300f * c * motion.stretchY,
-                0f, 0f, 1f,
-            ))
-        }
-        val mark = AndroidPath(source).apply { transform(matrix) }
-        val avatarRadius = with(density) { (24f + motion.progress.coerceAtMost(1f)).dp.toPx() }
-        val avatar = AndroidPath().apply { addCircle(anchorX, anchorY, avatarRadius, AndroidPath.Direction.CW) }
-        mark.op(avatar, AndroidPath.Op.UNION)
-        return Outline.Generic(mark.asComposePath())
-    }
-}
-
-private fun stageReveal(progress: Float, delay: Float): Float =
-    ((progress - delay) / 0.35f).coerceIn(0f, 1f)
-
 @Composable
-private fun BoxScope.ProfileAction(
-    label: String,
-    icon: Int,
-    progress: Float,
-    reveal: Float,
-    targetX: Float,
-    targetY: Float,
-    expanded: Boolean,
-    surface: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    if (reveal <= 0.001f) return
-    val density = LocalDensity.current
-    val travelX = with(density) { targetX.dp.toPx() }
-    val travelY = with(density) { targetY.dp.toPx() }
-    val foreground = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White else Color.Black
-    Box(
-        modifier = Modifier.align(Alignment.TopEnd).size(68.dp).graphicsLayer {
-            // Offsets already include the rotation and growth of the actual mark.
-            translationX = travelX
-            translationY = travelY
-            val scale = progress.coerceIn(0f, 1.1f)
-            scaleX = scale; scaleY = scale
-            alpha = reveal
-        },
-        contentAlignment = Alignment.Center,
+private fun ProfileMenuItem(label: String, icon: Int, color: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Clip the actual 50dp visible lobe, not the much larger travel box.
-        Box(Modifier.size(50.dp).clip(CircleShape).then(surface)
-            .clickable(enabled = expanded && progress > 0.70f, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-            Icon(painterResource(icon), contentDescription = null, tint = foreground, modifier = Modifier.size(26.dp))
-        }
+        Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = color, style = MaterialTheme.typography.bodyMedium)
     }
 }

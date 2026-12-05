@@ -16,9 +16,13 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -67,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
@@ -243,7 +248,7 @@ private fun HomeScreenContent(
         sheetJob?.cancel()
         sheetJob = sheetScope.launch {
             Animatable(sheetProgress).animateTo(if (targetOpen) 1f else 0f,
-                spring(dampingRatio = 1f, stiffness = 330f)) { sheetProgress = value.coerceIn(0f, 1f) }
+                spring(dampingRatio = 0.92f, stiffness = 300f)) { sheetProgress = value.coerceIn(0f, 1f) }
             if (!targetOpen) { playerMode = PlayerMode.Player; detailBackProgress = 0f }
         }
     }
@@ -360,6 +365,7 @@ private fun HomeScreenContent(
     }
     val pageBackdrop = rememberPrismalGlassLayer()
     val wallpaperBackdrop = rememberPrismalGlassLayer()
+    val settingsBackdrop = rememberPrismalGlassLayer()
     val homeState = rememberLazyListState()
     val mainPagerState = rememberPagerState(
         initialPage = appTabDestinations.indexOf(destination).coerceAtLeast(0),
@@ -390,8 +396,6 @@ private fun HomeScreenContent(
     }
     LaunchedEffect(query) { searchState.scrollToItem(0) }
     LaunchedEffect(sessionSeed) { quickState.scrollToPage(0) }
-    // Match the reference's persistent dock: enough downward Home scroll collapses;
-    // sufficient upward movement, reaching the top, or leaving Home expands it.
     val density = LocalDensity.current
     val statusStrength = remember(destination, homeState) {
         derivedStateOf {
@@ -399,28 +403,21 @@ private fun HomeScreenContent(
                 homeState.firstVisibleItemScrollOffset)
         }
     }
-    val dockScroll = remember(density) {
-        MiniDockScrollState(
-            downThreshold = with(density) { 70.dp.toPx() },
-            upThreshold = with(density) { 42.dp.toPx() },
-            deepThreshold = with(density) { 120.dp.toPx() },
-            topThreshold = with(density) { 80.dp.toPx() },
-        )
-    }
-    var miniDocked by remember { mutableStateOf(false) }
-    LaunchedEffect(destination, currentSong?.id, dockScroll) {
-        if (destination != Destination.Home || currentSong == null) {
-            miniDocked = false
-            dockScroll.reset()
+    val headerTravelPx = with(density) { 64.dp.toPx() }
+    val headerCollapsePx by remember(destination, playlistId, libraryCategory, headerTravelPx) {
+        derivedStateOf {
+            if (destination == Destination.Search) 0f else {
+                val list = stateFor(destination)
+                val scrollPx = if (list.firstVisibleItemIndex > 0) headerTravelPx
+                    else list.firstVisibleItemScrollOffset.toFloat()
+                scrollPx.coerceIn(0f, headerTravelPx)
+            }
         }
     }
-    fun onHomeScroll(consumedY: Float) {
-        if (destination != Destination.Home || currentSong == null) return
-        miniDocked = dockScroll.onScroll(consumedY,
-            firstItem = homeState.firstVisibleItemIndex == 0,
-            firstOffset = homeState.firstVisibleItemScrollOffset.toFloat())
+    val headerCollapseProgress = (headerCollapsePx / headerTravelPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    LaunchedEffect(headerCollapseProgress) {
+        if (headerCollapseProgress > 0.05f) showProfile = false
     }
-    val miniCollapsed = destination == Destination.Home && miniDocked
     val homeReveal by animateFloatAsState(
         targetValue = if (startupReady) 1f else 0f,
         animationSpec = tween(if (startupReady) 720 else 240, easing = FastOutSlowInEasing),
@@ -535,14 +532,23 @@ private fun HomeScreenContent(
                         .then(if (appearance.liveBlur) Modifier.prismalGlassLayer(pageBackdrop) else Modifier)
                         .background(colors.background),
                 ) {
-                    // A separate source for in-page glass avoids sampling the page into itself.
-                    Box(Modifier.fillMaxSize()
-                        .then(if (appearance.liveBlur) Modifier.hazeSource(state = wallpaperHaze, zIndex = 0f, key = "wallpaper") else Modifier)
-                        .prismalGlassLayer(wallpaperBackdrop).background(colors.background)) {
-                        AppPhotoBackground(appearance)
-                    }
-                    Box(Modifier.fillMaxSize().padding(top = contentTopInset)) {
-                        if (destination == Destination.Search) {
+                    AnimatedContent(
+                        targetState = destination == Destination.Search,
+                        modifier = Modifier.fillMaxSize().clipToBounds(),
+                        transitionSpec = {
+                            val incoming = slideInHorizontally(
+                                animationSpec = tween(340, easing = FastOutSlowInEasing),
+                                initialOffsetX = { width -> if (targetState) width / 12 else -width / 12 },
+                            ) + fadeIn(tween(240))
+                            val outgoing = slideOutHorizontally(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                targetOffsetX = { width -> if (targetState) -width / 12 else width / 12 },
+                            ) + fadeOut(tween(180))
+                            incoming togetherWith outgoing
+                        },
+                        label = "searchPageTransition",
+                    ) { showingSearch ->
+                        if (showingSearch) {
                             MusicListPage(
                                 destination = Destination.Search, library = library, query = query, artwork = artwork,
                                 currentSong = currentSong, isPlaying = playback.isPlaying, onSongClick = playback::select,
@@ -554,60 +560,82 @@ private fun HomeScreenContent(
                                 sleepDeadlineMs = playback.sleepDeadlineMs, onSleepTimer = { minutes ->
                                     val deadline = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
                                     playback.setSleepDeadline(deadline)
-                                }, settingsBackdrop = wallpaperBackdrop,
-                                listState = searchState, bottomPadding = pageBottomPadding,
-                                modifier = Modifier.fillMaxSize(),
+                                }, settingsBackdrop = settingsBackdrop,
+                                listState = searchState, contentTopInset = contentTopInset,
+                                bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            HorizontalPager(state = mainPagerState, modifier = Modifier.fillMaxSize()) { pageIndex ->
-                                val page = appTabDestinations[pageIndex]
-                                when (page) {
-                                    Destination.Home -> HomeMusicPage(
-                                        library = library, featuredSongs = featuredSongs, quickSongs = quickSongs,
-                                        profileName = profileName, greetingSeed = sessionSeed, artwork = artwork,
-                                        currentSong = currentSong, isPlaying = playback.isPlaying,
-                                        shuffleEnabled = playback.shuffleEnabled, animateHero = appearance.animateHero,
-                                        liveBlur = appearance.liveBlur, pageInput = pageInput, wallpaperInput = wallpaperInput,
-                                        openAllSongsMenu = allSongsMenu, onAllSongsMenuChange = { allSongsMenu = it },
-                                        onSongClick = playback::select,
-                                        onShuffle = { playback.toggleShuffle((library as? MusicLibraryState.Ready)?.songs.orEmpty()) },
-                                        onVerticalScroll = ::onHomeScroll,
-                                        refreshing = libraryScan.isRefreshing, onRefresh = libraryScan.refresh,
-                                        listState = homeState, quickState = quickState,
-                                        bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
-                                    )
-                                    Destination.Library -> LibraryCollectionsPage(
-                                        library = library, playCounts = playCounts, recentTimes = recentTimes, liked = liked,
-                                        artwork = artwork, currentSong = currentSong, isPlaying = playback.isPlaying,
-                                        onSongClick = playback::select, onLike = { liked = history.toggleLiked(it) },
-                                        category = libraryCategory, onCategoryChange = { libraryCategory = it },
-                                        overviewState = libraryState, detailState = libraryDetailState,
-                                        bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
-                                    )
-                                    Destination.Playlist -> PlaylistsPage(
-                                        library = library, controller = playlistController, dialogs = playlistDialogs,
-                                        selectedId = playlistId, onSelectedIdChange = { playlistId = it }, artwork = artwork,
-                                        currentSong = currentSong, isPlaying = playback.isPlaying,
-                                        onPlay = { songs, selected -> playback.playPlaylist(songs, selected) },
-                                        overviewState = playlistState, detailState = playlistDetailState,
-                                        bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
-                                    )
-                                    Destination.Settings -> MusicListPage(
-                                        destination = page, library = library, query = query, artwork = artwork,
-                                        currentSong = currentSong, isPlaying = playback.isPlaying, onSongClick = playback::select,
-                                        appearance = appearance, onAppearanceChange = onAppearanceChange,
-                                        musicPreferences = musicPreferences, onMusicPreferencesChange = { updated ->
-                                            musicPreferences = updated; musicStore.save(updated)
-                                        },
-                                        profileName = profileName, onProfileNameChange = ::updateProfileName,
-                                        sleepDeadlineMs = playback.sleepDeadlineMs, onSleepTimer = { minutes ->
-                                            val deadline = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
-                                            playback.setSleepDeadline(deadline)
-                                        }, settingsBackdrop = wallpaperBackdrop,
-                                        listState = settingsState, bottomPadding = pageBottomPadding,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                    Destination.Search -> Unit
+                            HorizontalPager(
+                                state = mainPagerState,
+                                modifier = Modifier.fillMaxSize().clipToBounds(),
+                            ) { pageIndex ->
+                                Box(Modifier.fillMaxSize().clipToBounds()) {
+                                    val page = appTabDestinations[pageIndex]
+                                    when (page) {
+                                        Destination.Home -> Box(Modifier.fillMaxSize()) {
+                                            // The personal photo is Home's page background, not a shared tab wallpaper.
+                                            Box(Modifier.fillMaxSize()
+                                                .then(if (appearance.liveBlur) Modifier.hazeSource(
+                                                    state = wallpaperHaze, zIndex = 0f, key = "wallpaper") else Modifier)
+                                                .prismalGlassLayer(wallpaperBackdrop)
+                                                .background(colors.background)) {
+                                                AppPhotoBackground(appearance)
+                                            }
+                                            HomeMusicPage(
+                                                library = library, featuredSongs = featuredSongs, quickSongs = quickSongs,
+                                                profileName = profileName, greetingSeed = sessionSeed, artwork = artwork,
+                                                currentSong = currentSong, isPlaying = playback.isPlaying,
+                                                shuffleEnabled = playback.shuffleEnabled, animateHero = appearance.animateHero,
+                                                liveBlur = appearance.liveBlur, pageInput = pageInput, wallpaperInput = wallpaperInput,
+                                                openAllSongsMenu = allSongsMenu, onAllSongsMenuChange = { allSongsMenu = it },
+                                                onSongClick = playback::select,
+                                                onShuffle = { playback.toggleShuffle((library as? MusicLibraryState.Ready)?.songs.orEmpty()) },
+                                                refreshing = libraryScan.isRefreshing, onRefresh = libraryScan.refresh,
+                                                listState = homeState, quickState = quickState,
+                                                contentTopInset = contentTopInset, bottomPadding = pageBottomPadding,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        Destination.Library -> LibraryCollectionsPage(
+                                            library = library, playCounts = playCounts, recentTimes = recentTimes, liked = liked,
+                                            artwork = artwork, currentSong = currentSong, isPlaying = playback.isPlaying,
+                                            onSongClick = playback::select, onLike = { liked = history.toggleLiked(it) },
+                                            category = libraryCategory, onCategoryChange = { libraryCategory = it },
+                                            overviewState = libraryState, detailState = libraryDetailState,
+                                            contentTopInset = contentTopInset, bottomPadding = pageBottomPadding,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        Destination.Playlist -> PlaylistsPage(
+                                            library = library, controller = playlistController, dialogs = playlistDialogs,
+                                            selectedId = playlistId, onSelectedIdChange = { playlistId = it }, artwork = artwork,
+                                            currentSong = currentSong, isPlaying = playback.isPlaying,
+                                            onPlay = { songs, selected -> playback.playPlaylist(songs, selected) },
+                                            overviewState = playlistState, detailState = playlistDetailState,
+                                            contentTopInset = contentTopInset, bottomPadding = pageBottomPadding,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        Destination.Settings -> Box(Modifier.fillMaxSize()) {
+                                            Box(Modifier.fillMaxSize()
+                                                .prismalGlassLayer(settingsBackdrop)
+                                                .background(colors.background)) {}
+                                            MusicListPage(
+                                                destination = page, library = library, query = query, artwork = artwork,
+                                                currentSong = currentSong, isPlaying = playback.isPlaying, onSongClick = playback::select,
+                                                appearance = appearance, onAppearanceChange = onAppearanceChange,
+                                                musicPreferences = musicPreferences, onMusicPreferencesChange = { updated ->
+                                                    musicPreferences = updated; musicStore.save(updated)
+                                                },
+                                                profileName = profileName, onProfileNameChange = ::updateProfileName,
+                                                sleepDeadlineMs = playback.sleepDeadlineMs, onSleepTimer = { minutes ->
+                                                    val deadline = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
+                                                    playback.setSleepDeadline(deadline)
+                                                }, settingsBackdrop = settingsBackdrop,
+                                                listState = settingsState, contentTopInset = contentTopInset,
+                                                bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        Destination.Search -> Unit
+                                    }
                                 }
                             }
                         }
@@ -616,23 +644,40 @@ private fun HomeScreenContent(
                 // Keep sampling surfaces outside their source. Haze rejects an effect
                 // that tries to consume the hazeSource enclosing that same effect.
                 StatusBarBackdrop(input = pageInput, liveBlur = appearance.liveBlur, strength = { statusStrength.value })
-                CrescendoTopBar(
-                    profileName = profileName, profilePhotoVersion = profilePhotoVersion,
-                    profileExpanded = showProfile, searching = destination == Destination.Search, query = query,
-                    onQueryChange = { query = it.take(120) },
-                    onProfileClick = {
-                        if (imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
-                        showProfile = !showProfile
-                    },
-                    onOpenSearch = ::openSearch, onCloseSearch = ::closeSearch,
-                    onSearchDone = { keyboard?.hide(); focusManager.clearFocus(force = true) },
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = statusInset),
-                )
-                AnimatedVisibility(
-                    visible = destination != Destination.Search,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = statusInset + 64.dp),
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                        .padding(top = statusInset).height(64.dp).clipToBounds(),
                 ) {
-                    SmoothSwipeTabRow(pagerState = mainPagerState, onTabSelected = ::selectTab)
+                    CrescendoTopBar(
+                        profileName = profileName, profilePhotoVersion = profilePhotoVersion,
+                        profileExpanded = showProfile, searching = destination == Destination.Search, query = query,
+                        onQueryChange = { query = it.take(120) },
+                        onProfileClick = {
+                            if (imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
+                            showProfile = !showProfile
+                        },
+                        onOpenSearch = ::openSearch, onCloseSearch = ::closeSearch,
+                        onSearchDone = { keyboard?.hide(); focusManager.clearFocus(force = true) },
+                        modifier = Modifier.fillMaxWidth().graphicsLayer {
+                            translationY = -headerCollapsePx
+                            alpha = 1f - headerCollapseProgress
+                        },
+                    )
+                }
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                        .padding(top = statusInset).height(110.dp).clipToBounds(),
+                ) {
+                    AnimatedVisibility(
+                        visible = destination != Destination.Search,
+                        modifier = Modifier.align(Alignment.TopStart).graphicsLayer {
+                            translationY = headerTravelPx - headerCollapsePx
+                        },
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(140)),
+                    ) {
+                        SmoothSwipeTabRow(pagerState = mainPagerState, onTabSelected = ::selectTab)
+                    }
                 }
                 MiniPlayerDock(
                     searching = destination == Destination.Search, imeVisible = imeVisible,
@@ -640,7 +685,7 @@ private fun HomeScreenContent(
                     miniNextSong = playback.peekNext(sessionSongs), artwork = artwork,
                     miniPlaying = playback.isPlaying, miniLoading = playback.isLoading,
                     miniError = playback.errorMessage, miniProgress = progress,
-                    miniCollapsed = miniCollapsed, miniSheetProgress = sheetProgress,
+                    miniSheetProgress = sheetProgress,
                     sheetTravelPx = sheetHeightPx, onMiniToggle = playback::toggle,
                     onMiniPrevious = { playback.previous(sessionSongs) },
                     onMiniNext = { playback.next(sessionSongs) },
@@ -658,7 +703,6 @@ private fun HomeScreenContent(
                         if (it && imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
                         showProfile = it
                     },
-                    pageInput = pageInput, liveBlur = appearance.liveBlur,
                     onSettings = { selectTab(Destination.Settings) },
                     onPhotoVersionChange = { profilePhotoVersion = it },
                 )

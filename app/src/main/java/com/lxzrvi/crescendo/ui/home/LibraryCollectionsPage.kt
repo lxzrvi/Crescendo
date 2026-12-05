@@ -98,6 +98,7 @@ internal fun LibraryCollectionsPage(
     onCategoryChange: (CollectionKind?) -> Unit,
     overviewState: LazyListState,
     detailState: LazyListState,
+    contentTopInset: Dp,
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -139,7 +140,7 @@ internal fun LibraryCollectionsPage(
                     state = overviewState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = ContentSidePadding + 6.dp, end = ContentSidePadding + 6.dp,
-                        top = 18.dp, bottom = bottomPadding),
+                        top = contentTopInset + 18.dp, bottom = bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "library-heading") {
@@ -217,7 +218,7 @@ internal fun LibraryCollectionsPage(
                         state = detailState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = ContentSidePadding, end = ContentSidePadding,
-                            top = 14.dp, bottom = bottomPadding),
+                            top = contentTopInset + 14.dp, bottom = bottomPadding),
                     ) {
                         item(key = "collection-header") {
                             CollectionTile(

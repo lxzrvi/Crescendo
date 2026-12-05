@@ -57,11 +57,11 @@ class PlayerSheetMathTest {
     }
 
     @Test fun homeStatusEffectFadesInWithScrollOtherPagesStayVisible() {
-        assertEquals(0.65f, statusScrollStrength(true, 0, 0), 0.0001f)
-        assertEquals(0.825f, statusScrollStrength(true, 0, 60), 0.0001f)
-        assertEquals(1f, statusScrollStrength(true, 0, 120), 0.0001f)
+        assertEquals(0.90f, statusScrollStrength(true, 0, 0), 0.0001f)
+        assertEquals(0.95f, statusScrollStrength(true, 0, 32), 0.0001f)
+        assertEquals(1f, statusScrollStrength(true, 0, 64), 0.0001f)
         assertEquals(1f, statusScrollStrength(true, 1, 0), 0.0001f)
         assertEquals(1f, statusScrollStrength(false, 0, 0), 0.0001f)
-        assertEquals(0.65f, statusScrollStrength(true, 0, -10), 0.0001f)
+        assertEquals(0.90f, statusScrollStrength(true, 0, -10), 0.0001f)
     }
 }
