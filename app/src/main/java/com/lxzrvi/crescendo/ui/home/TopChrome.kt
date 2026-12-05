@@ -263,7 +263,7 @@ private fun ProfileHeaderCircle(
         value = if (photoVersion > 0L) withContext(Dispatchers.IO) { store.load(maxSide = 96) } else null
     }
     Box(
-        modifier = modifier.prismalLiveSurface(
+        modifier = modifier.clip(CircleShape).prismalLiveSurface(
             backdrop = pageBackdrop, fallbackInput = pageInput, liveBlur = liveBlur,
             tint = surface, cornerRadius = 24.dp, blurRadius = 7.dp,
             refractionHeight = 10.dp, refractionAmount = 16.dp,
