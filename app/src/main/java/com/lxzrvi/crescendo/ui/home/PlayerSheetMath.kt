@@ -47,5 +47,5 @@ internal fun playerControlsViewportLimitDp(
 /** Home fades in on scroll; the other pages retain a stable status backdrop. */
 internal fun statusScrollStrength(isHome: Boolean, firstItemIndex: Int, firstOffsetPx: Int): Float = when {
     !isHome || firstItemIndex > 0 -> 1f
-    else -> 0.90f + 0.10f * (firstOffsetPx / 64f).coerceIn(0f, 1f)
+    else -> 0.92f + 0.08f * (firstOffsetPx / 64f).coerceIn(0f, 1f)
 }

@@ -124,6 +124,7 @@ private const val PLAYER_SOURCE_KEY = "now-playing"
 
 internal enum class Destination(val label: String, @param:DrawableRes val icon: Int) {
     Home("Home", R.drawable.ic_nav_home),
+    Liked("Liked", R.drawable.ic_heart_filled),
     Playlist("Playlist", R.drawable.ic_nav_playlist),
     Library("Library", R.drawable.ic_nav_library),
     Settings("Settings", R.drawable.ic_nav_settings),
@@ -173,6 +174,10 @@ private fun HomeScreenContent(
     val imeVisible = WindowInsets.isImeVisible
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
     var previousTab by rememberSaveable { mutableStateOf(Destination.Home) }
+    LaunchedEffect(Unit) {
+        // Settings used to occupy a tab slot; discard that saved value after upgrades.
+        if (previousTab !in appTabDestinations) previousTab = Destination.Home
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var libraryCategory by rememberSaveable { mutableStateOf<CollectionKind?>(null) }
     var playlistId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -374,6 +379,7 @@ private fun HomeScreenContent(
         pageCount = { appTabDestinations.size },
     )
     val quickState = rememberPagerState(pageCount = { QUICK_PICK_PAGES })
+    val likedState = rememberLazyListState()
     val playlistState = rememberLazyListState()
     val playlistDetailState = rememberLazyListState()
     val libraryState = rememberLazyListState()
@@ -383,7 +389,7 @@ private fun HomeScreenContent(
     LaunchedEffect(mainPagerState) {
         snapshotFlow { mainPagerState.settledPage }.distinctUntilChanged().collect { index ->
             val tab = appTabDestinations.getOrNull(index) ?: return@collect
-            if (destination != Destination.Search) {
+            if (destination != Destination.Search && destination != Destination.Settings) {
                 destination = tab
                 previousTab = tab
             }
@@ -391,6 +397,7 @@ private fun HomeScreenContent(
     }
     fun stateFor(page: Destination): LazyListState = when (page) {
         Destination.Home -> homeState
+        Destination.Liked -> likedState
         Destination.Playlist -> if (playlistId == null) playlistState else playlistDetailState
         Destination.Library -> if (libraryCategory == null) libraryState else libraryDetailState
         Destination.Settings -> settingsState
@@ -406,19 +413,35 @@ private fun HomeScreenContent(
         }
     }
     val headerTravelPx = with(density) { 64.dp.toPx() }
-    val headerCollapsePx by remember(destination, playlistId, libraryCategory, headerTravelPx) {
-        derivedStateOf {
-            if (destination == Destination.Search) 0f else {
-                val list = stateFor(destination)
-                val scrollPx = if (list.firstVisibleItemIndex > 0) headerTravelPx
-                    else list.firstVisibleItemScrollOffset.toFloat()
-                scrollPx.coerceIn(0f, headerTravelPx)
-            }
-        }
+    val headerScrollState = stateFor(destination)
+    val headerCollapseAnimation = remember { Animatable(0f) }
+    fun currentHeaderCollapseTarget(): Float {
+        if (destination == Destination.Search || destination == Destination.Settings) return 0f
+        val scrollPx = if (headerScrollState.firstVisibleItemIndex > 0) headerTravelPx
+            else headerScrollState.firstVisibleItemScrollOffset.toFloat()
+        return scrollPx.coerceIn(0f, headerTravelPx)
     }
-    val headerCollapseProgress = (headerCollapsePx / headerTravelPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-    LaunchedEffect(headerCollapseProgress) {
-        if (headerCollapseProgress > 0.05f) showProfile = false
+    // Keep the tabs at their current viewport position during a destination change,
+    // then ease to the new page's saved scroll position instead of snapping.
+    LaunchedEffect(destination, headerScrollState, headerTravelPx) {
+        headerCollapseAnimation.animateTo(
+            currentHeaderCollapseTarget(),
+            animationSpec = tween(240, easing = FastOutSlowInEasing),
+        )
+    }
+    // While the active page is being dragged, follow its scroll directly rather than
+    // easing behind the finger. Reading the value in graphicsLayer avoids whole-screen
+    // recomposition for every scroll frame.
+    LaunchedEffect(destination, headerScrollState, headerTravelPx) {
+        snapshotFlow { headerScrollState.isScrollInProgress to currentHeaderCollapseTarget() }
+            .distinctUntilChanged()
+            .collect { (scrolling, target) ->
+                if (scrolling) headerCollapseAnimation.snapTo(target)
+            }
+    }
+    LaunchedEffect(destination, headerScrollState) {
+        snapshotFlow { headerScrollState.isScrollInProgress }
+            .distinctUntilChanged().collect { if (it) showProfile = false }
     }
     val homeReveal by animateFloatAsState(
         targetValue = if (startupReady) 1f else 0f,
@@ -434,6 +457,12 @@ private fun HomeScreenContent(
         previousTab = tab
         destination = tab
         sheetScope.launch { mainPagerState.animateScrollToPage(index) }
+    }
+    fun openSettings() {
+        if (imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
+        if (destination in appTabDestinations) previousTab = destination
+        showProfile = false
+        destination = Destination.Settings
     }
     fun openSearch() {
         if (destination == Destination.Search) return
@@ -455,6 +484,7 @@ private fun HomeScreenContent(
         when {
             destination == Destination.Search && imeVisible -> keyboard?.hide()
             destination == Destination.Search -> closeSearch()
+            destination == Destination.Settings -> selectTab(previousTab)
             destination == Destination.Library && libraryCategory != null -> libraryCategory = null
             destination == Destination.Playlist && playlistId != null -> playlistId = null
             else -> selectTab(Destination.Home)
@@ -505,7 +535,7 @@ private fun HomeScreenContent(
 
     val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val contentTopInset by animateDpAsState(
-        targetValue = statusInset + 64.dp + if (destination == Destination.Search) 0.dp else 46.dp,
+        targetValue = statusInset + 64.dp + if (destination == Destination.Search || destination == Destination.Settings) 0.dp else 46.dp,
         animationSpec = tween(360, easing = FastOutSlowInEasing),
         label = "topChromeContentInset",
     )
@@ -535,22 +565,26 @@ private fun HomeScreenContent(
                         .background(colors.background),
                 ) {
                     AnimatedContent(
-                        targetState = destination == Destination.Search,
+                        targetState = when (destination) {
+                            Destination.Search -> Destination.Search
+                            Destination.Settings -> Destination.Settings
+                            else -> null
+                        },
                         modifier = Modifier.fillMaxSize().clipToBounds(),
                         transitionSpec = {
                             val incoming = slideInHorizontally(
                                 animationSpec = tween(340, easing = FastOutSlowInEasing),
-                                initialOffsetX = { width -> if (targetState) width / 12 else -width / 12 },
+                                initialOffsetX = { width -> if (targetState != null) width / 12 else -width / 12 },
                             ) + fadeIn(tween(240))
                             val outgoing = slideOutHorizontally(
                                 animationSpec = tween(260, easing = FastOutSlowInEasing),
-                                targetOffsetX = { width -> if (targetState) -width / 12 else width / 12 },
+                                targetOffsetX = { width -> if (targetState != null) -width / 12 else width / 12 },
                             ) + fadeOut(tween(180))
                             incoming togetherWith outgoing
                         },
-                        label = "searchPageTransition",
-                    ) { showingSearch ->
-                        if (showingSearch) {
+                        label = "auxiliaryPageTransition",
+                    ) { auxiliaryPage ->
+                        if (auxiliaryPage == Destination.Search) {
                             MusicListPage(
                                 destination = Destination.Search, library = library, query = query, artwork = artwork,
                                 currentSong = currentSong, isPlaying = playback.isPlaying, onSongClick = playback::select,
@@ -566,6 +600,29 @@ private fun HomeScreenContent(
                                 listState = searchState, contentTopInset = contentTopInset,
                                 bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
                             )
+                        } else if (auxiliaryPage == Destination.Settings) {
+                            Box(Modifier.fillMaxSize()) {
+                                Box(Modifier.fillMaxSize()
+                                    .prismalGlassLayer(settingsBackdrop)
+                                    .background(colors.background)) {}
+                                MusicListPage(
+                                    destination = Destination.Settings, library = library, query = query,
+                                    artwork = artwork, currentSong = currentSong, isPlaying = playback.isPlaying,
+                                    onSongClick = playback::select,
+                                    appearance = appearance, onAppearanceChange = onAppearanceChange,
+                                    musicPreferences = musicPreferences, onMusicPreferencesChange = { updated ->
+                                        musicPreferences = updated; musicStore.save(updated)
+                                    },
+                                    profileName = profileName, onProfileNameChange = ::updateProfileName,
+                                    sleepDeadlineMs = playback.sleepDeadlineMs, onSleepTimer = { minutes ->
+                                        val deadline = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
+                                        playback.setSleepDeadline(deadline)
+                                    },
+                                    settingsBackdrop = settingsBackdrop, listState = settingsState,
+                                    contentTopInset = contentTopInset, bottomPadding = pageBottomPadding,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         } else {
                             HorizontalPager(
                                 state = mainPagerState,
@@ -598,6 +655,14 @@ private fun HomeScreenContent(
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }
+                                        Destination.Liked -> LikedSongsPage(
+                                            library = library, liked = liked, artwork = artwork,
+                                            currentSong = currentSong, isPlaying = playback.isPlaying,
+                                            onSongClick = playback::select,
+                                            onLike = { liked = history.toggleLiked(it) },
+                                            listState = likedState, contentTopInset = contentTopInset,
+                                            bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
+                                        )
                                         Destination.Library -> LibraryCollectionsPage(
                                             library = library, playCounts = playCounts, recentTimes = recentTimes, liked = liked,
                                             artwork = artwork, currentSong = currentSong, isPlaying = playback.isPlaying,
@@ -616,26 +681,7 @@ private fun HomeScreenContent(
                                             contentTopInset = contentTopInset, bottomPadding = pageBottomPadding,
                                             modifier = Modifier.fillMaxSize(),
                                         )
-                                        Destination.Settings -> Box(Modifier.fillMaxSize()) {
-                                            Box(Modifier.fillMaxSize()
-                                                .prismalGlassLayer(settingsBackdrop)
-                                                .background(colors.background)) {}
-                                            MusicListPage(
-                                                destination = page, library = library, query = query, artwork = artwork,
-                                                currentSong = currentSong, isPlaying = playback.isPlaying, onSongClick = playback::select,
-                                                appearance = appearance, onAppearanceChange = onAppearanceChange,
-                                                musicPreferences = musicPreferences, onMusicPreferencesChange = { updated ->
-                                                    musicPreferences = updated; musicStore.save(updated)
-                                                },
-                                                profileName = profileName, onProfileNameChange = ::updateProfileName,
-                                                sleepDeadlineMs = playback.sleepDeadlineMs, onSleepTimer = { minutes ->
-                                                    val deadline = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
-                                                    playback.setSleepDeadline(deadline)
-                                                }, settingsBackdrop = settingsBackdrop,
-                                                listState = settingsState, contentTopInset = contentTopInset,
-                                                bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
-                                            )
-                                        }
+                                        Destination.Settings -> Unit
                                         Destination.Search -> Unit
                                     }
                                 }
@@ -661,8 +707,9 @@ private fun HomeScreenContent(
                         onOpenSearch = ::openSearch, onCloseSearch = ::closeSearch,
                         onSearchDone = { keyboard?.hide(); focusManager.clearFocus(force = true) },
                         modifier = Modifier.fillMaxWidth().graphicsLayer {
-                            translationY = -headerCollapsePx
-                            alpha = 1f - headerCollapseProgress
+                            val collapse = headerCollapseAnimation.value.coerceIn(0f, headerTravelPx)
+                            translationY = -collapse
+                            alpha = 1f - collapse / headerTravelPx.coerceAtLeast(1f)
                         },
                     )
                 }
@@ -671,9 +718,9 @@ private fun HomeScreenContent(
                         .padding(top = statusInset).height(110.dp).clipToBounds(),
                 ) {
                     AnimatedVisibility(
-                        visible = destination != Destination.Search,
+                        visible = destination != Destination.Search && destination != Destination.Settings,
                         modifier = Modifier.align(Alignment.TopStart).graphicsLayer {
-                            translationY = headerTravelPx - headerCollapsePx
+                            translationY = headerTravelPx - headerCollapseAnimation.value.coerceIn(0f, headerTravelPx)
                         },
                         enter = fadeIn(tween(180)),
                         exit = fadeOut(tween(140)),
@@ -697,23 +744,24 @@ private fun HomeScreenContent(
                     onMiniSheetDragEnd = { commit -> settleSheet(commit) },
                     pageBackdrop = pageBackdrop, pageInput = pageInput, liveBlur = appearance.liveBlur,
                 )
-            Box(Modifier.fillMaxSize().then(if (playerSurfaceVisible || songOptions.visible)
-                Modifier.clearAndSetSemantics { } else Modifier)) {
-                ProfileMenu(
-                    profileName = profileName, onNameChange = ::updateProfileName,
-                    expanded = showProfile, onExpandedChange = {
-                        if (it && imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
-                        showProfile = it
-                    },
-                    onSettings = { selectTab(Destination.Settings) },
-                    onPhotoVersionChange = { profilePhotoVersion = it },
-                )
-            }
             if (allSongsScrim > 0.001f) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = allSongsScrim))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                         enabled = allSongsMenu != null) { allSongsMenu = null })
             }
+        }
+        // Keep the profile card outside the backdrop-blurred page layer so its text stays crisp.
+        Box(Modifier.fillMaxSize().then(if (playerSurfaceVisible || songOptions.visible)
+            Modifier.clearAndSetSemantics { } else Modifier)) {
+            ProfileMenu(
+                profileName = profileName, onNameChange = ::updateProfileName,
+                expanded = showProfile, onExpandedChange = {
+                    if (it && imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
+                    showProfile = it
+                },
+                onSettings = ::openSettings,
+                onPhotoVersionChange = { profilePhotoVersion = it },
+            )
         }
         if (playerSurfaceVisible) currentSong?.let { song ->
             NowPlayingScreen(

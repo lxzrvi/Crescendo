@@ -54,7 +54,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -150,10 +149,9 @@ internal fun HomeMusicPage(
     var showAll by rememberSaveable { mutableStateOf(false) }
     var collapsing by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    // Keep the All Songs grid predictable: artwork always uses five equal columns.
+    val columnCount = 5
     val displayPrefs = remember(context) { context.getSharedPreferences("all_songs_display", Context.MODE_PRIVATE) }
-    var columnCount by remember(displayPrefs) {
-        mutableIntStateOf(displayPrefs.getInt("columns", 4).takeIf { it in 2..5 } ?: 4)
-    }
     var sortOrder by remember(displayPrefs) {
         val saved = displayPrefs.getString("sort", null)
         mutableStateOf(AllSongsSort.entries.firstOrNull { it.name == saved } ?: AllSongsSort.TitleAscending)
@@ -226,9 +224,10 @@ internal fun HomeMusicPage(
         else if (animateHero && topIds.size > 1) {
             snapshotFlow {
                 val layout = listState.layoutInfo
-                layout.visibleItemsInfo.firstOrNull { it.key == "home-hero" }?.let {
-                    it.offset < layout.viewportEndOffset && it.offset + movingHeroHeightPx > layout.viewportStartOffset
-                } == true
+                !listState.isScrollInProgress &&
+                    layout.visibleItemsInfo.firstOrNull { it.key == "home-hero" }?.let {
+                        it.offset < layout.viewportEndOffset && it.offset + movingHeroHeightPx > layout.viewportStartOffset
+                    } == true
             }.distinctUntilChanged().collectLatest { visible ->
                     if (visible) carousel.runAutomatic(topIds.size)
                 }
@@ -251,7 +250,8 @@ internal fun HomeMusicPage(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(scrollConnection),
-            contentPadding = PaddingValues(top = contentTopInset, bottom = bottomPadding),
+            // HomeHero owns the initial chrome spacer so its moving artwork can bleed behind it.
+            contentPadding = PaddingValues(bottom = bottomPadding),
         ) {
             item(key = "home-hero") {
                 HomeHero(
@@ -265,8 +265,9 @@ internal fun HomeMusicPage(
                     profileName = profileName,
                     greetingSeed = greetingSeed,
                     shuffleEnabled = shuffleEnabled,
-                    animate = animateHero,
+                    animate = animateHero && !listState.isScrollInProgress,
                     liveBlur = liveBlur,
+                    topChromeInset = contentTopInset,
                     canSwipe = topSongs.size > 1,
                     onPlay = onSongClick,
                     onShuffle = onShuffle,
@@ -305,11 +306,7 @@ internal fun HomeMusicPage(
                             // Keep the heading inside the fading hero scene; its
                             // popup samples the page in a separate window.
                             AllSongsHeading(
-                                songCount = songs.size, columns = columnCount,
-                                onColumnsChange = { value ->
-                                    columnCount = value
-                                    displayPrefs.edit().putInt("columns", value).apply()
-                                },
+                                songCount = songs.size,
                                 sort = sortOrder,
                                 onSortChange = { value ->
                                     sortOrder = value
@@ -721,7 +718,77 @@ internal fun MusicListPage(
                     sleepDeadlineMs = sleepDeadlineMs, onSleepTimer = onSleepTimer,
                     profileName = profileName, onProfileNameChange = onProfileNameChange, backdrop = settingsBackdrop)
             }
-            Destination.Home -> Unit
+            Destination.Home, Destination.Liked -> Unit
+        }
+    }
+}
+
+@Composable
+internal fun LikedSongsPage(
+    library: MusicLibraryState,
+    liked: Set<String>,
+    artwork: AlbumArtworkLoader,
+    currentSong: Song?,
+    isPlaying: Boolean,
+    onSongClick: (Song) -> Unit,
+    onLike: (Song) -> Unit,
+    listState: LazyListState,
+    contentTopInset: Dp,
+    bottomPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val songs = (library as? MusicLibraryState.Ready)?.songs.orEmpty()
+    val likedSongs = remember(songs, liked) { songs.filter { it.historyKey in liked } }
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = ContentSidePadding,
+            end = ContentSidePadding,
+            top = contentTopInset + 18.dp,
+            bottom = bottomPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        item(key = "liked-heading") {
+            Column(Modifier.padding(end = 56.dp, bottom = 14.dp)) {
+                Text("Liked songs", color = colors.onBackground, style = AppText.pageHeading)
+                Text(
+                    if (likedSongs.size == 1) "1 song" else "${likedSongs.size} songs",
+                    color = colors.onBackground.copy(alpha = 0.58f),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 5.dp),
+                )
+            }
+        }
+        when (library) {
+            MusicLibraryState.Loading -> item(key = "liked-loading") { LoadingLibrary() }
+            is MusicLibraryState.Error -> item(key = "liked-error") { LibraryMessage(library.message, false) }
+            is MusicLibraryState.Ready -> {
+                if (likedSongs.isEmpty()) {
+                    item(key = "liked-empty") {
+                        LibraryMessage("Tap the heart beside a song to save it here.", false)
+                    }
+                } else {
+                    items(likedSongs, key = { it.id }) { song ->
+                        SongListRow(
+                            song = song,
+                            artwork = artwork,
+                            playing = isPlaying && currentSong?.id == song.id,
+                            onClick = { onSongClick(song) },
+                            showDuration = true,
+                            liked = true,
+                            onFavoriteToggle = { onLike(song) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(180),
+                                fadeOutSpec = tween(160),
+                                placementSpec = tween(220, easing = FastOutSlowInEasing),
+                            ),
+                        )
+                    }
+                }
+            }
         }
     }
 }

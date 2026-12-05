@@ -132,6 +132,7 @@ internal fun HomeHero(
     shuffleEnabled: Boolean,
     animate: Boolean,
     liveBlur: Boolean,
+    topChromeInset: Dp,
     canSwipe: Boolean,
     onPlay: (Song) -> Unit,
     onShuffle: () -> Unit,
@@ -249,10 +250,31 @@ internal fun HomeHero(
                 Box(Modifier.matchParentSize().ambientCoverGlow(
                     ambientMain, ambientSecond, ambientThird, ambientFourth, ambientFifth, ambientLower, phase,
                 ))
+                if (displayedSong != null) {
+                    Box(
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                            .height(topChromeInset + 30.dp).clipToBounds(),
+                    ) {
+                        SongArtwork(
+                            displayedSong, artwork,
+                            Modifier.fillMaxSize().graphicsLayer {
+                                alpha = if (dark) 0.38f else 0.28f
+                                scaleX = 1.08f
+                                scaleY = 1.08f
+                            },
+                            coverSize,
+                        )
+                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                            0f to colors.background.copy(alpha = if (dark) 0.12f else 0.06f),
+                            0.62f to colors.background.copy(alpha = if (dark) 0.30f else 0.18f),
+                            1f to colors.background.copy(alpha = if (dark) 0.58f else 0.44f),
+                        )))
+                    }
+                }
                 val coverPx = with(density) { coverSize.toPx() }.coerceAtLeast(1f)
                 Box(
                     Modifier.align(Alignment.TopEnd)
-                        .padding(top = 50.dp, end = 8.dp)
+                        .padding(top = topChromeInset + 50.dp, end = 8.dp)
                         .size(coverSize)
                         .songAnchor(coverAnchor)
                         .combinedClickable(
@@ -290,6 +312,8 @@ internal fun HomeHero(
                 }
             }
             Column(Modifier.fillMaxWidth()) {
+                // The hero item starts at the top of the viewport; inset only its controls/content.
+                Spacer(Modifier.height(topChromeInset))
                 Box(Modifier.fillMaxWidth().height(heroHeight)) {
                     Column(
                         Modifier.align(Alignment.TopStart)

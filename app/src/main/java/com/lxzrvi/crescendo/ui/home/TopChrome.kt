@@ -8,7 +8,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -71,33 +70,30 @@ import com.lxzrvi.crescendo.ui.theme.SfProFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 internal val appTabDestinations = listOf(
     Destination.Home,
+    Destination.Liked,
     Destination.Playlist,
     Destination.Library,
-    Destination.Settings,
 )
 
 internal data class TopBarSlotWidths(val brand: Float, val profile: Float, val gap: Float, val search: Float)
 
-/** Widths for the header row; the profile yields room as search expands from the right. */
+/** Search grows leftward while the profile keeps a fixed, right-aligned slot. */
 internal fun topBarSlotWidths(rowWidth: Float, expansion: Float): TopBarSlotWidths {
     val available = rowWidth.coerceAtLeast(48f)
     val progress = expansion.coerceIn(0f, 1f)
     val collapsedSearch = minOf(48f, available)
-    val maxGap = minOf(8f, (available - collapsedSearch).coerceAtLeast(0f))
-    val brandReserve = minOf(72f, (available - collapsedSearch - maxGap).coerceAtLeast(0f))
-    val maxProfile = minOf(48f, (available - collapsedSearch - maxGap - brandReserve).coerceAtLeast(0f))
-    val profile = maxProfile * (1f - progress)
-    val gap = maxGap * (1f - progress)
-    val search = collapsedSearch + (available - collapsedSearch) * progress
+    val gap = minOf(8f, (available - collapsedSearch).coerceAtLeast(0f))
+    val profile = minOf(48f, (available - collapsedSearch - gap).coerceAtLeast(0f))
+    val maximumSearch = (available - profile - gap).coerceAtLeast(collapsedSearch)
+    val search = collapsedSearch + (maximumSearch - collapsedSearch) * progress
     val brand = (available - profile - gap - search).coerceAtLeast(0f)
     return TopBarSlotWidths(brand, profile, gap, search)
 }
 
-/** Crescendo wordmark, circular profile button, and a right-anchored expanding search field. */
+/** Crescendo wordmark, a left-of-profile expanding search field, and a fixed profile button. */
 @Composable
 internal fun CrescendoTopBar(
     profileName: String,
@@ -144,7 +140,6 @@ internal fun CrescendoTopBar(
         val foreground = colors.onBackground
         val surface = if (isLightTheme) Color.White.copy(alpha = 0.30f)
             else colors.surfaceContainerHigh.copy(alpha = 0.38f)
-        val outline = foreground.copy(alpha = if (isLightTheme) 0.11f else 0.16f)
         val capsule = RoundedCornerShape(50)
 
         Row(
@@ -170,27 +165,9 @@ internal fun CrescendoTopBar(
                 )
             }
             Box(
-                modifier = Modifier.width(profileWidth).height(48.dp).clipToBounds(),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (profileWidth > 0.dp) {
-                    ProfileHeaderCircle(
-                        profileName = profileName,
-                        photoVersion = profilePhotoVersion,
-                        expanded = profileExpanded,
-                        surface = surface,
-                        outline = outline,
-                        onClick = onProfileClick,
-                        modifier = Modifier.requiredSize(48.dp).graphicsLayer { alpha = 1f - morph },
-                    )
-                }
-            }
-            Spacer(Modifier.width(profileGap))
-            Box(
                 modifier = Modifier.width(searchWidth).height(48.dp)
                     .clip(capsule)
-                    .background(surface)
-                    .border(0.8.dp, outline, capsule),
+                    .background(surface),
                 contentAlignment = Alignment.Center,
             ) {
                 if (morph < 0.52f) {
@@ -230,6 +207,22 @@ internal fun CrescendoTopBar(
                     )
                 }
             }
+            Spacer(Modifier.width(profileGap))
+            Box(
+                modifier = Modifier.width(profileWidth).height(48.dp).clipToBounds(),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (profileWidth > 0.dp) {
+                    ProfileHeaderCircle(
+                        profileName = profileName,
+                        photoVersion = profilePhotoVersion,
+                        expanded = profileExpanded,
+                        surface = surface,
+                        onClick = onProfileClick,
+                        modifier = Modifier.requiredSize(48.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -240,7 +233,6 @@ private fun ProfileHeaderCircle(
     photoVersion: Long,
     expanded: Boolean,
     surface: Color,
-    outline: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -251,7 +243,7 @@ private fun ProfileHeaderCircle(
         value = if (photoVersion > 0L) withContext(Dispatchers.IO) { store.load(maxSide = 96) } else null
     }
     Box(
-        modifier = modifier.clip(CircleShape).background(surface).border(0.8.dp, outline, CircleShape)
+        modifier = modifier.clip(CircleShape).background(surface)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = "Profile, ${profileName.ifBlank { "Listener" }}"
@@ -340,7 +332,7 @@ private fun TopSearchInput(
     }
 }
 
-/** Fixed tab cells stay put while the pager's selection highlight follows its swipe. */
+/** Compact text-only tabs; selection is typographic, never an accent-filled pill. */
 @Composable
 internal fun SmoothSwipeTabRow(
     pagerState: PagerState,
@@ -349,11 +341,8 @@ internal fun SmoothSwipeTabRow(
 ) {
     val tabs = appTabDestinations
     if (tabs.isEmpty()) return
-    val liveProgress by remember(pagerState, tabs.size) {
-        androidx.compose.runtime.derivedStateOf {
-            (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                .coerceIn(0f, tabs.lastIndex.toFloat())
-        }
+    val selectedPage by remember(pagerState) {
+        androidx.compose.runtime.derivedStateOf { pagerState.currentPage }
     }
     val colors = MaterialTheme.colorScheme
     Row(
@@ -361,48 +350,32 @@ internal fun SmoothSwipeTabRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEachIndexed { index, tab ->
-            val distance = abs(index - liveProgress)
-            val focus = 1f - distance.coerceIn(0f, 1f)
-            val highlighted = focus > 0.5f
-            val labelAlpha = 0.60f + 0.40f * focus
+            val selectedTab = index == selectedPage
             Box(
-                modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp),
+                modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = { onTabSelected(tab) },
+                    )
+                    .semantics {
+                        contentDescription = tab.label
+                        selected = selectedTab
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(38.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.primary.copy(alpha = 0.12f * focus))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Button,
-                            onClick = { onTabSelected(tab) },
-                        )
-                        .semantics {
-                            contentDescription = tab.label
-                            selected = index == pagerState.currentPage
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = tab.label,
-                        color = if (highlighted) colors.primary else colors.onBackground.copy(alpha = labelAlpha),
-                        fontFamily = SfProFamily,
-                        fontSize = 18.sp,
-                        fontWeight = if (highlighted) FontWeight.Bold else FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Clip,
-                        textAlign = TextAlign.Start,
-                        modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 5.dp).graphicsLayer {
-                            val scale = 0.97f + 0.03f * focus
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = labelAlpha
-                        },
-                    )
-                }
+                Text(
+                    text = tab.label,
+                    color = if (selectedTab) colors.primary else colors.onBackground.copy(alpha = 0.68f),
+                    fontFamily = SfProFamily,
+                    fontSize = 14.sp,
+                    fontWeight = if (selectedTab) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

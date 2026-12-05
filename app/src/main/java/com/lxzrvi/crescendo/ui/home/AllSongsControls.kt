@@ -78,17 +78,15 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlin.math.roundToInt
 
-internal enum class AllSongsMenu { Columns, Sort }
+internal enum class AllSongsMenu { Sort }
 private data class GlassChoice<T>(val value: T, val label: String)
 private val MenuPillHeight = 40.dp
 private val MenuShape = RoundedCornerShape(20.dp)
 
-/** Two independent pills, each of which grows into one continuous glass surface. */
+/** A compact sort control that grows into one continuous live-glass menu. */
 @Composable
 internal fun AllSongsHeading(
     songCount: Int,
-    columns: Int,
-    onColumnsChange: (Int) -> Unit,
     sort: AllSongsSort,
     onSortChange: (AllSongsSort) -> Unit,
     heroInput: HazeInput.Sources,
@@ -98,7 +96,6 @@ internal fun AllSongsHeading(
     onOpenMenuChange: (AllSongsMenu?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val columnChoices = remember { (2..5).map { GlassChoice(it, "$it columns") } }
     val sortChoices = remember { AllSongsSort.entries.map { GlassChoice(it, it.label) } }
     Row(
         modifier = Modifier.fillMaxWidth()
@@ -114,18 +111,6 @@ internal fun AllSongsHeading(
                 lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp))
         }
-        GlassDropdown(
-            title = "Columns", description = "Song grid columns", icon = R.drawable.ic_home_grid,
-            triggerWidth = 72.dp, expandedWidth = 194.dp, triggerValue = columns.toString(),
-            choices = columnChoices, selected = columns, onSelect = onColumnsChange,
-            expanded = openMenu == AllSongsMenu.Columns,
-            onExpandedChange = { open ->
-                if (open) onOpenMenuChange(AllSongsMenu.Columns)
-                else if (openMenu == AllSongsMenu.Columns) onOpenMenuChange(null)
-            },
-            heroInput = heroInput, pageInput = pageInput, liveBlur = liveBlur,
-        )
-        Spacer(Modifier.width(7.dp))
         GlassDropdown(
             title = "Sort by", description = "Sort songs", icon = R.drawable.ic_home_sort,
             triggerWidth = 58.dp, expandedWidth = 224.dp, triggerValue = null,

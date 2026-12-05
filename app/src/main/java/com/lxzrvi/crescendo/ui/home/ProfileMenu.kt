@@ -13,7 +13,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -96,9 +95,8 @@ internal fun ProfileMenu(
 
     val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val foreground = colors.onSurface
-    val surface = if (dark) Color(0xFF202126).copy(alpha = 0.98f)
-        else Color(0xFFFAFAFC).copy(alpha = 0.98f)
-    val outline = foreground.copy(alpha = if (dark) 0.12f else 0.10f)
+    val surface = if (dark) Color(0xFF202126).copy(alpha = 0.99f)
+        else Color(0xFFFAFAFC).copy(alpha = 0.99f)
     val shape = RoundedCornerShape(18.dp)
 
     Box(Modifier.fillMaxSize()) {
@@ -116,7 +114,7 @@ internal fun ProfileMenu(
         }
         AnimatedVisibility(
             visible = expanded,
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = statusInset + 58.dp, end = 68.dp),
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = statusInset + 58.dp, end = 12.dp),
             enter = fadeIn(tween(150)) + scaleIn(
                 initialScale = 0.96f,
                 transformOrigin = TransformOrigin(1f, 0f),
@@ -133,7 +131,6 @@ internal fun ProfileMenu(
                     .shadow(14.dp, shape)
                     .clip(shape)
                     .background(surface)
-                    .border(0.8.dp, outline, shape)
                     .padding(vertical = 7.dp),
             ) {
                 ProfileMenuItem("Edit profile", R.drawable.ic_edit_profile, foreground) {
