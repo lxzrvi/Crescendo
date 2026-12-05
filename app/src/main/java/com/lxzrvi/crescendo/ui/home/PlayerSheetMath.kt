@@ -9,6 +9,13 @@ internal fun sheetProgressAfterDrag(progress: Float, upwardPixels: Float, height
 internal fun miniSheetDragRange(heightPixels: Int): Int =
     (heightPixels.coerceAtLeast(1) * 0.55f).roundToInt().coerceAtLeast(1)
 
+/** Let the dock lift first; the full player then follows from below without an opacity fade. */
+internal fun miniPlayerLiftProgress(progress: Float): Float =
+    (progress.coerceIn(0f, 1f) / 0.18f).coerceIn(0f, 1f)
+
+internal fun playerSheetRevealProgress(progress: Float): Float =
+    ((progress.coerceIn(0f, 1f) - 0.18f) / 0.82f).coerceIn(0f, 1f)
+
 /** Only forward real travel, discarding overscroll until the finger returns. */
 internal fun miniSheetAppliedDelta(previous: Float, current: Float, remainingTravel: Float): Float {
     val limit = remainingTravel.coerceAtLeast(0f)

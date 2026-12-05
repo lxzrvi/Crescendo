@@ -143,14 +143,6 @@ internal fun LibraryCollectionsPage(
                         top = contentTopInset + 18.dp, bottom = bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    item(key = "library-heading") {
-                        Column(Modifier.padding(end = 48.dp, bottom = 12.dp)) {
-                            Text("Your library", color = colors.onBackground, style = AppText.pageHeading)
-                            Text("${songs.size} songs · all yours, on this device",
-                                color = colors.onBackground.copy(alpha = 0.58f), fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 5.dp))
-                        }
-                    }
                     if (library is MusicLibraryState.Error) {
                         item(key = "library-error") {
                             Text(library.message, color = colors.onBackground.copy(alpha = 0.65f),
@@ -174,10 +166,6 @@ internal fun LibraryCollectionsPage(
                                     boundsTransform = { _, _ -> tween(500, easing = FastOutSlowInEasing) },
                                 )) { onCategoryChange(CollectionKind.Recent) }
                         }
-                    }
-                    item(key = "library-collections-heading") {
-                        Text("Explore your music", color = colors.onBackground, style = AppText.sectionHeading,
-                            modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
                     }
                     items(otherCollections, key = { it.name }) { tile ->
                         LibraryCollectionRow(tile, counts[tile] ?: 0,

@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -46,7 +45,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -60,6 +58,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
+import com.styropyr0.prismal.PrismalBackdrop
+import dev.chrisbanes.haze.HazeInput
 import kotlinx.coroutines.launch
 
 /** A compact, text-labelled profile options card anchored below the avatar. */
@@ -71,6 +71,9 @@ internal fun ProfileMenu(
     onExpandedChange: (Boolean) -> Unit,
     onSettings: () -> Unit,
     onPhotoVersionChange: (Long) -> Unit,
+    pageBackdrop: PrismalBackdrop,
+    pageInput: HazeInput.Sources,
+    liveBlur: Boolean,
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -95,8 +98,8 @@ internal fun ProfileMenu(
 
     val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val foreground = colors.onSurface
-    val surface = if (dark) Color(0xFF202126).copy(alpha = 0.99f)
-        else Color(0xFFFAFAFC).copy(alpha = 0.99f)
+    val surface = if (dark) Color(0xFF202126).copy(alpha = if (liveBlur) 0.76f else 0.97f)
+        else Color(0xFFFAFAFC).copy(alpha = if (liveBlur) 0.82f else 0.98f)
     val shape = RoundedCornerShape(18.dp)
 
     Box(Modifier.fillMaxSize()) {
@@ -129,8 +132,11 @@ internal fun ProfileMenu(
             Column(
                 Modifier.width(224.dp)
                     .shadow(14.dp, shape)
-                    .clip(shape)
-                    .background(surface)
+                    .prismalLiveSurface(
+                        backdrop = pageBackdrop, fallbackInput = pageInput, liveBlur = liveBlur,
+                        tint = surface, cornerRadius = 18.dp, blurRadius = 16.dp,
+                        refractionHeight = 14.dp, refractionAmount = 22.dp,
+                    )
                     .padding(vertical = 7.dp),
             ) {
                 ProfileMenuItem("Edit profile", R.drawable.ic_edit_profile, foreground) {

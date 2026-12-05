@@ -107,6 +107,7 @@ internal fun MiniPlayer(
     barHeight: Dp,
     sheetProgress: Float,
     sheetTravelPx: Int,
+    screenWidthPx: Int,
     onToggle: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -186,7 +187,6 @@ internal fun MiniPlayer(
     val view = LocalView.current
     val latestNextSong by rememberUpdatedState(nextSong)
     val latestPreviousSong by rememberUpdatedState(previousSong)
-    val latestCompact by rememberUpdatedState(fraction)
     val artworkGap = 4.dp
     val artworkSize = (barHeight - artworkGap * 2).coerceAtLeast(1.dp)
     val previewSizePx = with(density) { artworkSize.roundToPx() }
@@ -198,6 +198,7 @@ internal fun MiniPlayer(
     var rawDrag by remember { mutableFloatStateOf(0f) }
     var upwardDrag by remember { mutableFloatStateOf(0f) }
     var trackWidth by remember { mutableIntStateOf(1) }
+    var cardWidthPx by remember { mutableIntStateOf(1) }
     var swipeJob by remember { mutableStateOf<Job?>(null) }
     val threshold = with(density) { 36.dp.toPx() }
     val openThreshold = with(density) { 54.dp.toPx() }
@@ -216,18 +217,14 @@ internal fun MiniPlayer(
             val animation = Animatable(start)
             if (direction != 0) {
                 val sign = if (start < 0f) -1f else 1f
-                val compactSwipe = latestCompact > 0.56f
-                // In the expanded player, finish exactly when the preview is
-                // centered. Switching to the same real song at x=0 avoids the
-                // old cover flashing back in from the opposite side.
-                val travel = if (compactSwipe) threshold * 1.3f else trackWidth.toFloat().coerceAtLeast(1f)
-                animation.animateTo(sign * travel, tween(155, easing = FastOutSlowInEasing)) { drag = value }
+                val travel = (screenWidthPx.coerceAtLeast(1) + cardWidthPx).toFloat()
+                // Move the complete glass dock out first, then bring the next
+                // song back as one stable card instead of sliding its contents inside.
+                animation.animateTo(sign * travel, tween(175, easing = FastOutSlowInEasing)) { drag = value }
                 if (direction > 0) latestNext() else latestPrevious()
-                if (compactSwipe) {
-                    animation.snapTo(-sign * threshold * 0.35f)
-                    drag = animation.value
-                    animation.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 280f)) { drag = value }
-                } else drag = 0f
+                animation.snapTo(-sign * threshold * 0.42f)
+                drag = animation.value
+                animation.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 300f)) { drag = value }
             } else {
                 animation.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 300f)) { drag = value }
             }
@@ -236,7 +233,8 @@ internal fun MiniPlayer(
 
     Box(
         modifier = modifier.fillMaxWidth().height(barHeight)
-            // Keep gesture coordinates stationary while the visual layer follows the finger.
+            .onSizeChanged { cardWidthPx = it.width.coerceAtLeast(1) }
+            // Hit testing stays anchored to the dock slot while the complete glass card follows the finger.
             .pointerInput(rtl, threshold, openThreshold, hapticsEnabled, song.id, sheetTravelPx) {
                 var axis = SwipeAxis.Undecided
                 var armedDirection = 0
@@ -266,7 +264,7 @@ internal fun MiniPlayer(
                         if (axis == SwipeAxis.Undecided) axis = swipeAxis(amount.x, amount.y)
                         when (axis) {
                             SwipeAxis.Horizontal -> {
-                                val max = maxOf(trackWidth.toFloat(), minimumTravel)
+                                val max = maxOf(cardWidthPx.toFloat() * 0.86f, minimumTravel)
                                 rawDrag += amount.x
                                 val physicalDirection = miniSwipeDirection(rawDrag, 0f, rtl)
                                 val available = (physicalDirection > 0 && latestNextSong != null && latestNextSong?.id != song.id) ||
@@ -311,14 +309,18 @@ internal fun MiniPlayer(
                 )
             }
             .graphicsLayer {
-                // Sideways swipes never move or stretch the glass container.
-                // Crossfade it against the same progress that opens the full sheet.
                 val opening = sheetProgress.coerceIn(0f, 1f)
-                val lift = minOf(sheetTravelPx.coerceAtLeast(1) * 0.14f, with(density) { 112.dp.toPx() })
-                translationY = -lift * opening
-                scaleX = 1f - 0.018f * opening
-                scaleY = 1f - 0.035f * opening
-                alpha = (1f - opening * 1.35f).coerceIn(0f, 1f)
+                val lift = miniPlayerLiftProgress(opening)
+                val horizontalPull = (drag / size.width.coerceAtLeast(1f)).coerceIn(-1f, 1f)
+                val stretch = abs(horizontalPull)
+                // The whole dock follows the finger as one card; its contents do
+                // not slide independently. A restrained scale/tilt adds a soft pull.
+                translationX = drag
+                translationY = -with(density) { 54.dp.toPx() } * lift
+                scaleX = (1f + stretch * 0.075f) * (1f - 0.018f * lift)
+                scaleY = (1f - stretch * 0.025f) * (1f - 0.035f * lift)
+                rotationZ = horizontalPull * 1.1f
+                alpha = 1f
             }.blockTouchThrough().then(glass)
             .clickable(role = Role.Button, onClick = onOpen)
             .semantics {
@@ -353,27 +355,14 @@ internal fun MiniPlayer(
         if (expandedAlpha > 0.01f) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = expandedAlpha }
                 .padding(start = artworkGap, end = 3.dp, top = artworkGap, bottom = artworkGap).clipToBounds()) {
-                // Track content is clipped at the OUTER edge, not at the buttons.
-                // It therefore passes underneath the stationary controls on a swipe.
+                // Keep track content locked to the glass card; the whole card
+                // translates and stretches together while playback changes on release.
                 Box(Modifier.fillMaxSize().onSizeChanged {
                     trackWidth = (it.width - with(density) { 80.dp.roundToPx() }).coerceAtLeast(1)
                 }) {
-                    val width = trackWidth.toFloat().coerceAtLeast(1f)
                     val contentWidth = with(density) { trackWidth.toDp() }
-                    val amount = (abs(drag) / width).coerceIn(0f, 1f)
-                    val preview = if (miniSwipeDirection(drag, 0f, rtl) > 0) nextSong else previousSong
-                    if (abs(drag) > 0.5f && preview != null && preview.id != song.id) {
-                        MiniTrackContent(preview, artwork, null, radius, artworkSize, artworkGap,
-                            Modifier.width(contentWidth).fillMaxHeight().graphicsLayer {
-                                translationX = (if (drag < 0f) width else -width) + drag
-                                alpha = (amount * 2f).coerceIn(0f, 1f)
-                            })
-                    }
                     MiniTrackContent(song, artwork, error, radius, artworkSize, artworkGap,
-                        Modifier.width(contentWidth).fillMaxHeight().graphicsLayer {
-                            translationX = drag
-                            alpha = (1f - amount * 1.12f).coerceIn(0f, 1f)
-                        })
+                        Modifier.width(contentWidth).fillMaxHeight())
                 }
                 Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onToggle)

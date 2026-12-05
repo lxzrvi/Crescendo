@@ -19,6 +19,30 @@ class HomeSessionTest {
     }
 
     @Test
+    fun recommendationsKeepTheirOrderAcrossResumesAndLibraryRescans() {
+        val seed = 0x13579BDF2468ACE0L
+        val first = stableRecommendationOrder(songs, seed, id = { it })
+        val reopened = stableRecommendationOrder(songs.reversed(), seed, id = { it })
+        assertEquals(first, reopened)
+        assertEquals(songs.toSet(), first.toSet())
+        assertEquals(first, stableRecommendationOrder(songs, seed, id = { it }))
+    }
+
+    @Test
+    fun coldRecommendationSessionsCanRefreshTheirOrder() {
+        val firstSession = stableRecommendationOrder(songs, 120L, id = { it })
+        val relaunched = stableRecommendationOrder(songs, 121L, id = { it })
+        assertNotEquals(firstSession, relaunched)
+    }
+
+    @Test
+    fun recommendationSeedSeparatesTopPicksAndQuickPicks() {
+        val top = stableRecommendationOrder(songs, 99L, variation = 1L, id = { it })
+        val quick = stableRecommendationOrder(songs, 99L, variation = 2L, id = { it })
+        assertNotEquals(top, quick)
+    }
+
+    @Test
     fun newOpeningAvoidsRepeatingTheFirstPick() {
         val previous = shuffleForSession(songs, 77L, null) { it }.first()
         // The same seed deliberately exercises the collision/replacement path.

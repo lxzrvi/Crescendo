@@ -386,13 +386,13 @@ internal fun NowPlayingScreen(
         )
     }.graphicsLayer {
         // Pointer input stays in the stationary parent while this surface moves.
-        val p = sheetProgress.coerceIn(0f, 1f)
+        val p = playerSheetRevealProgress(sheetProgress)
         val back = sheetBackProgress.coerceIn(0f, 1f)
         translationY = size.height * (1f - p) + sheetBackOffsetDp(back).dp.toPx()
         val scale = sheetBackScale(back)
         scaleX = scale
         scaleY = scale
-        alpha = (p * 2f).coerceIn(0f, 1f)
+        alpha = 1f
         val backCorner = sheetBackCornerDp(back).dp
         shape = RoundedCornerShape(topStart = 32.dp * (1f - p) + backCorner,
             topEnd = 32.dp * (1f - p) + backCorner,

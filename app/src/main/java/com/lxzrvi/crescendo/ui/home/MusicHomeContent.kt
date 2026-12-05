@@ -737,7 +737,6 @@ internal fun LikedSongsPage(
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
     val songs = (library as? MusicLibraryState.Ready)?.songs.orEmpty()
     val likedSongs = remember(songs, liked) { songs.filter { it.historyKey in liked } }
     LazyColumn(
@@ -751,17 +750,6 @@ internal fun LikedSongsPage(
         ),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        item(key = "liked-heading") {
-            Column(Modifier.padding(end = 56.dp, bottom = 14.dp)) {
-                Text("Liked songs", color = colors.onBackground, style = AppText.pageHeading)
-                Text(
-                    if (likedSongs.size == 1) "1 song" else "${likedSongs.size} songs",
-                    color = colors.onBackground.copy(alpha = 0.58f),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 5.dp),
-                )
-            }
-        }
         when (library) {
             MusicLibraryState.Loading -> item(key = "liked-loading") { LoadingLibrary() }
             is MusicLibraryState.Error -> item(key = "liked-error") { LibraryMessage(library.message, false) }
@@ -787,6 +775,59 @@ internal fun LikedSongsPage(
                             ),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MusicSearchResultsPage(
+    query: String,
+    candidates: List<Song>,
+    library: MusicLibraryState,
+    artwork: AlbumArtworkLoader,
+    currentSong: Song?,
+    isPlaying: Boolean,
+    onSongClick: (Song) -> Unit,
+    listState: LazyListState,
+    contentTopInset: Dp,
+    bottomPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val needle = query.trim()
+    val filteredState = remember(candidates) { androidx.compose.runtime.mutableStateOf(emptyList<Song>()) }
+    LaunchedEffect(candidates, needle) {
+        filteredState.value = withContext(Dispatchers.Default) {
+            if (needle.isEmpty()) candidates else candidates.filter { song ->
+                song.title.contains(needle, ignoreCase = true) ||
+                    song.artist.contains(needle, ignoreCase = true) ||
+                    song.album.contains(needle, ignoreCase = true)
+            }
+        }
+    }
+    val filtered = filteredState.value
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = ContentSidePadding, end = ContentSidePadding,
+            top = contentTopInset + 12.dp, bottom = bottomPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        when (library) {
+            MusicLibraryState.Loading -> item(key = "search-loading") { LoadingLibrary() }
+            is MusicLibraryState.Error -> item(key = "search-error") { LibraryMessage(library.message, false) }
+            is MusicLibraryState.Ready -> {
+                if (filtered.isEmpty()) {
+                    item(key = "search-empty") { LibraryMessage("No songs match your search.", false) }
+                } else items(filtered, key = { it.id }) { song ->
+                    SongListRow(
+                        song = song, artwork = artwork,
+                        playing = isPlaying && currentSong?.id == song.id,
+                        onClick = { onSongClick(song) },
+                    )
                 }
             }
         }

@@ -105,11 +105,9 @@ internal fun PlaylistsPage(
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (selected == null) {
-            item(key = "playlist-heading") {
-                Row(Modifier.fillMaxWidth().padding(end = 48.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("Playlists", style = AppText.pageHeading, color = colors.onBackground,
-                        modifier = Modifier.weight(1f))
+            item(key = "playlist-actions") {
+                Row(Modifier.fillMaxWidth().padding(end = 48.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { dialogs.creating = true }) { Text("Create") }
                 }
             }

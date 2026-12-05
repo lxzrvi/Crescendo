@@ -12,6 +12,14 @@ class PlayerSheetMathTest {
         assertEquals(0f, sheetProgressAfterDrag(0.1f, -800f, 800), 0.0001f)
     }
 
+    @Test fun dockLiftsBeforeTheFullPlayerSlidesInWithoutFading() {
+        assertEquals(0f, miniPlayerLiftProgress(0f), 0.0001f)
+        assertEquals(1f, miniPlayerLiftProgress(0.18f), 0.0001f)
+        assertEquals(0f, playerSheetRevealProgress(0.18f), 0.0001f)
+        assertEquals(0.5f, playerSheetRevealProgress(0.59f), 0.0001f)
+        assertEquals(1f, playerSheetRevealProgress(1f), 0.0001f)
+    }
+
     @Test fun miniDragDiscardsOverscrollAndReversesWithoutJumping() {
         assertEquals(550, miniSheetDragRange(1000))
         assertEquals(1, miniSheetDragRange(0))

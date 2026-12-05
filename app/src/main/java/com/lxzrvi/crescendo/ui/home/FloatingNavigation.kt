@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,7 @@ internal fun MiniPlayerDock(
         val available = (maxWidth - 24.dp).coerceAtLeast(64.dp)
         val compactWidth = minOf(104.dp, available)
         val width = lerp(available, compactWidth, compact.coerceIn(0f, 1f))
+        val screenWidthPx = with(LocalDensity.current) { maxWidth.roundToPx() }
         val searchIme = searching && imeVisible
         MiniPlayer(
             song = miniSong,
@@ -74,6 +76,7 @@ internal fun MiniPlayerDock(
             barHeight = 64.dp,
             sheetProgress = miniSheetProgress,
             sheetTravelPx = sheetTravelPx,
+            screenWidthPx = screenWidthPx,
             onToggle = onMiniToggle,
             onPrevious = onMiniPrevious,
             onNext = onMiniNext,

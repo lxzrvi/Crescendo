@@ -7,8 +7,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,9 +47,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -61,13 +64,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.pager.PagerState
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.ui.theme.BorelFamily
 import com.lxzrvi.crescendo.ui.theme.SfProFamily
+import com.styropyr0.prismal.PrismalBackdrop
+import dev.chrisbanes.haze.HazeInput
 import kotlinx.coroutines.Dispatchers
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -106,6 +113,9 @@ internal fun CrescendoTopBar(
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
     onSearchDone: () -> Unit,
+    pageBackdrop: PrismalBackdrop,
+    pageInput: HazeInput.Sources,
+    liveBlur: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -161,13 +171,19 @@ internal fun CrescendoTopBar(
                     modifier = Modifier.graphicsLayer {
                         alpha = 1f - morph
                         translationX = -with(density) { 42.dp.toPx() } * morph
+                        // Borel's baseline sits visually high; lower the wordmark
+                        // slightly so it centers with the 48dp search/profile controls.
+                        translationY = with(density) { 4.dp.toPx() } * (1f - morph)
                     },
                 )
             }
             Box(
                 modifier = Modifier.width(searchWidth).height(48.dp)
-                    .clip(capsule)
-                    .background(surface),
+                    .prismalLiveSurface(
+                        backdrop = pageBackdrop, fallbackInput = pageInput, liveBlur = liveBlur,
+                        tint = surface, cornerRadius = 24.dp, blurRadius = 7.dp,
+                        refractionHeight = 10.dp, refractionAmount = 16.dp,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (morph < 0.52f) {
@@ -218,6 +234,7 @@ internal fun CrescendoTopBar(
                         photoVersion = profilePhotoVersion,
                         expanded = profileExpanded,
                         surface = surface,
+                        pageBackdrop = pageBackdrop, pageInput = pageInput, liveBlur = liveBlur,
                         onClick = onProfileClick,
                         modifier = Modifier.requiredSize(48.dp),
                     )
@@ -233,6 +250,9 @@ private fun ProfileHeaderCircle(
     photoVersion: Long,
     expanded: Boolean,
     surface: Color,
+    pageBackdrop: PrismalBackdrop,
+    pageInput: HazeInput.Sources,
+    liveBlur: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -243,8 +263,11 @@ private fun ProfileHeaderCircle(
         value = if (photoVersion > 0L) withContext(Dispatchers.IO) { store.load(maxSide = 96) } else null
     }
     Box(
-        modifier = modifier.clip(CircleShape).background(surface)
-            .clickable(role = Role.Button, onClick = onClick)
+        modifier = modifier.prismalLiveSurface(
+            backdrop = pageBackdrop, fallbackInput = pageInput, liveBlur = liveBlur,
+            tint = surface, cornerRadius = 24.dp, blurRadius = 7.dp,
+            refractionHeight = 10.dp, refractionAmount = 16.dp,
+        ).clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = "Profile, ${profileName.ifBlank { "Listener" }}"
                 this.selected = expanded
@@ -345,14 +368,38 @@ internal fun SmoothSwipeTabRow(
         androidx.compose.runtime.derivedStateOf { pagerState.currentPage }
     }
     val colors = MaterialTheme.colorScheme
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 42.dp.toPx() }
+    val latestTabSelected by rememberUpdatedState(onTabSelected)
     Row(
-        modifier = modifier.fillMaxWidth().height(46.dp).padding(horizontal = 12.dp),
+        modifier = modifier.fillMaxWidth().height(46.dp).padding(horizontal = 12.dp)
+            .pointerInput(selectedPage, rtl, swipeThresholdPx) {
+                var dragDistance = 0f
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { change, amount ->
+                        dragDistance += amount
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        if (abs(dragDistance) >= swipeThresholdPx) {
+                            val physicalDirection = if (dragDistance < 0f) 1 else -1
+                            val direction = if (rtl) -physicalDirection else physicalDirection
+                            val target = (selectedPage + direction).coerceIn(0, tabs.lastIndex)
+                            if (target != selectedPage) latestTabSelected(tabs[target])
+                        }
+                        dragDistance = 0f
+                    },
+                    onDragCancel = { dragDistance = 0f },
+                )
+            },
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEachIndexed { index, tab ->
             val selectedTab = index == selectedPage
             Box(
-                modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp)
+                modifier = Modifier.fillMaxHeight().padding(horizontal = 3.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -370,7 +417,7 @@ internal fun SmoothSwipeTabRow(
                     color = if (selectedTab) colors.primary else colors.onBackground.copy(alpha = 0.68f),
                     fontFamily = SfProFamily,
                     fontSize = 14.sp,
-                    fontWeight = if (selectedTab) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,

@@ -99,6 +99,7 @@ import com.lxzrvi.crescendo.data.MusicPreferencesStore
 import com.lxzrvi.crescendo.data.PlaybackService
 import com.lxzrvi.crescendo.data.PlaylistController
 import com.lxzrvi.crescendo.data.PlaylistStore
+import com.lxzrvi.crescendo.data.Song
 import com.lxzrvi.crescendo.data.isVisibleSongDuration
 import com.lxzrvi.crescendo.data.rememberMusicLibrary
 import com.styropyr0.prismal.sources.prismalGlassLayer
@@ -108,6 +109,7 @@ import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -116,11 +118,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 internal const val PAGE_SOURCE_KEY = "page"
 private const val PLAYER_SOURCE_KEY = "now-playing"
+
+/** A fresh order per process, stable across lifecycle resumes and activity recreations. */
+private object HomeRecommendationSession {
+    val seed: Long = Random.nextLong()
+}
 
 internal enum class Destination(val label: String, @param:DrawableRes val icon: Int) {
     Home("Home", R.drawable.ic_nav_home),
@@ -174,11 +182,18 @@ private fun HomeScreenContent(
     val imeVisible = WindowInsets.isImeVisible
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
     var previousTab by rememberSaveable { mutableStateOf(Destination.Home) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        // Settings used to occupy a tab slot; discard that saved value after upgrades.
+        // Search used to be a separate destination. Restore it as an inline
+        // filter on the last valid tab instead of reopening a standalone page.
+        if (destination == Destination.Search) {
+            destination = previousTab.takeIf { it in appTabDestinations } ?: Destination.Home
+            searching = true
+        }
+        if (destination !in appTabDestinations && destination != Destination.Settings) destination = Destination.Home
         if (previousTab !in appTabDestinations) previousTab = Destination.Home
     }
-    var query by rememberSaveable { mutableStateOf("") }
     var libraryCategory by rememberSaveable { mutableStateOf<CollectionKind?>(null) }
     var playlistId by rememberSaveable { mutableStateOf<String?>(null) }
     var showProfile by rememberSaveable { mutableStateOf(false) }
@@ -198,7 +213,6 @@ private fun HomeScreenContent(
         profileName = name.trim().take(28).ifBlank { "Listener" }
         profilePrefs.edit().putString("name", profileName).apply()
     }
-    val recommendationPrefs = remember(context) { context.getSharedPreferences("home_recommendations", android.content.Context.MODE_PRIVATE) }
     val musicStore = remember(context) { MusicPreferencesStore(context) }
     var musicPreferences by remember(musicStore) { mutableStateOf(musicStore.load()) }
     val playlistController = remember(context) { PlaylistController(PlaylistStore(context)) }
@@ -286,11 +300,9 @@ private fun HomeScreenContent(
     LaunchedEffect(Unit) {
         if (!startupReady) startupPrefs.edit().putBoolean("animation_shown", true).apply()
     }
-    // New recommendations and greeting on every fresh launch or foreground reopen.
+    // Refresh the greeting on foreground resumes; seed recommendations once per process.
     val sessionSeed = remember(startupCycle) { Random.nextLong() }
-    val previousFirst = remember(sessionSeed) {
-        recommendationPrefs.getString("featured_first", null) to recommendationPrefs.getString("quick_first", null)
-    }
+    val recommendationSeed = HomeRecommendationSession.seed
     val sessionSongs = (library as? MusicLibraryState.Ready)?.songs.orEmpty()
     LaunchedEffect(library) {
         if (library is MusicLibraryState.Ready) playback.updateLibrary(library.songs)
@@ -301,18 +313,18 @@ private fun HomeScreenContent(
     LaunchedEffect(destination) {
         if (destination != Destination.Home) allSongsMenu = null
     }
-    val featuredSongs = remember(sessionSongs, sessionSeed, previousFirst.first) {
-        shuffleForSession(sessionSongs, sessionSeed, previousFirst.first) { it.id }.take(HERO_MAX_CARDS)
-    }
-    val quickSongs = remember(sessionSongs, sessionSeed, previousFirst.second) {
-        shuffleForSession(sessionSongs, sessionSeed xor 0x5DEECE66DL, previousFirst.second) { it.id }
-    }
-    LaunchedEffect(sessionSeed, featuredSongs.firstOrNull()?.id, quickSongs.firstOrNull()?.id) {
-        if (featuredSongs.isNotEmpty() && quickSongs.isNotEmpty()) {
-            recommendationPrefs.edit().putString("featured_first", featuredSongs.first().id)
-                .putString("quick_first", quickSongs.first().id).apply()
+    val recommendationOrders by produceState(
+        emptyList<Song>() to emptyList<Song>(),
+        sessionSongs,
+        recommendationSeed,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            stableRecommendationOrder(sessionSongs, recommendationSeed, 0x2A31L) { it.id }.take(HERO_MAX_CARDS) to
+                stableRecommendationOrder(sessionSongs, recommendationSeed, 0x5DEECE66DL) { it.id }
         }
     }
+    val featuredSongs = recommendationOrders.first
+    val quickSongs = recommendationOrders.second
     // Avoid leaving the branded screen up forever if a device's media provider hangs.
     LaunchedEffect(startupCycle) {
         if (!startupReady) {
@@ -338,7 +350,8 @@ private fun HomeScreenContent(
         }
     }
 
-    // A resumed activity refreshes recommendations, but never pauses the service.
+    // A resumed activity refreshes the greeting/hero session without changing
+    // the process-scoped recommendation order or pausing playback.
     DisposableEffect(lifecycle) {
         var wasStopped = false
         val observer = LifecycleEventObserver { _, event ->
@@ -347,7 +360,7 @@ private fun HomeScreenContent(
                     wasStopped = true
                 }
                 Lifecycle.Event.ON_RESUME -> if (wasStopped) {
-                    // Refresh this session's recommendations without replaying the loader.
+                    // Refresh the greeting without replaying the loader or reshuffling picks.
                     startupCycle++
                     wasStopped = false
                 }
@@ -374,8 +387,9 @@ private fun HomeScreenContent(
     val wallpaperBackdrop = rememberPrismalGlassLayer()
     val settingsBackdrop = rememberPrismalGlassLayer()
     val homeState = rememberLazyListState()
+    val restoredTab = if (destination == Destination.Search) previousTab else destination
     val mainPagerState = rememberPagerState(
-        initialPage = appTabDestinations.indexOf(destination).coerceAtLeast(0),
+        initialPage = appTabDestinations.indexOf(restoredTab).coerceAtLeast(0),
         pageCount = { appTabDestinations.size },
     )
     val quickState = rememberPagerState(pageCount = { QUICK_PICK_PAGES })
@@ -386,15 +400,10 @@ private fun HomeScreenContent(
     val libraryDetailState = rememberLazyListState()
     val settingsState = rememberLazyListState()
     val searchState = rememberLazyListState()
-    LaunchedEffect(mainPagerState) {
-        snapshotFlow { mainPagerState.settledPage }.distinctUntilChanged().collect { index ->
-            val tab = appTabDestinations.getOrNull(index) ?: return@collect
-            if (destination != Destination.Search && destination != Destination.Settings) {
-                destination = tab
-                previousTab = tab
-            }
-        }
-    }
+    val homeSearchState = rememberLazyListState()
+    val likedSearchState = rememberLazyListState()
+    val playlistSearchState = rememberLazyListState()
+    val librarySearchState = rememberLazyListState()
     fun stateFor(page: Destination): LazyListState = when (page) {
         Destination.Home -> homeState
         Destination.Liked -> likedState
@@ -403,8 +412,34 @@ private fun HomeScreenContent(
         Destination.Settings -> settingsState
         Destination.Search -> searchState
     }
-    LaunchedEffect(query) { searchState.scrollToItem(0) }
-    LaunchedEffect(sessionSeed) { quickState.scrollToPage(0) }
+    fun stateForTab(page: Destination): LazyListState = when (page) {
+        Destination.Home -> homeState
+        Destination.Liked -> likedState
+        Destination.Playlist -> if (playlistId == null) playlistState else playlistDetailState
+        Destination.Library -> if (libraryCategory == null) libraryState else libraryDetailState
+        Destination.Settings, Destination.Search -> searchState
+    }
+    fun searchResultsStateFor(page: Destination): LazyListState = when (page) {
+        Destination.Home -> homeSearchState
+        Destination.Liked -> likedSearchState
+        Destination.Playlist -> playlistSearchState
+        Destination.Library -> librarySearchState
+        Destination.Settings, Destination.Search -> searchState
+    }
+    LaunchedEffect(mainPagerState) {
+        snapshotFlow { mainPagerState.settledPage }.distinctUntilChanged().collect { index ->
+            val tab = appTabDestinations.getOrNull(index) ?: return@collect
+            if (destination != Destination.Settings) {
+                if (tab != destination) stateForTab(tab).scrollToItem(0)
+                destination = tab
+                previousTab = tab
+            }
+        }
+    }
+    LaunchedEffect(query, destination, playlistId) {
+        if (destination in appTabDestinations) searchResultsStateFor(destination).scrollToItem(0)
+        else searchState.scrollToItem(0)
+    }
     val density = LocalDensity.current
     val statusStrength = remember(destination, homeState) {
         derivedStateOf {
@@ -416,7 +451,7 @@ private fun HomeScreenContent(
     val headerScrollState = stateFor(destination)
     val headerCollapseAnimation = remember { Animatable(0f) }
     fun currentHeaderCollapseTarget(): Float {
-        if (destination == Destination.Search || destination == Destination.Settings) return 0f
+        if (searching || destination == Destination.Settings) return 0f
         val scrollPx = if (headerScrollState.firstVisibleItemIndex > 0) headerTravelPx
             else headerScrollState.firstVisibleItemScrollOffset.toFloat()
         return scrollPx.coerceIn(0f, headerTravelPx)
@@ -436,7 +471,7 @@ private fun HomeScreenContent(
         snapshotFlow { headerScrollState.isScrollInProgress to currentHeaderCollapseTarget() }
             .distinctUntilChanged()
             .collect { (scrolling, target) ->
-                if (scrolling) headerCollapseAnimation.snapTo(target)
+                if (scrolling && !searching) headerCollapseAnimation.snapTo(target)
             }
     }
     LaunchedEffect(destination, headerScrollState) {
@@ -453,37 +488,62 @@ private fun HomeScreenContent(
         val index = appTabDestinations.indexOf(tab)
         if (index < 0) return
         if (imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
+        searching = false
+        query = ""
         showProfile = false
-        previousTab = tab
-        destination = tab
-        sheetScope.launch { mainPagerState.animateScrollToPage(index) }
+        sheetScope.launch {
+            // Each tab begins at its own top so the shared header can ease back
+            // down consistently instead of restoring a half-collapsed position.
+            stateForTab(tab).scrollToItem(0)
+            previousTab = tab
+            destination = tab
+            mainPagerState.animateScrollToPage(index)
+        }
     }
     fun openSettings() {
         if (imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
         if (destination in appTabDestinations) previousTab = destination
+        searching = false
+        query = ""
         showProfile = false
         destination = Destination.Settings
     }
     fun openSearch() {
-        if (destination == Destination.Search) return
-        previousTab = destination.takeIf { it in appTabDestinations } ?: previousTab
+        if (searching) return
+        if (destination == Destination.Settings) {
+            val tab = previousTab.takeIf { it in appTabDestinations } ?: Destination.Home
+            val index = appTabDestinations.indexOf(tab)
+            destination = tab
+            sheetScope.launch {
+                stateForTab(tab).scrollToItem(0)
+                mainPagerState.animateScrollToPage(index)
+            }
+        }
         showProfile = false
-        destination = Destination.Search
+        searching = true
+        sheetScope.launch {
+            headerCollapseAnimation.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
+        }
     }
     fun closeSearch() {
         keyboard?.hide()
         focusManager.clearFocus(force = true)
-        selectTab(previousTab)
+        searching = false
+        query = ""
+        sheetScope.launch {
+            headerCollapseAnimation.animateTo(currentHeaderCollapseTarget(),
+                tween(240, easing = FastOutSlowInEasing))
+        }
     }
     fun preparePlayerOpen() {
-        if (destination == Destination.Search && imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
+        if (searching && imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
         allSongsMenu = null
         showProfile = false
     }
-    BackHandler(enabled = destination != Destination.Home) {
+    BackHandler(enabled = searching || destination != Destination.Home) {
         when {
-            destination == Destination.Search && imeVisible -> keyboard?.hide()
-            destination == Destination.Search -> closeSearch()
+            searching && imeVisible -> keyboard?.hide()
+            searching -> closeSearch()
             destination == Destination.Settings -> selectTab(previousTab)
             destination == Destination.Library && libraryCategory != null -> libraryCategory = null
             destination == Destination.Playlist && playlistId != null -> playlistId = null
@@ -535,14 +595,14 @@ private fun HomeScreenContent(
 
     val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val contentTopInset by animateDpAsState(
-        targetValue = statusInset + 64.dp + if (destination == Destination.Search || destination == Destination.Settings) 0.dp else 46.dp,
+        targetValue = statusInset + 64.dp + if (destination == Destination.Settings) 0.dp else 46.dp,
         animationSpec = tween(360, easing = FastOutSlowInEasing),
         label = "topChromeContentInset",
     )
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val imeInset = if (destination == Destination.Search) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
+    val imeInset = if (searching) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
     val pageBottomPadding = maxOf(bottomInset, imeInset) + when {
-        destination == Destination.Search && imeVisible -> 92.dp
+        searching && imeVisible -> 92.dp
         currentSong != null -> 100.dp
         else -> 28.dp
     }
@@ -565,11 +625,7 @@ private fun HomeScreenContent(
                         .background(colors.background),
                 ) {
                     AnimatedContent(
-                        targetState = when (destination) {
-                            Destination.Search -> Destination.Search
-                            Destination.Settings -> Destination.Settings
-                            else -> null
-                        },
+                        targetState = destination.takeIf { it == Destination.Settings },
                         modifier = Modifier.fillMaxSize().clipToBounds(),
                         transitionSpec = {
                             val incoming = slideInHorizontally(
@@ -584,23 +640,7 @@ private fun HomeScreenContent(
                         },
                         label = "auxiliaryPageTransition",
                     ) { auxiliaryPage ->
-                        if (auxiliaryPage == Destination.Search) {
-                            MusicListPage(
-                                destination = Destination.Search, library = library, query = query, artwork = artwork,
-                                currentSong = currentSong, isPlaying = playback.isPlaying, onSongClick = playback::select,
-                                appearance = appearance, onAppearanceChange = onAppearanceChange,
-                                musicPreferences = musicPreferences, onMusicPreferencesChange = { updated ->
-                                    musicPreferences = updated; musicStore.save(updated)
-                                },
-                                profileName = profileName, onProfileNameChange = ::updateProfileName,
-                                sleepDeadlineMs = playback.sleepDeadlineMs, onSleepTimer = { minutes ->
-                                    val deadline = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes * 60_000L
-                                    playback.setSleepDeadline(deadline)
-                                }, settingsBackdrop = settingsBackdrop,
-                                listState = searchState, contentTopInset = contentTopInset,
-                                bottomPadding = pageBottomPadding, modifier = Modifier.fillMaxSize(),
-                            )
-                        } else if (auxiliaryPage == Destination.Settings) {
+                        if (auxiliaryPage == Destination.Settings) {
                             Box(Modifier.fillMaxSize()) {
                                 Box(Modifier.fillMaxSize()
                                     .prismalGlassLayer(settingsBackdrop)
@@ -630,7 +670,29 @@ private fun HomeScreenContent(
                             ) { pageIndex ->
                                 Box(Modifier.fillMaxSize().clipToBounds()) {
                                     val page = appTabDestinations[pageIndex]
-                                    when (page) {
+                                    if (searching && query.isNotBlank()) {
+                                        val playlistSnapshot = playlistController.playlists
+                                        val candidates = remember(page, sessionSongs, liked, playlistSnapshot, playlistId) {
+                                            when (page) {
+                                                Destination.Liked -> sessionSongs.filter { it.historyKey in liked }
+                                                Destination.Playlist -> {
+                                                    val selectedIds = playlistSnapshot.firstOrNull { it.id == playlistId }?.songIds
+                                                        ?: playlistSnapshot.flatMap { it.songIds }
+                                                    val playlistSongIds = selectedIds.toSet()
+                                                    sessionSongs.filter { it.id in playlistSongIds }
+                                                }
+                                                Destination.Home, Destination.Library -> sessionSongs
+                                                Destination.Settings, Destination.Search -> emptyList()
+                                            }
+                                        }
+                                        MusicSearchResultsPage(
+                                            query = query, candidates = candidates, library = library, artwork = artwork,
+                                            currentSong = currentSong, isPlaying = playback.isPlaying,
+                                            onSongClick = playback::select, listState = searchResultsStateFor(page),
+                                            contentTopInset = contentTopInset, bottomPadding = pageBottomPadding,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else when (page) {
                                         Destination.Home -> Box(Modifier.fillMaxSize()) {
                                             // The personal photo is Home's page background, not a shared tab wallpaper.
                                             Box(Modifier.fillMaxSize()
@@ -698,7 +760,7 @@ private fun HomeScreenContent(
                 ) {
                     CrescendoTopBar(
                         profileName = profileName, profilePhotoVersion = profilePhotoVersion,
-                        profileExpanded = showProfile, searching = destination == Destination.Search, query = query,
+                        profileExpanded = showProfile, searching = searching, query = query,
                         onQueryChange = { query = it.take(120) },
                         onProfileClick = {
                             if (imeVisible) { keyboard?.hide(); focusManager.clearFocus(force = true) }
@@ -706,6 +768,7 @@ private fun HomeScreenContent(
                         },
                         onOpenSearch = ::openSearch, onCloseSearch = ::closeSearch,
                         onSearchDone = { keyboard?.hide(); focusManager.clearFocus(force = true) },
+                        pageBackdrop = pageBackdrop, pageInput = pageInput, liveBlur = appearance.liveBlur,
                         modifier = Modifier.fillMaxWidth().graphicsLayer {
                             val collapse = headerCollapseAnimation.value.coerceIn(0f, headerTravelPx)
                             translationY = -collapse
@@ -718,7 +781,7 @@ private fun HomeScreenContent(
                         .padding(top = statusInset).height(110.dp).clipToBounds(),
                 ) {
                     AnimatedVisibility(
-                        visible = destination != Destination.Search && destination != Destination.Settings,
+                        visible = destination != Destination.Settings,
                         modifier = Modifier.align(Alignment.TopStart).graphicsLayer {
                             translationY = headerTravelPx - headerCollapseAnimation.value.coerceIn(0f, headerTravelPx)
                         },
@@ -729,7 +792,7 @@ private fun HomeScreenContent(
                     }
                 }
                 MiniPlayerDock(
-                    searching = destination == Destination.Search, imeVisible = imeVisible,
+                    searching = searching, imeVisible = imeVisible,
                     miniSong = currentSong, miniPreviousSong = playback.peekPrevious(sessionSongs),
                     miniNextSong = playback.peekNext(sessionSongs), artwork = artwork,
                     miniPlaying = playback.isPlaying, miniLoading = playback.isLoading,
@@ -750,7 +813,7 @@ private fun HomeScreenContent(
                         enabled = allSongsMenu != null) { allSongsMenu = null })
             }
         }
-        // Keep the profile card outside the backdrop-blurred page layer so its text stays crisp.
+        // Keep the menu overlay outside the page blur; its card samples the live backdrop while text stays legible.
         Box(Modifier.fillMaxSize().then(if (playerSurfaceVisible || songOptions.visible)
             Modifier.clearAndSetSemantics { } else Modifier)) {
             ProfileMenu(
@@ -761,6 +824,7 @@ private fun HomeScreenContent(
                 },
                 onSettings = ::openSettings,
                 onPhotoVersionChange = { profilePhotoVersion = it },
+                pageBackdrop = pageBackdrop, pageInput = pageInput, liveBlur = appearance.liveBlur,
             )
         }
         if (playerSurfaceVisible) currentSong?.let { song ->

@@ -250,27 +250,6 @@ internal fun HomeHero(
                 Box(Modifier.matchParentSize().ambientCoverGlow(
                     ambientMain, ambientSecond, ambientThird, ambientFourth, ambientFifth, ambientLower, phase,
                 ))
-                if (displayedSong != null) {
-                    Box(
-                        Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                            .height(topChromeInset + 30.dp).clipToBounds(),
-                    ) {
-                        SongArtwork(
-                            displayedSong, artwork,
-                            Modifier.fillMaxSize().graphicsLayer {
-                                alpha = if (dark) 0.38f else 0.28f
-                                scaleX = 1.08f
-                                scaleY = 1.08f
-                            },
-                            coverSize,
-                        )
-                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                            0f to colors.background.copy(alpha = if (dark) 0.12f else 0.06f),
-                            0.62f to colors.background.copy(alpha = if (dark) 0.30f else 0.18f),
-                            1f to colors.background.copy(alpha = if (dark) 0.58f else 0.44f),
-                        )))
-                    }
-                }
                 val coverPx = with(density) { coverSize.toPx() }.coerceAtLeast(1f)
                 Box(
                     Modifier.align(Alignment.TopEnd)
