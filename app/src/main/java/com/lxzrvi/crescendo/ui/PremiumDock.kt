@@ -1,0 +1,757 @@
+/*
+ * Premium monochrome dock: navbar + search + mini player with live blur.
+ *
+ * Live blur needs Android 12+. Older versions get a solid translucent fill.
+ */
+package com.lxzrvi.crescendo.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// ---------------------------------------------------------------- tokens
+
+private data class Palette(
+    val bg: Color, val surface: Color, val fill: Color,
+    val fg: Color, val muted: Color, val glass: Color, val dark: Boolean
+)
+
+private val Light = Palette(
+    Color(0xFFEFEFEF), Color.White, Color(0x14000000),
+    Color(0xFF0D0D0D), Color(0xFF575757), Color(0x40FFFFFF), false
+)
+private val Dark = Palette(
+    Color(0xFF0A0A0A), Color(0xFF171717), Color(0x1FFFFFFF),
+    Color(0xFFF4F4F4), Color(0xFFABABAB), Color(0x52282828), true
+)
+
+private val LocalPalette = staticCompositionLocalOf { Light }
+
+/* Critically damped springs: quick, no overshoot, no shake */
+private fun <T> snappy() = spring<T>(dampingRatio = 1f, stiffness = 500f)
+
+private enum class ThemeMode { System, Light, Dark }
+
+// ---------------------------------------------------------------- data
+
+private data class Entry(val title: String, val meta: String, val icon: ImageVector)
+
+private val tabTitles = listOf("Home", "Library", "Settings")
+
+private val pages = listOf(
+    listOf(
+        Entry("Today", "3 updates", Icons.Filled.AutoAwesome),
+        Entry("Recently Opened", "Design References", Icons.Filled.Schedule),
+        Entry("Favourites", "5 items", Icons.Filled.Favorite),
+        Entry("Morning Mix", "24 songs", Icons.Filled.MusicNote),
+        Entry("Focus Session", "45 minutes", Icons.Filled.Headphones),
+        Entry("Mood Board", "16 images", Icons.Filled.Image),
+        Entry("Upcoming", "2 events", Icons.Filled.CalendarMonth),
+        Entry("Downloads", "9 files", Icons.Filled.Download),
+        Entry("Voice Notes", "4 recordings", Icons.Filled.Mic),
+        Entry("Top Picks", "11 items", Icons.Filled.Star)
+    ),
+    listOf(
+        Entry("Saved Notes", "12 items", Icons.Filled.Bookmark),
+        Entry("Design References", "8 items", Icons.Filled.Folder),
+        Entry("Albums", "32 collections", Icons.Filled.Album),
+        Entry("Playlists", "14 lists", Icons.Filled.QueueMusic),
+        Entry("Artists", "58 names", Icons.Filled.Person),
+        Entry("Videos", "7 clips", Icons.Filled.Movie),
+        Entry("Reading List", "19 articles", Icons.Filled.MenuBook),
+        Entry("Archive", "41 items", Icons.Filled.Archive),
+        Entry("Color Palettes", "6 sets", Icons.Filled.Palette),
+        Entry("Code Snippets", "23 files", Icons.Filled.Code)
+    ),
+    listOf(
+        Entry("Notifications", "Alerts and sounds", Icons.Filled.Notifications),
+        Entry("Privacy", "Permissions", Icons.Filled.Lock),
+        Entry("Language", "English", Icons.Filled.Language),
+        Entry("Storage", "Cache and downloads", Icons.Filled.Storage),
+        Entry("Audio", "Equalizer and output", Icons.Filled.VolumeUp),
+        Entry("Accessibility", "Motion and text", Icons.Filled.Accessibility),
+        Entry("Backup", "Sync your data", Icons.Filled.Cloud),
+        Entry("About", "Version 1.0", Icons.Filled.Info)
+    )
+)
+
+// ---------------------------------------------------------------- app
+
+@Composable
+fun PremiumDockApp() {
+    var mode by rememberSaveable { mutableStateOf(ThemeMode.System) }
+    val dark = when (mode) {
+        ThemeMode.System -> isSystemInDarkTheme()
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    }
+    CompositionLocalProvider(LocalPalette provides if (dark) Dark else Light) {
+        Screen(mode, onMode = { mode = it })
+    }
+}
+
+@Composable
+private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
+    val p = LocalPalette.current
+    val haze = remember { HazeState() }
+    val bg by animateColorAsState(p.bg, tween(220), label = "bg")
+
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var compact by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+
+    val lists = listOf(rememberLazyListState(), rememberLazyListState(), rememberLazyListState())
+
+    fun closeSearch() {
+        searching = false
+        query = ""
+    }
+    BackHandler(enabled = searching) { closeSearch() }
+
+    /* Fold only after 40dp of deliberate travel in one direction */
+    val threshold = with(LocalDensity.current) { 40.dp.toPx() }
+    val scrollFold = remember(threshold) {
+        object : NestedScrollConnection {
+            var travel = 0f
+            override fun onPostScroll(
+                consumed: androidx.compose.ui.geometry.Offset,
+                available: androidx.compose.ui.geometry.Offset,
+                source: NestedScrollSource
+            ): androidx.compose.ui.geometry.Offset {
+                val dy = consumed.y
+                if (dy != 0f) {
+                    if (dy * travel < 0f) travel = 0f
+                    travel += dy
+                    if (travel < -threshold) compact = true
+                    if (travel > threshold) compact = false
+                }
+                if (available.y > 0f) compact = false // reached the top
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(bg)) {
+        /* Everything inside this box is what the glass blurs */
+        Box(Modifier.fillMaxSize().hazeSource(haze).background(bg)) {
+            AnimatedContent(
+                targetState = tab,
+                modifier = Modifier.fillMaxSize().nestedScroll(scrollFold),
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(snappy()) { dir * it / 12 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(snappy()) { -dir * it / 12 } + fadeOut(tween(120)))
+                },
+                label = "page"
+            ) { page ->
+                Page(page, lists[page], mode, onMode)
+            }
+
+            AnimatedVisibility(
+                visible = searching,
+                enter = slideInHorizontally(snappy()) { it / 12 } + fadeIn(tween(200)),
+                exit = slideOutHorizontally(snappy()) { it / 12 } + fadeOut(tween(140))
+            ) {
+                SearchPage(query) { page ->
+                    closeSearch()
+                    compact = false
+                    tab = page
+                }
+            }
+        }
+
+        Dock(
+            haze = haze,
+            tab = tab,
+            searching = searching,
+            compact = compact && !searching,
+            query = query,
+            onQuery = { query = it },
+            onTab = { tab = it; compact = false },
+            onExpand = { compact = false },
+            onSearch = { searching = true; compact = false },
+            onCloseSearch = { closeSearch() },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .padding(start = 12.dp, end = 12.dp, bottom = 18.dp)
+        )
+    }
+}
+
+// ---------------------------------------------------------------- pages
+
+private val pagePadding = PaddingValues(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 190.dp)
+
+@Composable
+private fun Title(title: String, subtitle: String) {
+    val p = LocalPalette.current
+    Column(Modifier.padding(bottom = 12.dp)) {
+        Text(title, color = p.fg, fontSize = 32.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp)
+        Text(subtitle, color = p.muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
+    /* Stagger plays when the page enters, not again while scrolling */
+    var entering by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(500)
+        entering = false
+    }
+
+    LazyColumn(
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = pagePadding,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { Title(tabTitles[page], if (page == 2) "Appearance" else "Drag the selector or open search") }
+        if (page == 2) item { ThemeSegment(mode, onMode) }
+        itemsIndexed(pages[page], key = { _, e -> e.title }) { i, entry ->
+            val play = remember { entering && i < 8 }
+            val enter = remember { Animatable(if (play) 0f else 1f) }
+            LaunchedEffect(Unit) {
+                if (play) {
+                    delay(i * 25L)
+                    enter.animateTo(1f, snappy())
+                }
+            }
+            Row1(
+                entry, i,
+                Modifier.graphicsLayer {
+                    alpha = enter.value
+                    translationY = (1f - enter.value) * 10.dp.toPx()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun Row1(
+    entry: Entry,
+    index: Int,
+    modifier: Modifier = Modifier,
+    query: String = "",
+    onClick: (() -> Unit)? = null
+) {
+    val p = LocalPalette.current
+    val tile = when (index % 3) {
+        0 -> p.fg
+        1 -> p.muted
+        else -> p.fill
+    }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(p.surface)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(tile),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(entry.icon, null, tint = if (index % 3 == 2) p.fg else p.surface, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(highlight(entry.title, query, p.fill), color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(highlight(entry.meta, query, p.fill), color = p.muted, fontSize = 12.sp)
+        }
+    }
+}
+
+private fun highlight(text: String, query: String, mark: Color) = buildAnnotatedString {
+    val at = if (query.isBlank()) -1 else text.indexOf(query, ignoreCase = true)
+    if (at < 0) {
+        append(text)
+    } else {
+        append(text.substring(0, at))
+        withStyle(SpanStyle(background = mark)) { append(text.substring(at, at + query.length)) }
+        append(text.substring(at + query.length))
+    }
+}
+
+@Composable
+private fun SearchPage(query: String, onOpen: (Int) -> Unit) {
+    val p = LocalPalette.current
+    val q = query.trim()
+    val found = remember(q) {
+        pages.flatMapIndexed { page, list -> list.map { page to it } }
+            .filter { (_, e) -> "${e.title} ${e.meta}".contains(q, ignoreCase = true) }
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().background(p.bg),
+        contentPadding = pagePadding,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            val count = when {
+                q.isEmpty() -> "Browse all"
+                found.isEmpty() -> "Nothing found"
+                else -> "${found.size} results"
+            }
+            Title("Search", count)
+        }
+        itemsIndexed(found, key = { _, item -> item.second.title }) { i, (page, entry) ->
+            Row1(entry, i, query = q, onClick = { onOpen(page) })
+        }
+    }
+}
+
+@Composable
+private fun ThemeSegment(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
+    val p = LocalPalette.current
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.surface).padding(4.dp)
+    ) {
+        val slot = maxWidth / 3
+        val x by animateDpAsState(slot * mode.ordinal, snappy(), label = "theme")
+        Box(
+            Modifier.width(slot).fillMaxHeight()
+                .graphicsLayer { translationX = x.toPx() }
+                .clip(CircleShape).background(p.fill)
+        )
+        Row(Modifier.fillMaxSize()) {
+            ThemeMode.entries.forEach { item ->
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(CircleShape).clickable { onMode(item) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(item.name, color = if (item == mode) p.fg else p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- dock
+
+/* Reads the animated values in the layout phase, so moving never recomposes */
+private fun Modifier.place(x: State<Dp>, y: State<Dp>, width: State<Dp>) = layout { measurable, _ ->
+    val w = width.value.roundToPx().coerceAtLeast(0)
+    val h = 56.dp.roundToPx()
+    val placeable = measurable.measure(Constraints.fixed(w, h))
+    layout(w, h) { placeable.place(x.value.roundToPx(), y.value.roundToPx()) }
+}
+
+/* One material and one shadow for every floating surface */
+@Composable
+private fun Modifier.glass(haze: HazeState): Modifier {
+    val p = LocalPalette.current
+    val style = HazeStyle(
+        backgroundColor = p.bg,
+        tints = listOf(HazeTint(p.glass)),
+        blurRadius = 32.dp,
+        noiseFactor = 0f,
+        fallbackTint = HazeTint(p.surface.copy(alpha = 0.94f))
+    )
+    val shadow = Color.Black.copy(alpha = if (p.dark) 0.8f else 0.35f)
+    return this
+        .shadow(12.dp, CircleShape, clip = false, ambientColor = shadow, spotColor = shadow)
+        .clip(CircleShape)
+        .hazeEffect(haze, style)
+        .pointerInput(Unit) {} // touches must not fall through to the list underneath
+}
+
+@Composable
+private fun Dock(
+    haze: HazeState,
+    tab: Int,
+    searching: Boolean,
+    compact: Boolean,
+    query: String,
+    onQuery: (String) -> Unit,
+    onTab: (Int) -> Unit,
+    onExpand: () -> Unit,
+    onSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(modifier.widthIn(max = 420.dp).fillMaxWidth().height(122.dp)) {
+        val full = maxWidth
+        val row = minOf(336.dp, full)
+        val side = (full - row) / 2
+        val top = 66.dp
+
+        @Composable
+        fun anim(target: Dp) = animateDpAsState(target, snappy(), label = "dock")
+
+        val navX = anim(if (searching || compact) 0.dp else side)
+        val navW = anim(if (searching || compact) 56.dp else row - 64.dp)
+        val searchX = anim(
+            when {
+                searching -> 64.dp
+                compact -> full - 56.dp
+                else -> side + row - 56.dp
+            }
+        )
+        val searchW = anim(if (searching) full - 64.dp else 56.dp)
+        val miniX = anim(if (compact) 64.dp else 0.dp)
+        val miniY = anim(if (compact) top else 0.dp)
+        val miniW = anim(if (compact) full - 128.dp else full)
+        val rowY = rememberUpdatedState(top)
+
+        MiniPlayer(compact, Modifier.place(miniX, miniY, miniW).glass(haze))
+
+        NavPill(
+            selected = tab,
+            folded = searching || compact,
+            tabWidth = (row - 74.dp) / 3,
+            onTab = onTab,
+            onFoldedClick = if (searching) onCloseSearch else onExpand,
+            modifier = Modifier.place(navX, rowY, navW),
+            surface = Modifier.glass(haze)
+        )
+
+        SearchShell(
+            searching, query, onQuery, onSearch, onCloseSearch,
+            Modifier.place(searchX, rowY, searchW).glass(haze)
+        )
+    }
+}
+
+private val outlineIcons = listOf(Icons.Outlined.Home, Icons.AutoMirrored.Outlined.LibraryBooks, Icons.Outlined.Settings)
+private val filledIcons = listOf(Icons.Filled.Home, Icons.AutoMirrored.Filled.LibraryBooks, Icons.Filled.Settings)
+
+@Composable
+private fun NavPill(
+    selected: Int,
+    folded: Boolean,
+    tabWidth: Dp,
+    onTab: (Int) -> Unit,
+    onFoldedClick: () -> Unit,
+    modifier: Modifier,
+    surface: Modifier
+) {
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val tabPx = with(density) { tabWidth.toPx() }
+    val padPx = with(density) { 5.dp.toPx() }
+
+    val position = remember { Animatable(selected.toFloat()) } // in tab units
+    val stretch = remember { Animatable(1f) }
+    var origin by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+
+    val current by rememberUpdatedState(selected)
+    val isFolded by rememberUpdatedState(folded)
+    val tabCallback by rememberUpdatedState(onTab)
+    val foldedCallback by rememberUpdatedState(onFoldedClick)
+
+    LaunchedEffect(selected) { position.animateTo(selected.toFloat(), snappy()) }
+
+    /* A very light stretch when the selector reaches either corner */
+    fun nudge(index: Int) = scope.launch {
+        origin = if (index == 0) 1f else 0f
+        stretch.animateTo(1.014f, tween(130))
+        stretch.animateTo(1f, snappy())
+    }
+
+    fun select(index: Int) {
+        if (index != current && (index == 0 || index == 2)) nudge(index)
+        tabCallback(index)
+    }
+
+    Box(
+        modifier
+            .graphicsLayer {
+                scaleX = stretch.value
+                transformOrigin = TransformOrigin(origin, 0.5f)
+            }
+            .then(surface)
+            .pointerInput(tabPx) {
+                detectTapGestures { tap ->
+                    if (isFolded) foldedCallback()
+                    else select(((tap.x - padPx) / tabPx).toInt().coerceIn(0, 2))
+                }
+            }
+            .pointerInput(tabPx) {
+                var target = 0f
+                fun release() {
+                    if (!dragging) return
+                    dragging = false
+                    val index = target.roundToInt()
+                    scope.launch { stretch.animateTo(1f, snappy()) }
+                    scope.launch { position.animateTo(index.toFloat(), snappy()) }
+                    tabCallback(index)
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        if (!isFolded) {
+                            dragging = true
+                            target = position.value
+                        }
+                    },
+                    onDragEnd = { release() },
+                    onDragCancel = { release() }
+                ) { change, amount ->
+                    if (!dragging) return@detectHorizontalDragGestures
+                    change.consume()
+                    val raw = target + amount / tabPx
+                    target = raw.coerceIn(0f, 2f)
+                    scope.launch { position.snapTo(target) }
+                    if (raw <= 0f || raw >= 2f) {
+                        origin = if (raw <= 0f) 1f else 0f
+                        scope.launch { stretch.animateTo(1.014f, snappy()) }
+                    } else {
+                        scope.launch { stretch.animateTo(1f, snappy()) }
+                    }
+                }
+            }
+    ) {
+        /* Selector: same 5dp gap on all four sides */
+        val pillAlpha by animateFloatAsState(if (folded) 0f else 1f, tween(120), label = "pillAlpha")
+        Box(
+            Modifier
+                .padding(top = 5.dp)
+                .requiredSize(tabWidth, 46.dp)
+                .align(Alignment.TopStart)
+                .graphicsLayer {
+                    translationX = padPx + position.value * tabPx
+                    alpha = pillAlpha
+                }
+                .clip(CircleShape)
+                .background(p.fill)
+        )
+
+        repeat(3) { i ->
+            val active = selected == i
+            val x by animateDpAsState(if (folded && active) 5.dp else 5.dp + tabWidth * i, snappy(), label = "tabX")
+            val width by animateDpAsState(if (folded && active) 46.dp else tabWidth, snappy(), label = "tabW")
+            val visible by animateFloatAsState(if (folded && !active) 0f else 1f, tween(120), label = "tabAlpha")
+            val chosen by animateFloatAsState(if (active) 1f else 0f, tween(180), label = "chosen")
+
+            /* While dragging, icons follow the finger; on tap only the two tabs involved change */
+            val ratio = {
+                if (dragging) (1f - abs(position.value - i)).coerceIn(0f, 1f) else chosen
+            }
+
+            Box(
+                Modifier
+                    .padding(top = 5.dp)
+                    .align(Alignment.TopStart)
+                    .graphicsLayer {
+                        translationX = x.toPx()
+                        alpha = visible
+                    }
+                    .requiredSize(width, 46.dp)
+                    .clip(CircleShape)
+                    .background(if (folded && active) p.fill else Color.Transparent)
+                    .semantics {
+                        role = Role.Tab
+                        this.selected = active
+                        onClick(label = tabTitles[i]) {
+                            if (folded) onFoldedClick() else select(i)
+                            true
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(outlineIcons[i], tabTitles[i], tint = p.muted, modifier = Modifier.graphicsLayer { alpha = 1f - ratio() })
+                Icon(
+                    filledIcons[i], null, tint = p.fg,
+                    modifier = Modifier.graphicsLayer {
+                        val r = ratio()
+                        alpha = r
+                        scaleX = 0.85f + 0.15f * r
+                        scaleY = scaleX
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchShell(
+    searching: Boolean,
+    query: String,
+    onQuery: (String) -> Unit,
+    onSearch: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier
+) {
+    val p = LocalPalette.current
+    Box(modifier) {
+        AnimatedVisibility(
+            visible = searching,
+            enter = fadeIn(tween(180, delayMillis = 60)),
+            exit = fadeOut(tween(80)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Row(
+                Modifier.fillMaxSize().padding(start = 18.dp, end = 56.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                /* No auto-focus: the keyboard opens only when the field is tapped */
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    textStyle = TextStyle(color = p.fg, fontSize = 16.sp),
+                    cursorBrush = SolidColor(p.fg),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { field ->
+                        if (query.isEmpty()) Text("Search...", color = p.muted, fontSize = 16.sp)
+                        field()
+                    }
+                )
+                RoundButton(Icons.Filled.Close, "Clear or close search") {
+                    if (query.isEmpty()) onClose() else onQuery("")
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.CenterEnd).size(56.dp), contentAlignment = Alignment.Center) {
+            RoundButton(Icons.Filled.Search, "Search") { onSearch() }
+        }
+    }
+}
+
+@Composable
+private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, label, tint = LocalPalette.current.fg)
+    }
+}
+
+@Composable
+private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
+    val p = LocalPalette.current
+    val tracks = listOf("Morning Mix", "Focus Session", "Top Picks", "Voice Notes")
+    var track by rememberSaveable { mutableIntStateOf(0) }
+    var playing by rememberSaveable { mutableStateOf(false) }
+    val progress = remember { Animatable(0.2f) }
+
+    /* Demo progress only: connect this to your player's position */
+    LaunchedEffect(playing, track) {
+        while (playing) {
+            val left = 1f - progress.value
+            progress.animateTo(1f, tween((left * 100_000).toInt(), easing = LinearEasing))
+            progress.snapTo(0f)
+        }
+    }
+    val scope = rememberCoroutineScope()
+
+    Row(
+        modifier
+            .drawWithContent {
+                drawContent()
+                /* Hairline on the top edge, cropped by the pill's corners */
+                drawRect(p.fg.copy(alpha = 0.7f), size = Size(size.width * progress.value, 0.75.dp.toPx()))
+            }
+            .padding(start = 5.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(p.fill), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.MusicNote, null, tint = p.fg)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(tracks[track], color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("24 songs", color = p.muted, fontSize = 11.sp, maxLines = 1)
+        }
+        RoundButton(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play") {
+            playing = !playing
+        }
+        if (!compact) {
+            RoundButton(Icons.Filled.SkipNext, "Next") {
+                track = (track + 1) % tracks.size
+                scope.launch { progress.snapTo(0f) }
+            }
+        }
+    }
+}

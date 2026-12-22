@@ -3,9 +3,10 @@
 A YouTube Music–style player for Android, built with **Kotlin + Jetpack Compose**.
 
 ## Current status
-- [x] Floating glass navigation bar with **live backdrop blur** (Haze)
-  - Pill with **Home / Library / Settings** and an animated selector that follows your finger
-  - Separate circular **Search** button
+- [x] Premium monochrome dock with **live blur** (Haze): nav pill + search + mini player
+  - Pill with **Home / Library / Settings**, selector follows your finger
+  - Search circle expands into a search bar; dock folds into compact mode on scroll
+  - Mini player with play/pause, next and a hairline progress
 - [ ] YouTube Music data (planned: `innertubex` behind a swappable `MusicSource`)
 - [ ] Playback with Media3 / ExoPlayer
 
