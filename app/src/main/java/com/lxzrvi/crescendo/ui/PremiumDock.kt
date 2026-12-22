@@ -98,7 +98,7 @@ private val Light = Palette(
     Color(0xFF0D0D0D), Color(0xFF575757), Color(0x40FFFFFF), false
 )
 private val Dark = Palette(
-    Color(0xFF0A0A0A), Color(0xFF171717), Color(0x1FFFFFFF),
+    Color(0xFF000000), Color(0xFF151515), Color(0x1FFFFFFF),
     Color(0xFFF4F4F4), Color(0xFFABABAB), Color(0x52282828), true
 )
 

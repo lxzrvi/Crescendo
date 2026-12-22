@@ -2,15 +2,14 @@ package com.lxzrvi.crescendo.ui.intro
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -27,7 +26,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.toPath
-import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -55,14 +53,18 @@ private val REST = listOf(
     "M1427 169C1395 169 1367 201 1367 237C1367 264 1387 281 1414 281C1448 281 1470 249 1470 213C1470 187 1453 169 1427 169C1452 169 1464 181 1484 181C1500 181 1512 174 1521 165",
 )
 
-private const val G = 360
+private const val G = 240
 private const val SG = G / 300f
 private const val H = G / 2f
 private const val N = 96
 private const val HOLD = .85f
+// The morph runs between these two animation times; its outlines are built before playback.
+private const val MORPH_START = .3f + .04f * 2.05f
+private const val MORPH_END = .3f + .62f * 2.05f
+private const val MORPH_STEPS = 150
 private const val PI_F = PI.toFloat()
-private val Ink = Color(0xFFC8C8C8)
-private val Bg = Color(0xFF303030)
+private val Ink = Color.White
+private val Bg = Color.Black
 
 private fun parse(d: String): Path = PathParser().parsePathString(d).toPath()
 
@@ -330,21 +332,30 @@ private class GooEngine {
     }
 }
 
-// Built once per process; the distance field is expensive.
-private val sharedEngine by lazy { GooEngine() }
+// All morph outlines, built once per process so playback does no heavy work.
+private val morphFrames: List<Pair<Path, Offset>> by lazy {
+    val engine = GooEngine()
+    List(MORPH_STEPS) { i ->
+        val t = MORPH_START + (MORPH_END - MORPH_START) * i / (MORPH_STEPS - 1)
+        val k = clamp((t - .3f) / 2.05f)
+        engine.goo(smooth((k - .04f) / .58f), PI_F / 4 * easeInOutCubic(k / .56f))
+    }
+}
 
 /**
- * Logo → "Crescendo" wordmark intro.
- * [onFinished] fires once the full animation has played (plus a short hold).
- * Tap replays it (handy while tweaking; harmless in-app because we leave right after).
+ * Logo → "Crescendo" wordmark intro (white on pitch black).
+ * [onFinished] fires once the animation has played (plus a short hold).
  */
 @Composable
 fun CrescendoIntro(
     modifier: Modifier = Modifier.fillMaxSize(),
     onFinished: (() -> Unit)? = null,
 ) {
-    var run by remember { mutableIntStateOf(0) }
-    var frame by remember { mutableStateOf(Frame()) }
+    // Plays only once; after that (for example after rotation) the finished wordmark is shown.
+    var played by rememberSaveable { mutableStateOf(false) }
+    var frame by remember {
+        mutableStateOf(if (played) Frame(t = 10f, e = 1f, mor = 1f, w = 1f) else Frame())
+    }
     val finished by rememberUpdatedState(onFinished)
 
     val logoPath = remember { parse(LOGO) }
@@ -354,36 +365,38 @@ fun CrescendoIntro(
     val total = remember { lengths.sum() }
     val firstNodes = remember { PathParser().parsePathString(REST[0]).toNodes() }
 
-    LaunchedEffect(run) {
-        frame = Frame()
-        val engine = withContext(Dispatchers.Default) { sharedEngine }
+    LaunchedEffect(Unit) {
+        if (played) {
+            finished?.invoke()
+            return@LaunchedEffect
+        }
+        // The logo stays on screen while the outlines are prepared.
+        val morph = withContext(Dispatchers.Default) { morphFrames }
         val start = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
             val t = max(0f, (now - start) / 1e9f * .92f - HOLD)
             val k = clamp((t - .3f) / 2.05f)
             val e = easeInOutCubic((t - .3f) / 2.6f)
-            val turn = PI_F / 4 * easeInOutCubic(k / .56f)
             val mor = smooth((k - .04f) / .58f)
             val w = easeInOutSine((t - 1.25f) / 2.15f)
 
             frame = if (t > 0f && mor < 1f) {
-                val (path, tip) = withContext(Dispatchers.Default) { engine.goo(mor, turn) }
+                val position = (t - MORPH_START) / (MORPH_END - MORPH_START)
+                val (path, tip) = morph[(clamp(position) * (MORPH_STEPS - 1)).roundToInt()]
                 Frame(t, e, mor, w, tip, path)
             } else {
                 Frame(t, e, mor, w)
             }
-            // Animation finished: stop asking for frames.
             if (w >= 1f && e >= 1f) break
         }
+        played = true
         delay(450)
         finished?.invoke()
     }
 
     Canvas(
-        modifier
-            .background(Bg)
-            .pointerInput(Unit) { detectTapGestures { run++ } },
+        modifier.background(Bg),
     ) {
         val f = frame
         val s = min(size.width / 1650f, size.height / 400f)

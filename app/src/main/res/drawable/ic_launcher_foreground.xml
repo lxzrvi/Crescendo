@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Crescendo logo. Scaled to ~66dp inside the 108dp adaptive-icon canvas (safe zone = 66dp). -->
+<!-- Crescendo logo. Scaled to ~47dp inside the 108dp adaptive-icon canvas (safe zone = 66dp). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="0.07"
-        android:scaleY="0.07"
-        android:translateX="-13.62"
-        android:translateY="-16.035">
+        android:scaleX="0.05"
+        android:scaleY="0.05"
+        android:translateX="5.7"
+        android:translateY="3.975">
         <path
-            android:fillColor="#C8C8C8"
+            android:fillColor="#FFFFFF"
             android:pathData="M830.5 701.5A135.5 135.5 0 1 1 966 837A163.5 163.5 0 1 0 1129.5 1000.5A135.5 135.5 0 1 1 1265 1136A163.5 163.5 0 0 0 1101.5 1299.5A135.5 135.5 0 0 1 830.5 1299.5A163.5 163.5 0 0 0 667 1136A135.5 135.5 0 0 1 667 865A163.5 163.5 0 0 0 830.5 701.5Z" />
     </group>
 </vector>
