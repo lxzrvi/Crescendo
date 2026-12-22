@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crescent moon + music note -->
+    <path
+        android:fillColor="#C4A7FF"
+        android:pathData="M54,24a30,30 0 1,0 0,60a24,24 0 1,1 0,-60z" />
+    <path
+        android:fillColor="#FF8AD8"
+        android:pathData="M62,40v22.5a7,7 0 1,1 -4,-6.3V46l16,-4v12.5a7,7 0 1,1 -4,-6.3V34z" />
+</vector>
