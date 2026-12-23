@@ -90,7 +90,6 @@ import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.X
 import com.lxzrvi.crescendo.ui.theme.Inter
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -98,13 +97,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.platform.LocalContext
-import com.composables.icons.lucide.LogOut
-import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Shuffle
 import com.composables.icons.lucide.Unlink
 import com.composables.icons.lucide.Youtube
 import com.composables.icons.lucide.CirclePlay
-import com.lxzrvi.crescendo.auth.AuthManager
 import com.lxzrvi.crescendo.auth.YouTubeConnectActivity
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Track
@@ -378,6 +374,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(vm: MusicVi
             }
         }
     }
+    item(key = "home-more") {
+        val home by vm.home.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        if (home.loadingMore) StatusRow("Loading more sections…", colors)
+        else if (home.shelves.isNotEmpty()) StatusRow("${home.shelves.size} sections • tap to refresh", colors) { vm.refreshHome() }
+    }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(vm: MusicViewModel, entering: Boolean) {
@@ -402,10 +404,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(vm: Musi
         val connected by vm.connected.collectAsStateWithLifecycle()
         val colors = LocalPalette.current.music()
         when {
-            connected && lib.loading -> StatusRow("Syncing your library…", colors)
-            connected && lib.error != null && lib.liked.isEmpty() && lib.playlists.isEmpty() ->
+            connected && lib.loading && lib.isEmpty -> StatusRow("Syncing your library…", colors)
+            connected && lib.error != null && lib.isEmpty ->
                 StatusRow("Couldn't sync: ${lib.error}. Tap to retry", colors) { vm.refreshLibrary(force = true) }
-            connected && !lib.loading && lib.liked.isEmpty() && lib.playlists.isEmpty() && lib.history.isEmpty() ->
+            connected && !lib.loading && lib.isEmpty ->
                 StatusRow("Your library is empty. Like a few songs on YouTube Music.", colors) { vm.refreshLibrary(force = true) }
             else -> {}
         }
@@ -422,14 +424,37 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(vm: Musi
             )
         }
     }
+    item(key = "albums") {
+        val lib by vm.library.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        if (lib.albums.isNotEmpty()) {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                ShelfRow(com.lxzrvi.crescendo.data.Shelf("Albums", lib.albums), colors, onOpen = { vm.open(it) })
+            }
+        }
+    }
+    item(key = "artists") {
+        val lib by vm.library.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        if (lib.artists.isNotEmpty()) {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                ShelfRow(com.lxzrvi.crescendo.data.Shelf("Artists", lib.artists), colors, onOpen = { vm.open(it) })
+            }
+        }
+    }
     item(key = "liked-header") {
         val lib by vm.library.collectAsStateWithLifecycle()
         val colors = LocalPalette.current.music()
         if (lib.liked.isNotEmpty()) {
-            ShelfHeader("Liked songs", colors) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    RoundButton(Lucide.Shuffle, "Shuffle liked songs") { vm.playAll(lib.liked, shuffle = true) }
-                    RoundButton(Lucide.CirclePlay, "Play liked songs") { vm.playAll(lib.liked) }
+            Column {
+                Spacer(Modifier.height(12.dp))
+                ShelfHeader("Liked songs • ${lib.liked.size}", colors) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        RoundButton(Lucide.Shuffle, "Shuffle liked songs") { vm.playAll(lib.liked, shuffle = true) }
+                        RoundButton(Lucide.CirclePlay, "Play liked songs") { vm.playAll(lib.liked) }
+                    }
                 }
             }
         }
@@ -437,21 +462,33 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(vm: Musi
     item(key = "liked") {
         val lib by vm.library.collectAsStateWithLifecycle()
         val colors = LocalPalette.current.music()
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        val shown = if (expanded) lib.liked else lib.liked.take(15)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            lib.liked.take(25).forEachIndexed { i, track ->
-                TrackRow(track, colors, Modifier.stagger(i + 2, entering)) { vm.playSong(track, lib.liked) }
+            shown.forEachIndexed { i, track ->
+                TrackRow(track, colors, if (i < 8) Modifier.stagger(i + 2, entering) else Modifier) { vm.playSong(track, lib.liked) }
+            }
+            if (!expanded && lib.liked.size > 15) {
+                StatusRow("Show all ${lib.liked.size} liked songs", colors) { expanded = true }
             }
         }
     }
     item(key = "history") {
         val lib by vm.library.collectAsStateWithLifecycle()
         val colors = LocalPalette.current.music()
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        val shown = if (expanded) lib.history else lib.history.take(15)
         if (lib.history.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Spacer(Modifier.height(8.dp))
-                ShelfHeader("History", colors)
-                lib.history.take(25).forEach { track ->
+                ShelfHeader("History • ${lib.history.size}", colors) {
+                    RoundButton(Lucide.CirclePlay, "Play history") { vm.playAll(lib.history) }
+                }
+                shown.forEach { track ->
                     TrackRow(track, colors) { vm.playSong(track, lib.history) }
+                }
+                if (!expanded && lib.history.size > 15) {
+                    StatusRow("Show all ${lib.history.size}", colors) { expanded = true }
                 }
             }
         }
@@ -464,7 +501,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
     onMode: (ThemeMode) -> Unit,
     entering: Boolean
 ) {
-    item(key = "title") { Title("Settings", "Accounts and appearance") }
+    item(key = "title") { Title("Settings", "YouTube Music and appearance") }
     item(key = "theme") { ThemeSegment(mode, onMode) }
     item(key = "yt-account") {
         val account by vm.account.collectAsStateWithLifecycle()
@@ -487,43 +524,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
                     Text(account?.name ?: "YouTube Music", color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(account?.email ?: account?.handle ?: "Connected", color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                RoundButton(Lucide.RefreshCw, "Switch account") { context.openYouTubeConnect() }
                 RoundButton(Lucide.Unlink, "Disconnect YouTube Music") { vm.disconnectYouTube() }
             }
         } else {
             ConnectYouTubeCard(p.music(), "Personal home, liked songs, playlists", modifier = Modifier.stagger(0, entering)) {
                 context.openYouTubeConnect()
-            }
-        }
-    }
-    item(key = "crescendo-account") {
-        val context = LocalContext.current
-        val user = remember { AuthManager.currentUser }
-        val p = LocalPalette.current
-        val scope = rememberCoroutineScope()
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(p.surface)
-                .padding(14.dp)
-                .stagger(1, entering),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Artwork(user?.photoUrl?.toString(), 40.dp, p.music(), CircleShape, Lucide.User)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(user?.displayName ?: "Crescendo account", color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(user?.email ?: "Not signed in", color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (user != null) {
-                RoundButton(Lucide.LogOut, "Sign out") {
-                    scope.launch {
-                        AuthManager.signOut(context)
-                        context.getSharedPreferences("crescendo", Context.MODE_PRIVATE).edit().putBoolean("onboarding_done", false).apply()
-                        (context as? Activity)?.recreate()
-                    }
-                }
             }
         }
     }
@@ -593,16 +598,30 @@ private fun SearchPage(query: String, vm: MusicViewModel) {
     ) {
         item {
             val count = when {
-                q.isEmpty() -> "Songs, albums, artists, playlists"
-                state.loading -> "Searching…"
+                q.isEmpty() -> "Songs, albums, artists, playlists, videos"
+                state.loading && state.groups.isEmpty() -> "Searching…"
                 state.error != null -> "Search failed: ${state.error}"
-                state.results.isEmpty() -> "Nothing found"
-                else -> "${state.results.size} results"
+                state.groups.isEmpty() -> "Nothing found"
+                else -> "${state.resultCount} results"
             }
             Title("Search", count)
         }
-        items(state.results, key = { it::class.simpleName + it.id }) { card ->
-            MediaRow(card, colors, showKind = true) { vm.open(card) }
+        state.groups.forEach { group ->
+            item(key = "h-" + group.title) {
+                Column {
+                    Spacer(Modifier.height(6.dp))
+                    ShelfHeader(group.title, colors)
+                }
+            }
+            if (group.title == "Albums" || group.title == "Artists" || group.title == "Playlists") {
+                item(key = "s-" + group.title) {
+                    ShelfRow(group.copy(title = ""), colors, onOpen = { vm.open(it) })
+                }
+            } else {
+                items(group.items, key = { group.title + it::class.simpleName + it.id }) { card ->
+                    MediaRow(card, colors, showKind = group.title == "Top results") { vm.open(card) }
+                }
+            }
         }
     }
 }

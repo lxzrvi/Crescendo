@@ -22,9 +22,14 @@ import com.metrolist.innertubex.pages.PlaylistItem
 import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.YTItem
+import com.metrolist.innertubex.pages.PageContinuation
+import com.metrolist.innertubex.pages.Section
 import com.metrolist.innertubex.pages.albumPage
 import com.metrolist.innertubex.pages.browsePage
+import com.metrolist.innertubex.pages.charts
 import com.metrolist.innertubex.pages.home
+import com.metrolist.innertubex.pages.moreItems
+import com.metrolist.innertubex.pages.moreSections
 import com.metrolist.innertubex.pages.playlistPage
 import com.metrolist.innertubex.pages.searchPage
 import com.metrolist.innertubex.pages.watchQueue
@@ -33,6 +38,9 @@ import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -178,49 +186,107 @@ object YouTubeMusic : MusicSource {
 
     // ------------------------------------------------------------------ MusicSource
 
-    override suspend fun home(): List<Shelf> = withContext(Dispatchers.IO) {
-        innerTube.home().sections.mapNotNull { section ->
-            val items = section.items.mapNotNull { it.toCard() }
-            if (items.isEmpty()) null else Shelf(section.title ?: "For you", items)
+    private fun List<Section>.toShelves(fallbackTitle: String = "For you"): List<Shelf> = mapNotNull { section ->
+        val items = section.items.mapNotNull { it.toCard() }.distinctBy { it::class.simpleName + it.id }
+        if (items.isEmpty()) null else Shelf(section.title ?: fallbackTitle, items)
+    }
+
+    override suspend fun home(): HomeFeed = withContext(Dispatchers.IO) {
+        val page = innerTube.home()
+        HomeFeed(page.sections.toShelves(), page.continuation)
+    }
+
+    override suspend fun moreHome(next: Any): HomeFeed = withContext(Dispatchers.IO) {
+        val cont = next as? PageContinuation ?: return@withContext HomeFeed(emptyList())
+        val page = innerTube.moreSections(cont, setLogin = isConnected)
+        HomeFeed(page.sections.toShelves(), page.continuation)
+    }
+
+    override suspend fun charts(): List<Shelf> = withContext(Dispatchers.IO) {
+        innerTube.charts().sections.toShelves("Charts").map { shelf ->
+            if (shelf.title.startsWith("Top") || shelf.title.startsWith("Trending")) shelf
+            else shelf.copy(title = "Charts • ${shelf.title}")
         }
     }
 
-    override suspend fun search(query: String): List<MediaCard> = withContext(Dispatchers.IO) {
+    override suspend fun search(query: String): List<Shelf> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
-        val page = innerTube.searchPage(query)
-        val all = page.items.mapNotNull { it.toCard() }
-        // If the mixed page is thin, add songs explicitly.
-        if (all.count { it is MediaCard.Song } < 5) {
-            val songs = runCatching { innerTube.searchPage(query, SearchFilter.SONGS).items.mapNotNull { it.toCard() } }
-                .getOrDefault(emptyList())
-            (all + songs).distinctBy { it::class.simpleName + it.id }
-        } else all
+        coroutineScope {
+            val top = async { runCatching { innerTube.searchPage(query).items.mapNotNull { it.toCard() } }.getOrDefault(emptyList()) }
+            val filtered = listOf(
+                "Songs" to SearchFilter.SONGS,
+                "Albums" to SearchFilter.ALBUMS,
+                "Artists" to SearchFilter.ARTISTS,
+                "Playlists" to SearchFilter.COMMUNITY_PLAYLISTS,
+                "Videos" to SearchFilter.VIDEOS,
+            ).map { (title, filter) ->
+                async {
+                    title to runCatching { innerTube.searchPage(query, filter).items.mapNotNull { it.toCard() } }
+                        .getOrDefault(emptyList())
+                }
+            }
+            val shelves = ArrayList<Shelf>()
+            val topItems = top.await().take(6)
+            if (topItems.isNotEmpty()) shelves += Shelf("Top results", topItems)
+            filtered.awaitAll().forEach { (title, items) ->
+                val cleaned = items.distinctBy { it::class.simpleName + it.id }.take(20)
+                if (cleaned.isNotEmpty()) shelves += Shelf(title, cleaned)
+            }
+            shelves
+        }
     }
 
-    override suspend fun likedSongs(): List<Track> = library("FEmusic_liked_videos")
+    override suspend fun likedSongs(): List<Track> = libraryTracks("FEmusic_liked_videos")
 
-    override suspend fun history(): List<Track> = library("FEmusic_history")
+    override suspend fun history(): List<Track> = libraryTracks("FEmusic_history", pages = 2)
 
-    override suspend fun libraryPlaylists(): List<MediaCard> = withContext(Dispatchers.IO) {
-        if (!isConnected) return@withContext emptyList()
-        innerTube.browsePage("FEmusic_liked_playlists", setLogin = true).sections
-            .flatMap { it.items }
-            .mapNotNull { it.toCard() }
-            .filter { it !is MediaCard.Song }
-    }
+    override suspend fun libraryPlaylists(): List<MediaCard> = libraryCards("FEmusic_liked_playlists")
 
-    private suspend fun library(browseId: String): List<Track> = withContext(Dispatchers.IO) {
+    override suspend fun libraryAlbums(): List<MediaCard> = libraryCards("FEmusic_liked_albums")
+
+    override suspend fun libraryArtists(): List<MediaCard> = libraryCards("FEmusic_library_corpus_track_artists")
+
+    private suspend fun libraryCards(browseId: String): List<MediaCard> = withContext(Dispatchers.IO) {
         if (!isConnected) return@withContext emptyList()
         innerTube.browsePage(browseId, setLogin = true).sections
             .flatMap { it.items }
-            .filterIsInstance<SongItem>()
-            .map { it.toTrack() }
+            .mapNotNull { it.toCard() }
+            .filter { it !is MediaCard.Song }
+            .distinctBy { it::class.simpleName + it.id }
+    }
+
+    /** Library song lists, following continuations so the whole list (up to [pages]) is available. */
+    private suspend fun libraryTracks(browseId: String, pages: Int = 4): List<Track> = withContext(Dispatchers.IO) {
+        if (!isConnected) return@withContext emptyList()
+        val page = innerTube.browsePage(browseId, setLogin = true)
+        val out = ArrayList<Track>()
+        page.sections.forEach { sec -> sec.items.filterIsInstance<SongItem>().mapTo(out) { it.toTrack() } }
+        var cont = page.sections.firstNotNullOfOrNull { it.continuation } ?: page.continuation
+        var n = 1
+        while (n < pages) {
+            val c = cont ?: break
+            val more = runCatching { innerTube.moreItems(c, setLogin = true) }.getOrNull() ?: break
+            more.items.filterIsInstance<SongItem>().mapTo(out) { it.toTrack() }
+            cont = more.continuation
+            n++
+        }
+        out.distinctBy { it.id }
     }
 
     override suspend fun playlistTracks(playlistId: String): List<Track> = withContext(Dispatchers.IO) {
-        innerTube.playlistPage(playlistId, setLogin = isConnected)
-            ?.items?.items?.filterIsInstance<SongItem>()?.map { it.toTrack() }
-            ?: emptyList()
+        val page = innerTube.playlistPage(playlistId, setLogin = isConnected) ?: return@withContext emptyList()
+        val out = ArrayList<Track>()
+        page.items.items.filterIsInstance<SongItem>().mapTo(out) { it.toTrack() }
+        var cont = page.items.continuation
+        var n = 1
+        while (n < 4) {
+            val c = cont ?: break
+            val more = runCatching { innerTube.moreItems(c, setLogin = isConnected) }.getOrNull() ?: break
+            more.items.filterIsInstance<SongItem>().mapTo(out) { it.toTrack() }
+            cont = more.continuation
+            n++
+        }
+        out.distinctBy { it.id }
     }
 
     override suspend fun albumTracks(browseId: String): List<Track> = withContext(Dispatchers.IO) {

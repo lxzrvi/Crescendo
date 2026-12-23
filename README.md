@@ -7,7 +7,8 @@ A YouTube Music–style player for Android, built with **Kotlin + Jetpack Compos
   - Pill with **Home / Library / Settings**, selector follows your finger
   - Search circle expands into a search bar; dock folds into compact mode on scroll
   - Mini player with play/pause, next and a hairline progress
-- [x] Onboarding (Home / Login / Permission / Details) — Firebase Email + Google, guest mode, Firestore profile. See [FIREBASE_SETUP.md](FIREBASE_SETUP.md)
+- [x] Onboarding (Home / Permission / Details) — 3 steps, no account needed
+- [x] YouTube Music via innertubex (free, unofficial) + Media3 playback; optional "Connect YouTube Music" (cookie session, on-device) for personal home / library
 - [ ] YouTube Music data (planned: `innertubex` behind a swappable `MusicSource`)
 - [ ] Playback with Media3 / ExoPlayer
 

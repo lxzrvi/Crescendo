@@ -73,13 +73,25 @@ data class ResolvedStream(
     val chunkSize: Long,
 )
 
+/** One page of the home feed; [next] is an opaque continuation token (null = no more). */
+data class HomeFeed(
+    val shelves: List<Shelf>,
+    val next: Any? = null,
+)
+
 /** Abstraction over the music backend so the UI never talks to InnerTube directly. */
 interface MusicSource {
-    suspend fun home(): List<Shelf>
-    suspend fun search(query: String): List<MediaCard>
+    suspend fun home(): HomeFeed
+    suspend fun moreHome(next: Any): HomeFeed
+    /** Extra non-personal shelves (charts, trending) appended under the home feed. */
+    suspend fun charts(): List<Shelf>
+    /** Grouped results: Top results / Songs / Albums / Artists / Playlists. */
+    suspend fun search(query: String): List<Shelf>
     suspend fun likedSongs(): List<Track>
     suspend fun history(): List<Track>
     suspend fun libraryPlaylists(): List<MediaCard>
+    suspend fun libraryAlbums(): List<MediaCard>
+    suspend fun libraryArtists(): List<MediaCard>
     suspend fun playlistTracks(playlistId: String): List<Track>
     suspend fun albumTracks(browseId: String): List<Track>
     suspend fun radio(videoId: String): List<Track>

@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,20 +42,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,8 +64,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -86,7 +79,6 @@ import androidx.compose.animation.slideOutHorizontally
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ArrowRight
 import com.composables.icons.lucide.ChevronRight
-import com.composables.icons.lucide.CircleAlert
 import com.composables.icons.lucide.CircleCheck
 import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.Folder
@@ -99,12 +91,8 @@ import com.composables.icons.lucide.Shield
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Wifi
 import com.composables.icons.lucide.X
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthException
-import com.lxzrvi.crescendo.auth.AuthManager
 import com.lxzrvi.crescendo.ui.theme.Inter
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 // Design Tokens matching the HTML version
 private val CrescendoRed = Color(0xFFDF2531)
@@ -125,15 +113,10 @@ private const val GITHUB_URL = "https://github.com/lxzrvi/Crescendo"
 private const val CONTACT_MAIL = "mailto:thaparavi382@gmail.com?subject=Crescendo"
 
 private enum class OnboardingRoute(val counter: String) {
-    HOME("01 / 04"),
-    LOGIN("02 / 04"),
-    PERMISSION("03 / 04"),
-    DETAILS("04 / 04")
+    HOME("01 / 03"),
+    PERMISSION("02 / 03"),
+    DETAILS("03 / 03")
 }
-
-private enum class AuthMessageType { ERROR, SUCCESS }
-
-private data class AuthMessage(val text: String, val type: AuthMessageType)
 
 private data class DetailModalContent(
     val eyebrow: String,
@@ -143,36 +126,22 @@ private data class DetailModalContent(
 )
 
 /**
- * 4-step onboarding: Home → Login → Permission → Details.
+ * 3-step onboarding: Home → Permission → Details. (Signing in to YouTube Music happens inside the app.)
  * [onComplete] fires when the user taps Finish on the last page.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    // Null until google-services.json is added (AuthManager wraps Firebase safely)
-    val auth: FirebaseAuth? = remember { AuthManager.auth }
 
     var currentRoute by rememberSaveable { mutableStateOf(OnboardingRoute.HOME) }
-    var isSignUp by rememberSaveable { mutableStateOf(false) }
-    var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var authMessage by remember { mutableStateOf<AuthMessage?>(null) }
-    var isEmailLoading by remember { mutableStateOf(false) }
-    var isGoogleLoading by remember { mutableStateOf(false) }
-    var signedInLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var activeModal by remember { mutableStateOf<DetailModalContent?>(null) }
-
-    val isLoading = isEmailLoading || isGoogleLoading
 
     // Hardware back walks the flow backwards
     BackHandler(enabled = currentRoute != OnboardingRoute.HOME) {
         currentRoute = when (currentRoute) {
-            OnboardingRoute.LOGIN -> OnboardingRoute.HOME
-            OnboardingRoute.PERMISSION -> OnboardingRoute.LOGIN
+            OnboardingRoute.PERMISSION -> OnboardingRoute.HOME
             OnboardingRoute.DETAILS -> OnboardingRoute.PERMISSION
             OnboardingRoute.HOME -> OnboardingRoute.HOME
         }
@@ -182,135 +151,6 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
         if (toastText != null) {
             delay(3200)
             toastText = null
-        }
-    }
-
-    fun mapFirebaseError(error: Throwable?): String {
-        val code = (error as? FirebaseAuthException)?.errorCode ?: ""
-        return when (code) {
-            "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD" ->
-                "Incorrect email or password. Please try again."
-            "ERROR_USER_NOT_FOUND" ->
-                "No account found with this email. Try creating one."
-            "ERROR_EMAIL_ALREADY_IN_USE" ->
-                "This email is already registered. Please sign in instead."
-            "ERROR_INVALID_EMAIL" ->
-                "Please enter a valid email address."
-            "ERROR_WEAK_PASSWORD" ->
-                "Password must be at least 6 characters long."
-            "ERROR_TOO_MANY_REQUESTS" ->
-                "Too many failed attempts. Please wait a moment and try again."
-            "ERROR_NETWORK_REQUEST_FAILED" ->
-                "Network error. Please check your internet connection."
-            else -> error?.message ?: "Authentication failed. Please try again."
-        }
-    }
-
-    fun onAuthSuccess(label: String) {
-        authMessage = null
-        signedInLabel = label
-        toastText = "Welcome, $label"
-        currentRoute = OnboardingRoute.PERMISSION
-    }
-
-    fun validateEmailAndPassword(): Boolean {
-        val trimmed = email.trim()
-        val emailRegex = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
-        if (trimmed.isEmpty() || password.isEmpty()) {
-            authMessage = AuthMessage("Please enter both your email address and password.", AuthMessageType.ERROR)
-            return false
-        }
-        if (!emailRegex.matches(trimmed)) {
-            authMessage = AuthMessage("Please enter a valid email address.", AuthMessageType.ERROR)
-            return false
-        }
-        if (password.length < 6) {
-            authMessage = AuthMessage("Password must be at least 6 characters long.", AuthMessageType.ERROR)
-            return false
-        }
-        return true
-    }
-
-    fun handleEmailAuth() {
-        if (isLoading) return
-        authMessage = null
-        if (!validateEmailAndPassword()) return
-
-        if (auth == null) {
-            authMessage = AuthMessage("Authentication service is unavailable. Please try again later.", AuthMessageType.ERROR)
-            return
-        }
-
-        val trimmedEmail = email.trim()
-        isEmailLoading = true
-        val task = if (isSignUp) {
-            auth.createUserWithEmailAndPassword(trimmedEmail, password)
-        } else {
-            auth.signInWithEmailAndPassword(trimmedEmail, password)
-        }
-
-        task.addOnCompleteListener { result ->
-            isEmailLoading = false
-            if (result.isSuccessful) {
-                val user = result.result?.user
-                if (user != null) scope.launch { AuthManager.saveUserProfile(user, provider = "password") }
-                val userLabel = user?.email ?: trimmedEmail
-                onAuthSuccess(userLabel)
-            } else {
-                authMessage = AuthMessage(mapFirebaseError(result.exception), AuthMessageType.ERROR)
-            }
-        }
-    }
-
-    fun handleGoogleLogin() {
-        if (isLoading) return
-        authMessage = null
-        if (auth == null) {
-            authMessage = AuthMessage("Authentication service is unavailable. Please try again later.", AuthMessageType.ERROR)
-            return
-        }
-        isGoogleLoading = true
-        scope.launch {
-            val result = AuthManager.signInWithGoogle(context)
-            isGoogleLoading = false
-            when (result) {
-                is AuthManager.GoogleResult.Success -> {
-                    val u = result.user
-                    scope.launch { AuthManager.saveUserProfile(u, provider = "google") }
-                    onAuthSuccess(u.displayName?.takeIf { it.isNotBlank() } ?: u.email ?: "Google user")
-                }
-                AuthManager.GoogleResult.Cancelled -> Unit
-                is AuthManager.GoogleResult.Error ->
-                    authMessage = AuthMessage(result.message, AuthMessageType.ERROR)
-            }
-        }
-    }
-
-    fun handleResetPassword() {
-        if (isLoading) return
-        authMessage = null
-        val trimmed = email.trim()
-        val emailRegex = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
-        if (trimmed.isEmpty()) {
-            authMessage = AuthMessage("Enter your email address above first to reset your password.", AuthMessageType.ERROR)
-            return
-        }
-        if (!emailRegex.matches(trimmed)) {
-            authMessage = AuthMessage("Please enter a valid email address.", AuthMessageType.ERROR)
-            return
-        }
-        if (auth == null) {
-            authMessage = AuthMessage("Authentication service is unavailable. Please try again later.", AuthMessageType.ERROR)
-            return
-        }
-        isEmailLoading = true
-        auth.sendPasswordResetEmail(trimmed).addOnCompleteListener { result ->
-            isEmailLoading = false
-            if (result.isSuccessful) {
-                authMessage = AuthMessage("Password reset link sent to $trimmed.", AuthMessageType.SUCCESS)
-            } else {
-                authMessage = AuthMessage(mapFirebaseError(result.exception), AuthMessageType.ERROR)
-            }
         }
     }
 
@@ -366,37 +206,12 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                 ) { route ->
                     when (route) {
                         OnboardingRoute.HOME -> HomePage(
-                            onGetStarted = { currentRoute = OnboardingRoute.LOGIN }
-                        )
-
-                        OnboardingRoute.LOGIN -> LoginPage(
-                            isSignUp = isSignUp,
-                            email = email,
-                            password = password,
-                            authMessage = authMessage,
-                            isEmailLoading = isEmailLoading,
-                            isGoogleLoading = isGoogleLoading,
-                            onEmailChange = { email = it },
-                            onPasswordChange = { password = it },
-                            onForgotPassword = { handleResetPassword() },
-                            onSubmit = { handleEmailAuth() },
-                            onToggleMode = {
-                                isSignUp = !isSignUp
-                                authMessage = null
-                            },
-                            onGoogleSignIn = { handleGoogleLogin() },
-                            onGuest = {
-                                authMessage = null
-                                signedInLabel = null
-                                currentRoute = OnboardingRoute.PERMISSION
-                            },
-                            onBack = { currentRoute = OnboardingRoute.HOME }
+                            onGetStarted = { currentRoute = OnboardingRoute.PERMISSION }
                         )
 
                         OnboardingRoute.PERMISSION -> PermissionPage(
-                            signedInLabel = signedInLabel,
                             onContinue = { currentRoute = OnboardingRoute.DETAILS },
-                            onBack = { currentRoute = OnboardingRoute.LOGIN }
+                            onBack = { currentRoute = OnboardingRoute.HOME }
                         )
 
                         OnboardingRoute.DETAILS -> DetailsPage(
@@ -580,245 +395,7 @@ private fun HomePage(onGetStarted: () -> Unit) {
 }
 
 @Composable
-private fun LoginPage(
-    isSignUp: Boolean,
-    email: String,
-    password: String,
-    authMessage: AuthMessage?,
-    isEmailLoading: Boolean,
-    isGoogleLoading: Boolean,
-    onEmailChange: (String) -> Unit,
-    onPasswordChange: (String) -> Unit,
-    onForgotPassword: () -> Unit,
-    onSubmit: () -> Unit,
-    onToggleMode: () -> Unit,
-    onGoogleSignIn: () -> Unit,
-    onGuest: () -> Unit,
-    onBack: () -> Unit
-) {
-    val anyLoading = isEmailLoading || isGoogleLoading
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.Center
-    ) {
-        EyebrowText(if (isSignUp) "NEW ACCOUNT" else "YOUR ACCOUNT")
-        Spacer(modifier = Modifier.height(14.dp))
-        HeadlineText(
-            prefix = if (isSignUp) "Create\n" else "Welcome\n",
-            highlight = if (isSignUp) "account." else "back."
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        DescriptionText(
-            if (isSignUp) "Sign up to start your Crescendo experience."
-            else "Sign in to continue your Crescendo experience."
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-
-        InputLabel("EMAIL ADDRESS")
-        OutlinedTextField(
-            value = email,
-            onValueChange = onEmailChange,
-            singleLine = true,
-            placeholder = { Text("name@example.com", color = Color(0xFF555555), fontSize = 13.sp) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            shape = RoundedCornerShape(8.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = InputBg,
-                unfocusedContainerColor = InputBg,
-                focusedBorderColor = CrescendoRed,
-                unfocusedBorderColor = InputBorder,
-                focusedTextColor = CrescendoWhite,
-                unfocusedTextColor = CrescendoWhite,
-                cursorColor = CrescendoRed
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        InputLabel("PASSWORD")
-        OutlinedTextField(
-            value = password,
-            onValueChange = onPasswordChange,
-            singleLine = true,
-            placeholder = { Text("Enter password", color = Color(0xFF555555), fontSize = 13.sp) },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            shape = RoundedCornerShape(8.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = InputBg,
-                unfocusedContainerColor = InputBg,
-                focusedBorderColor = CrescendoRed,
-                unfocusedBorderColor = InputBorder,
-                focusedTextColor = CrescendoWhite,
-                unfocusedTextColor = CrescendoWhite,
-                cursorColor = CrescendoRed
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-        )
-
-        if (!isSignUp) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 10.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Text(
-                    text = "Forgot password?",
-                    fontFamily = InterFontFamily,
-                    fontSize = 11.sp,
-                    color = CrescendoRed,
-                    modifier = Modifier.clickable(onClick = onForgotPassword)
-                )
-            }
-        } else {
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (authMessage != null) {
-            val isError = authMessage.type == AuthMessageType.ERROR
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isError) Color(0x1FDF2531) else Color(0x1F10B981))
-                    .border(
-                        1.dp,
-                        if (isError) Color(0x73DF2531) else Color(0x6610B981),
-                        RoundedCornerShape(8.dp)
-                    )
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = if (isError) Lucide.CircleAlert else Lucide.CircleCheck,
-                    contentDescription = null,
-                    tint = if (isError) ErrorText else SuccessText,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = authMessage.text,
-                    fontFamily = InterFontFamily,
-                    fontSize = 11.sp,
-                    color = if (isError) ErrorText else SuccessText
-                )
-            }
-        }
-
-        PrimaryRedButton(
-            text = when {
-                isEmailLoading && isSignUp -> "Creating account..."
-                isEmailLoading -> "Signing in..."
-                isSignUp -> "Create Account"
-                else -> "Sign In"
-            },
-            showArrow = !isEmailLoading,
-            loading = isEmailLoading,
-            enabled = !anyLoading,
-            onClick = onSubmit
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp),
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = if (isSignUp) "Already have an account? " else "Don't have an account? ",
-                fontFamily = InterFontFamily,
-                fontSize = 11.sp,
-                color = CrescendoGray
-            )
-            Text(
-                text = if (isSignUp) "Sign in" else "Create one",
-                fontFamily = InterFontFamily,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = CrescendoRed,
-                modifier = Modifier.clickable(onClick = onToggleMode)
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            HorizontalDivider(modifier = Modifier.weight(1f), color = InputBorder)
-            Text(
-                text = "OR CONTINUE WITH",
-                fontFamily = InterFontFamily,
-                fontSize = 9.sp,
-                color = Color(0xFF666666)
-            )
-            HorizontalDivider(modifier = Modifier.weight(1f), color = InputBorder)
-        }
-
-        Button(
-            onClick = onGoogleSignIn,
-            enabled = !anyLoading,
-            shape = RoundedCornerShape(8.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = CrescendoWhite,
-                contentColor = Color(0xFF171717)
-            ),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(49.dp)
-        ) {
-            if (isGoogleLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(15.dp),
-                    strokeWidth = 2.dp,
-                    color = Color(0xFF171717)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Connecting...", fontFamily = InterFontFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            } else {
-                GoogleGMark(modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(10.dp))
-                Text("Continue with Google", fontFamily = InterFontFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(9.dp))
-
-        OutlinedButton(
-            onClick = onGuest,
-            enabled = !anyLoading,
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, Color(0xFF303030)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = CrescendoWhite),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(49.dp)
-        ) {
-            Text("Continue as Guest", fontFamily = InterFontFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        }
-
-        Spacer(modifier = Modifier.height(15.dp))
-
-        GoBackRow(onBack)
-    }
-}
-
-@Composable
 private fun PermissionPage(
-    signedInLabel: String?,
     onContinue: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -829,35 +406,6 @@ private fun PermissionPage(
         verticalArrangement = Arrangement.Center
     ) {
         EyebrowText("YOUR PRIVACY MATTERS")
-        if (signedInLabel != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Surface(
-                shape = CircleShape,
-                color = Color(0xFF111111),
-                border = BorderStroke(1.dp, CrescendoLine)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Lucide.CircleCheck,
-                        contentDescription = null,
-                        tint = Color(0xFF34D399),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = signedInLabel,
-                        fontFamily = InterFontFamily,
-                        fontSize = 11.sp,
-                        color = Color(0xFFAAAAAA),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
         Spacer(modifier = Modifier.height(14.dp))
         HeadlineText(prefix = "Your music.\n", highlight = "Your choice.")
         Spacer(modifier = Modifier.height(12.dp))
@@ -1125,19 +673,6 @@ private fun DescriptionText(text: String) {
 }
 
 @Composable
-private fun InputLabel(text: String) {
-    Text(
-        text = text,
-        fontFamily = InterFontFamily,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.sp,
-        color = Color(0xFFAAAAAA),
-        modifier = Modifier.padding(bottom = 8.dp)
-    )
-}
-
-@Composable
 private fun PrimaryRedButton(
     text: String,
     showArrow: Boolean = false,
@@ -1200,25 +735,6 @@ private fun CrescendoLogoCanvas(modifier: Modifier = Modifier) {
             translate(-496f, -530.5f)
         }) {
             drawPath(path = path, color = CrescendoWhite)
-        }
-    }
-}
-
-// Official Google "G" (24x24 viewBox)
-private val GOOGLE_G = listOf(
-    Color(0xFF4285F4) to "M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z",
-    Color(0xFF34A853) to "M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z",
-    Color(0xFFFBBC05) to "M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z",
-    Color(0xFFEA4335) to "M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z",
-)
-
-@Composable
-private fun GoogleGMark(modifier: Modifier = Modifier) {
-    val paths = remember { GOOGLE_G.map { (c, d) -> c to PathParser().parsePathString(d).toPath() } }
-    Canvas(modifier = modifier) {
-        val s = size.minDimension / 24f
-        withTransform({ scale(s, s, Offset.Zero) }) {
-            paths.forEach { (c, path) -> drawPath(path = path, color = c) }
         }
     }
 }

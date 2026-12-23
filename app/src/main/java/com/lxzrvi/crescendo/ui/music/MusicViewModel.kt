@@ -10,6 +10,8 @@ import com.lxzrvi.crescendo.data.YouTubeMusic
 import com.lxzrvi.crescendo.player.PlayerController
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +27,8 @@ class MusicViewModel(
 
     data class HomeState(
         val loading: Boolean = true,
+        /** True while continuation pages / charts are still being appended. */
+        val loadingMore: Boolean = false,
         val shelves: List<Shelf> = emptyList(),
         val error: String? = null,
     )
@@ -34,15 +38,22 @@ class MusicViewModel(
         val liked: List<Track> = emptyList(),
         val history: List<Track> = emptyList(),
         val playlists: List<MediaCard> = emptyList(),
+        val albums: List<MediaCard> = emptyList(),
+        val artists: List<MediaCard> = emptyList(),
         val error: String? = null,
-    )
+    ) {
+        val isEmpty: Boolean
+            get() = liked.isEmpty() && history.isEmpty() && playlists.isEmpty() && albums.isEmpty() && artists.isEmpty()
+    }
 
     data class SearchState(
         val query: String = "",
         val loading: Boolean = false,
-        val results: List<MediaCard> = emptyList(),
+        val groups: List<Shelf> = emptyList(),
         val error: String? = null,
-    )
+    ) {
+        val resultCount: Int get() = groups.sumOf { it.items.size }
+    }
 
     private val _home = MutableStateFlow(HomeState())
     val home: StateFlow<HomeState> = _home.asStateFlow()
@@ -79,12 +90,35 @@ class MusicViewModel(
         }
     }
 
+    private var homeJob: Job? = null
+
+    /** First page paints immediately; continuation pages + charts stream in underneath (up to ~25 shelves). */
     fun refreshHome() {
-        viewModelScope.launch {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
             _home.value = _home.value.copy(loading = true, error = null)
-            runCatching { source.home() }
-                .onSuccess { _home.value = HomeState(loading = false, shelves = it) }
-                .onFailure { _home.value = _home.value.copy(loading = false, error = it.message ?: "Couldn't load") }
+            val first = runCatching { source.home() }.getOrElse {
+                _home.value = _home.value.copy(loading = false, error = it.message ?: "Couldn't load")
+                return@launch
+            }
+            val shelves = ArrayList(first.shelves)
+            _home.value = HomeState(loading = false, loadingMore = true, shelves = shelves.toList())
+
+            var next = first.next
+            var pages = 1
+            while (pages < MAX_HOME_PAGES) {
+                val token = next ?: break
+                val more = runCatching { source.moreHome(token) }.getOrNull() ?: break
+                shelves += more.shelves.filter { m -> shelves.none { it.title == m.title } }
+                _home.value = _home.value.copy(shelves = shelves.toList())
+                next = more.next
+                pages++
+            }
+            runCatching { source.charts() }.onSuccess { charts ->
+                shelves += charts.filter { c -> shelves.none { it.title == c.title } }
+                _home.value = _home.value.copy(shelves = shelves.toList())
+            }
+            _home.value = _home.value.copy(loadingMore = false)
         }
     }
 
@@ -98,15 +132,20 @@ class MusicViewModel(
         }
         viewModelScope.launch {
             _library.value = _library.value.copy(loading = true, error = null)
-            val liked = runCatching { source.likedSongs() }
-            val history = runCatching { source.history() }
-            val playlists = runCatching { source.libraryPlaylists() }
-            val firstError = listOf(liked, history, playlists).firstNotNullOfOrNull { it.exceptionOrNull() }
+            val liked = async { runCatching { source.likedSongs() } }
+            val history = async { runCatching { source.history() } }
+            val playlists = async { runCatching { source.libraryPlaylists() } }
+            val albums = async { runCatching { source.libraryAlbums() } }
+            val artists = async { runCatching { source.libraryArtists() } }
+            val results = listOf(liked, history, playlists, albums, artists).awaitAll()
+            val firstError = results.firstNotNullOfOrNull { it.exceptionOrNull() }
             _library.value = LibraryState(
                 loading = false,
-                liked = liked.getOrDefault(emptyList()),
-                history = history.getOrDefault(emptyList()),
-                playlists = playlists.getOrDefault(emptyList()),
+                liked = liked.await().getOrDefault(emptyList()),
+                history = history.await().getOrDefault(emptyList()),
+                playlists = playlists.await().getOrDefault(emptyList()),
+                albums = albums.await().getOrDefault(emptyList()),
+                artists = artists.await().getOrDefault(emptyList()),
                 error = firstError?.message,
             )
         }
@@ -119,12 +158,12 @@ class MusicViewModel(
 
     private suspend fun runSearch(q: String) {
         if (q.isBlank()) {
-            _search.value = _search.value.copy(loading = false, results = emptyList(), error = null)
+            _search.value = _search.value.copy(loading = false, groups = emptyList(), error = null)
             return
         }
         _search.value = _search.value.copy(loading = true, error = null)
         runCatching { source.search(q) }
-            .onSuccess { _search.value = _search.value.copy(loading = false, results = it) }
+            .onSuccess { _search.value = _search.value.copy(loading = false, groups = it) }
             .onFailure { _search.value = _search.value.copy(loading = false, error = it.message ?: "Search failed") }
     }
 
@@ -135,7 +174,7 @@ class MusicViewModel(
             is MediaCard.Album -> playCollection("Album") { source.albumTracks(card.id) }
             is MediaCard.Playlist -> playCollection("Playlist") { source.playlistTracks(card.id) }
             is MediaCard.Artist -> playCollection(card.title) {
-                source.search(card.title).filterIsInstance<MediaCard.Song>().map { it.track }
+                source.search(card.title).flatMap { it.items }.filterIsInstance<MediaCard.Song>().map { it.track }.distinctBy { it.id }
             }
         }
     }
@@ -176,5 +215,9 @@ class MusicViewModel(
 
     fun consumeToast() {
         _toast.value = null
+    }
+
+    private companion object {
+        const val MAX_HOME_PAGES = 6
     }
 }

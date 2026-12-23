@@ -3,15 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Firebase: the plugin is only applied once app/google-services.json exists,
-// so the project builds (and CI stays green) before Firebase is configured.
-val hasGoogleServices = file("google-services.json").exists()
-if (hasGoogleServices) {
-    apply(plugin = "com.google.gms.google-services")
-} else {
-    logger.warn("Crescendo: app/google-services.json not found - Firebase Auth will be unavailable in this build.")
-}
-
 android {
     namespace = "com.lxzrvi.crescendo"
     // Compose 1.13 / Coil 3.7 require compile SDK 37.1+ (platform package "android-37.2")
@@ -27,21 +18,7 @@ android {
         versionName = "0.1.0"
     }
 
-    // Fixed debug keystore (committed) so the SHA-1 is identical on every machine and on GitHub
-    // Actions. Google Sign-In only works for SHA-1s registered in the Firebase project.
-    signingConfigs {
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-    }
-
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("debug")
-        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -71,14 +48,7 @@ dependencies {
     implementation(libs.lucide.icons)
     implementation(libs.haze)
     implementation(libs.haze.materials)
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.auth)
-    implementation(libs.firebase.firestore)
-    implementation(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.play.services)
-    implementation(libs.googleid)
     implementation(libs.coroutines.android)
-    implementation(libs.coroutines.play.services)
     implementation(libs.coroutines.guava)
     implementation(libs.kotlinx.serialization.json)
 

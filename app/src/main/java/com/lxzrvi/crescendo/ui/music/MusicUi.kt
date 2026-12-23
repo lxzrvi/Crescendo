@@ -117,7 +117,7 @@ fun ShelfHeader(title: String, colors: MusicColors, action: (@Composable () -> U
 @Composable
 fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
-        ShelfHeader(shelf.title, colors)
+        if (shelf.title.isNotBlank()) ShelfHeader(shelf.title, colors)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(end = 4.dp),
