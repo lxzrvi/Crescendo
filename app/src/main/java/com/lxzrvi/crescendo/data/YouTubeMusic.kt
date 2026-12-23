@@ -1,0 +1,307 @@
+package com.lxzrvi.crescendo.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.bodyAsTextLimited
+import com.metrolist.innertubex.cipher.PlayerConfigRepository
+import com.metrolist.innertubex.cipher.RemotePlayerConfigStore
+import com.metrolist.innertubex.cipher.YouTubeCipherService
+import com.metrolist.innertubex.extraction.AudioQuality
+import com.metrolist.innertubex.extraction.ContentHints
+import com.metrolist.innertubex.extraction.ExtractedStream
+import com.metrolist.innertubex.extraction.InnerTubeExtractor
+import com.metrolist.innertubex.extraction.YtConfigParserImpl
+import com.metrolist.innertubex.models.YouTubeClient
+import com.metrolist.innertubex.models.YouTubeLocale
+import com.metrolist.innertubex.models.response.AccountMenuResponse
+import com.metrolist.innertubex.pages.AlbumItem
+import com.metrolist.innertubex.pages.ArtistItem
+import com.metrolist.innertubex.pages.PlaylistItem
+import com.metrolist.innertubex.pages.SearchFilter
+import com.metrolist.innertubex.pages.SongItem
+import com.metrolist.innertubex.pages.YTItem
+import com.metrolist.innertubex.pages.albumPage
+import com.metrolist.innertubex.pages.browsePage
+import com.metrolist.innertubex.pages.home
+import com.metrolist.innertubex.pages.playlistPage
+import com.metrolist.innertubex.pages.searchPage
+import com.metrolist.innertubex.pages.watchQueue
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import java.util.Locale
+
+/**
+ * The single YouTube Music backend of the app (unofficial InnerTube API via innertubex – free).
+ *
+ * Two independent "logins" exist in Crescendo:
+ *  • Firebase (Google / email) – the Crescendo account (profile, settings sync).
+ *  • YouTube cookie session   – optional; captured by [com.lxzrvi.crescendo.auth.YouTubeConnectActivity].
+ *    When present, home/library/liked songs/history are the user's *own* YouTube Music data.
+ *
+ * Google Sign-In through Firebase can NOT access YouTube data (no YouTube scope, and the YouTube Music
+ * API is not public), which is why the cookie session is a separate "Connect YouTube Music" step.
+ */
+object YouTubeMusic : MusicSource {
+
+    private const val TAG = "YouTubeMusic"
+    private const val PREFS = "yt_session"
+    private const val K_COOKIE = "cookie"
+    private const val K_VISITOR = "visitor_data"
+    private const val K_DATASYNC = "datasync_id"
+    private const val K_NAME = "acc_name"
+    private const val K_EMAIL = "acc_email"
+    private const val K_HANDLE = "acc_handle"
+    private const val K_PHOTO = "acc_photo"
+
+    private lateinit var prefs: SharedPreferences
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    val httpClient: HttpClient by lazy { HttpClient(OkHttp) }
+
+    val innerTube: InnerTube by lazy {
+        InnerTube(httpClient = httpClient).also { tube ->
+            val loc = Locale.getDefault()
+            tube.locale = YouTubeLocale(
+                gl = loc.country.ifBlank { "IN" },
+                hl = loc.language.ifBlank { "en" },
+            )
+        }
+    }
+
+    private val extractor: InnerTubeExtractor by lazy {
+        val configStore = RemotePlayerConfigStore(httpClient, PlayerConfigRepository.disabled())
+        val cipher = YouTubeCipherService(httpClient, configStore)
+        InnerTubeExtractor(
+            configParser = YtConfigParserImpl(httpClient, innerTube, configStore, cipherService = cipher),
+            cipherService = cipher,
+            innerTube = innerTube,
+        )
+    }
+
+    private val _account = MutableStateFlow<YtAccount?>(null)
+    /** Non-null when a YouTube cookie session is connected. */
+    val account: StateFlow<YtAccount?> = _account.asStateFlow()
+
+    private val _connected = MutableStateFlow(false)
+    val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
+    val isConnected: Boolean get() = _connected.value
+
+    /** Call once from Application / MainActivity. Restores a saved session. */
+    fun init(context: Context) {
+        if (::prefs.isInitialized) return
+        prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cookie = prefs.getString(K_COOKIE, null)
+        if (!cookie.isNullOrBlank()) {
+            applySession(cookie, prefs.getString(K_VISITOR, null), prefs.getString(K_DATASYNC, null))
+            val name = prefs.getString(K_NAME, null)
+            if (name != null) {
+                _account.value = YtAccount(
+                    name = name,
+                    email = prefs.getString(K_EMAIL, null),
+                    handle = prefs.getString(K_HANDLE, null),
+                    photoUrl = prefs.getString(K_PHOTO, null),
+                )
+            }
+            // Refresh the account card in the background.
+            scope.launch { runCatching { refreshAccount() } }
+        }
+    }
+
+    private fun applySession(cookie: String?, visitorData: String?, dataSyncId: String?) {
+        innerTube.cookie = cookie
+        if (!visitorData.isNullOrBlank()) innerTube.visitorData = visitorData
+        innerTube.dataSyncId = dataSyncId
+        innerTube.useLoginForBrowse = !cookie.isNullOrBlank()
+        _connected.value = !cookie.isNullOrBlank() && innerTube.hasSapCookieAuth()
+    }
+
+    /** Store + activate a cookie session captured from the WebView login. Returns the account, or null if invalid. */
+    suspend fun connect(cookie: String, visitorData: String?, dataSyncId: String?): YtAccount? {
+        applySession(cookie, visitorData, dataSyncId)
+        if (!_connected.value) {
+            Log.w(TAG, "connect(): cookie has no SAPISID – not a signed-in session")
+            disconnect()
+            return null
+        }
+        prefs.edit()
+            .putString(K_COOKIE, cookie)
+            .putString(K_VISITOR, visitorData)
+            .putString(K_DATASYNC, dataSyncId)
+            .apply()
+        return runCatching { refreshAccount() }.onFailure { Log.w(TAG, "account lookup failed", it) }.getOrNull()
+    }
+
+    fun disconnect() {
+        innerTube.cookie = null
+        innerTube.dataSyncId = null
+        innerTube.useLoginForBrowse = false
+        _connected.value = false
+        _account.value = null
+        if (::prefs.isInitialized) prefs.edit().clear().apply()
+    }
+
+    private suspend fun refreshAccount(): YtAccount? = withContext(Dispatchers.IO) {
+        val response = innerTube.accountMenu(YouTubeClient.WEB_REMIX)
+        val body = response.bodyAsTextLimited(4 * 1024 * 1024)
+        val parsed = json.decodeFromString(AccountMenuResponse.serializer(), body)
+        val header = parsed.actions.firstNotNullOfOrNull { action ->
+            val popup = action.openPopupAction?.popup
+            popup?.multiPageMenuRenderer?.header?.activeAccountHeaderRenderer
+                ?: popup?.popupContent?.multiPageMenuRenderer?.header?.activeAccountHeaderRenderer
+        }
+        val info = header?.toAccountInfo() ?: return@withContext null
+        val acc = YtAccount(info.name, info.email, info.channelHandle, info.thumbnailUrl)
+        _account.value = acc
+        prefs.edit()
+            .putString(K_NAME, acc.name)
+            .putString(K_EMAIL, acc.email)
+            .putString(K_HANDLE, acc.handle)
+            .putString(K_PHOTO, acc.photoUrl)
+            .apply()
+        acc
+    }
+
+    // ------------------------------------------------------------------ MusicSource
+
+    override suspend fun home(): List<Shelf> = withContext(Dispatchers.IO) {
+        innerTube.home().sections.mapNotNull { section ->
+            val items = section.items.mapNotNull { it.toCard() }
+            if (items.isEmpty()) null else Shelf(section.title ?: "For you", items)
+        }
+    }
+
+    override suspend fun search(query: String): List<MediaCard> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        val page = innerTube.searchPage(query)
+        val all = page.items.mapNotNull { it.toCard() }
+        // If the mixed page is thin, add songs explicitly.
+        if (all.count { it is MediaCard.Song } < 5) {
+            val songs = runCatching { innerTube.searchPage(query, SearchFilter.SONGS).items.mapNotNull { it.toCard() } }
+                .getOrDefault(emptyList())
+            (all + songs).distinctBy { it::class.simpleName + it.id }
+        } else all
+    }
+
+    override suspend fun likedSongs(): List<Track> = library("FEmusic_liked_videos")
+
+    override suspend fun history(): List<Track> = library("FEmusic_history")
+
+    override suspend fun libraryPlaylists(): List<MediaCard> = withContext(Dispatchers.IO) {
+        if (!isConnected) return@withContext emptyList()
+        innerTube.browsePage("FEmusic_liked_playlists", setLogin = true).sections
+            .flatMap { it.items }
+            .mapNotNull { it.toCard() }
+            .filter { it !is MediaCard.Song }
+    }
+
+    private suspend fun library(browseId: String): List<Track> = withContext(Dispatchers.IO) {
+        if (!isConnected) return@withContext emptyList()
+        innerTube.browsePage(browseId, setLogin = true).sections
+            .flatMap { it.items }
+            .filterIsInstance<SongItem>()
+            .map { it.toTrack() }
+    }
+
+    override suspend fun playlistTracks(playlistId: String): List<Track> = withContext(Dispatchers.IO) {
+        innerTube.playlistPage(playlistId, setLogin = isConnected)
+            ?.items?.items?.filterIsInstance<SongItem>()?.map { it.toTrack() }
+            ?: emptyList()
+    }
+
+    override suspend fun albumTracks(browseId: String): List<Track> = withContext(Dispatchers.IO) {
+        val page = innerTube.albumPage(browseId) ?: return@withContext emptyList()
+        val cover = page.album.thumbnail
+        page.songs.map { s -> s.toTrack().let { if (it.thumbnail == null) it.copy(thumbnail = cover) else it } }
+    }
+
+    override suspend fun radio(videoId: String): List<Track> = withContext(Dispatchers.IO) {
+        innerTube.watchQueue(videoId = videoId).items.items.map { it.toTrack() }
+    }
+
+    // ------------------------------------------------------------------ streams
+
+    private val streamCache = HashMap<String, ExtractedStream>()
+    private val streamMutex = Mutex()
+
+    override suspend fun resolveStream(videoId: String): ResolvedStream = withContext(Dispatchers.IO) {
+        streamMutex.withLock {
+            val now = System.currentTimeMillis()
+            streamCache[videoId]?.let { cached ->
+                val exp = cached.expiresAt?.toEpochMilliseconds()
+                if (exp == null || exp - 60_000 > now) return@withLock cached.toResolved()
+            }
+            val hints = ContentHints(wantVideo = false).withStreamCapabilities(
+                allowHls = false,          // ExoPlayer progressive source only
+                allowSabr = false,         // SABR needs a custom transport – not wired yet
+                allowBoundedRange = true,  // handled by RangeChunkingDataSource
+                allowProgressive = true,
+            )
+            val stream = extractor.extract(videoId, hints = hints, audioQuality = AudioQuality.HIGH)
+                ?: throw IllegalStateException("No playable stream for $videoId")
+            streamCache[videoId] = stream
+            stream.toResolved()
+        }
+    }
+
+    private fun ExtractedStream.toResolved() = ResolvedStream(
+        url = audioUrl,
+        headers = headers,
+        mimeType = mimeType,
+        expiresAtMillis = expiresAt?.toEpochMilliseconds(),
+        contentLength = contentLengthBytes,
+        chunked = requireBoundedRange || useRangeChunks,
+        chunkSize = rangeChunkSizeBytes.takeIf { it > 0 } ?: (10L * 1024 * 1024),
+    )
+
+    // ------------------------------------------------------------------ mapping
+
+    private fun SongItem.toTrack() = Track(
+        id = id,
+        title = title,
+        artist = artists.joinToString(", ") { it.name }.ifBlank { "Unknown artist" },
+        album = album?.name,
+        thumbnail = thumbnail,
+        durationSeconds = durationSeconds,
+        explicit = explicit,
+    )
+
+    private fun YTItem.toCard(): MediaCard? = when (this) {
+        is SongItem -> MediaCard.Song(toTrack())
+        is AlbumItem -> MediaCard.Album(
+            id = id,
+            title = title,
+            subtitle = listOfNotNull(artists.joinToString(", ") { it.name }.ifBlank { null }, year?.toString())
+                .joinToString(" • ").ifBlank { "Album" },
+            thumbnail = thumbnail,
+            playlistId = playlistId,
+        )
+        is PlaylistItem -> MediaCard.Playlist(
+            id = id,
+            title = title,
+            subtitle = author?.name ?: subtitle ?: "Playlist",
+            thumbnail = thumbnail,
+        )
+        is ArtistItem -> MediaCard.Artist(
+            id = id,
+            title = title,
+            subtitle = subtitle ?: "Artist",
+            thumbnail = thumbnail,
+        )
+        else -> null
+    }
+}

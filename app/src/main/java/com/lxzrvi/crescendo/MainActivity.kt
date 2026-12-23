@@ -22,6 +22,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.lxzrvi.crescendo.data.YouTubeMusic
+import com.lxzrvi.crescendo.player.PlayerController
 import com.lxzrvi.crescendo.ui.PremiumDockApp
 import com.lxzrvi.crescendo.ui.intro.CrescendoIntro
 import com.lxzrvi.crescendo.ui.onboarding.CrescendoOnboardingApp
@@ -33,9 +40,17 @@ private const val KEY_ONBOARDED = "onboarding_done"
 private enum class Stage { Intro, Onboarding, App }
 
 class MainActivity : ComponentActivity() {
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional: media notification */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        YouTubeMusic.init(this)
+        PlayerController.connect(this)
+        askNotificationPermission()
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -74,6 +89,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) PlayerController.disconnect()
+        super.onDestroy()
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

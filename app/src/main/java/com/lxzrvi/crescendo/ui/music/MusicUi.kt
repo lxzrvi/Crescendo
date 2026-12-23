@@ -1,0 +1,273 @@
+package com.lxzrvi.crescendo.ui.music
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.Disc3
+import com.composables.icons.lucide.ListMusic
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Music
+import com.composables.icons.lucide.User
+import com.composables.icons.lucide.Youtube
+import com.lxzrvi.crescendo.data.MediaCard
+import com.lxzrvi.crescendo.data.Shelf
+import com.lxzrvi.crescendo.data.Track
+
+/** Minimal colour contract so these components work inside the dock's monochrome palette. */
+data class MusicColors(
+    val bg: Color,
+    val surface: Color,
+    val fill: Color,
+    val fg: Color,
+    val muted: Color,
+)
+
+@Composable
+fun Artwork(
+    url: String?,
+    size: androidx.compose.ui.unit.Dp,
+    colors: MusicColors,
+    shape: Shape = RoundedCornerShape(size / 4),
+    fallback: ImageVector = Lucide.Music,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier.size(size).clip(shape).background(colors.fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url != null) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(size),
+            )
+        }
+        if (url == null) {
+            Icon(fallback, null, tint = colors.fg, modifier = Modifier.size(size * 0.42f))
+        }
+    }
+}
+
+private fun MediaCard.fallbackIcon(): ImageVector = when (this) {
+    is MediaCard.Song -> Lucide.Music
+    is MediaCard.Album -> Lucide.Disc3
+    is MediaCard.Playlist -> Lucide.ListMusic
+    is MediaCard.Artist -> Lucide.User
+}
+
+private fun MediaCard.kindLabel(): String = when (this) {
+    is MediaCard.Song -> "Song"
+    is MediaCard.Album -> "Album"
+    is MediaCard.Playlist -> "Playlist"
+    is MediaCard.Artist -> "Artist"
+}
+
+@Composable
+fun ShelfHeader(title: String, colors: MusicColors, action: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            color = colors.fg,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.3).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        action?.invoke()
+    }
+}
+
+/** Horizontal shelf of square cards. */
+@Composable
+fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth()) {
+        ShelfHeader(shelf.title, colors)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(end = 4.dp),
+        ) {
+            items(shelf.items, key = { it::class.simpleName + it.id }) { card ->
+                Column(
+                    Modifier
+                        .width(132.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onOpen(card) }
+                        .padding(4.dp),
+                ) {
+                    Artwork(
+                        url = card.thumbnail,
+                        size = 124.dp,
+                        colors = colors,
+                        shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(18.dp),
+                        fallback = card.fallbackIcon(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        card.title,
+                        color = colors.fg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 16.sp,
+                    )
+                    Text(
+                        card.subtitle,
+                        color = colors.muted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One song / result row – same proportions as the dock's list rows. */
+@Composable
+fun MediaRow(
+    card: MediaCard,
+    colors: MusicColors,
+    modifier: Modifier = Modifier,
+    showKind: Boolean = false,
+    trailing: String? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.surface)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(
+            url = card.thumbnail,
+            size = 48.dp,
+            colors = colors,
+            shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(14.dp),
+            fallback = card.fallbackIcon(),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                card.title,
+                color = colors.fg,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (showKind) "${card.kindLabel()} • ${card.subtitle}" else card.subtitle,
+                color = colors.muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(trailing, color = colors.muted, fontSize = 12.sp)
+        } else if (card !is MediaCard.Song) {
+            Icon(Lucide.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+fun TrackRow(track: Track, colors: MusicColors, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    MediaRow(
+        card = MediaCard.Song(track),
+        colors = colors,
+        modifier = modifier,
+        trailing = track.durationSeconds?.let { formatDuration(it) },
+        onClick = onClick,
+    )
+}
+
+/** Call-to-action shown when no YouTube session is connected. */
+@Composable
+fun ConnectYouTubeCard(colors: MusicColors, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.surface)
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(colors.fg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Lucide.Youtube, null, tint = colors.surface, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Connect YouTube Music", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = colors.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Lucide.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** Plain status line (loading / error / empty). */
+@Composable
+fun StatusRow(text: String, colors: MusicColors, onClick: (() -> Unit)? = null) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.surface)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(text, color = colors.muted, fontSize = 13.sp)
+    }
+}
+
+fun formatDuration(seconds: Int): String {
+    val m = seconds / 60
+    val s = seconds % 60
+    return if (m >= 60) "%d:%02d:%02d".format(m / 60, m % 60, s) else "%d:%02d".format(m, s)
+}

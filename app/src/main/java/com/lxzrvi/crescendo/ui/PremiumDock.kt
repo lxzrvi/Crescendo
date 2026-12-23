@@ -72,42 +72,52 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Accessibility
-import com.composables.icons.lucide.Archive
 import com.composables.icons.lucide.Bell
-import com.composables.icons.lucide.BookOpen
-import com.composables.icons.lucide.Bookmark
-import com.composables.icons.lucide.Calendar
-import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.Cloud
-import com.composables.icons.lucide.Code
-import com.composables.icons.lucide.Disc
-import com.composables.icons.lucide.Download
-import com.composables.icons.lucide.Film
-import com.composables.icons.lucide.Folder
 import com.composables.icons.lucide.HardDrive
-import com.composables.icons.lucide.Headphones
-import com.composables.icons.lucide.Heart
 import com.composables.icons.lucide.House
-import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Info
 import com.composables.icons.lucide.Languages
 import com.composables.icons.lucide.Library
-import com.composables.icons.lucide.ListMusic
 import com.composables.icons.lucide.Lock
-import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Music
-import com.composables.icons.lucide.Palette
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.SkipForward
-import com.composables.icons.lucide.Sparkles
-import com.composables.icons.lucide.Star
 import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.X
 import com.lxzrvi.crescendo.ui.theme.Inter
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.lazy.items
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.platform.LocalContext
+import com.composables.icons.lucide.LogOut
+import com.composables.icons.lucide.RefreshCw
+import com.composables.icons.lucide.Shuffle
+import com.composables.icons.lucide.Unlink
+import com.composables.icons.lucide.Youtube
+import com.composables.icons.lucide.CirclePlay
+import com.lxzrvi.crescendo.auth.AuthManager
+import com.lxzrvi.crescendo.auth.YouTubeConnectActivity
+import com.lxzrvi.crescendo.data.MediaCard
+import com.lxzrvi.crescendo.data.Track
+import com.lxzrvi.crescendo.player.PlayerController
+import com.lxzrvi.crescendo.ui.music.Artwork
+import com.lxzrvi.crescendo.ui.music.ConnectYouTubeCard
+import com.lxzrvi.crescendo.ui.music.MediaRow
+import com.lxzrvi.crescendo.ui.music.MusicColors
+import com.lxzrvi.crescendo.ui.music.MusicViewModel
+import com.lxzrvi.crescendo.ui.music.ShelfHeader
+import com.lxzrvi.crescendo.ui.music.ShelfRow
+import com.lxzrvi.crescendo.ui.music.StatusRow
+import com.lxzrvi.crescendo.ui.music.TrackRow
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -136,6 +146,10 @@ private val Dark = Palette(
 
 private val LocalPalette = staticCompositionLocalOf { Light }
 
+private fun Palette.music() = MusicColors(bg = bg, surface = surface, fill = fill, fg = fg, muted = muted)
+
+private fun Context.openYouTubeConnect() = startActivity(Intent(this, YouTubeConnectActivity::class.java))
+
 /* Critically damped springs: quick, no overshoot, no shake */
 private fun <T> snappy() = spring<T>(dampingRatio = 1f, stiffness = 500f)
 
@@ -147,41 +161,15 @@ private data class Entry(val title: String, val meta: String, val icon: ImageVec
 
 private val tabTitles = listOf("Home", "Library", "Settings")
 
-private val pages = listOf(
-    listOf(
-        Entry("Today", "3 updates", Lucide.Sparkles),
-        Entry("Recently Opened", "Design References", Lucide.Clock),
-        Entry("Favourites", "5 items", Lucide.Heart),
-        Entry("Morning Mix", "24 songs", Lucide.Music),
-        Entry("Focus Session", "45 minutes", Lucide.Headphones),
-        Entry("Mood Board", "16 images", Lucide.Image),
-        Entry("Upcoming", "2 events", Lucide.Calendar),
-        Entry("Downloads", "9 files", Lucide.Download),
-        Entry("Voice Notes", "4 recordings", Lucide.Mic),
-        Entry("Top Picks", "11 items", Lucide.Star)
-    ),
-    listOf(
-        Entry("Saved Notes", "12 items", Lucide.Bookmark),
-        Entry("Design References", "8 items", Lucide.Folder),
-        Entry("Albums", "32 collections", Lucide.Disc),
-        Entry("Playlists", "14 lists", Lucide.ListMusic),
-        Entry("Artists", "58 names", Lucide.User),
-        Entry("Videos", "7 clips", Lucide.Film),
-        Entry("Reading List", "19 articles", Lucide.BookOpen),
-        Entry("Archive", "41 items", Lucide.Archive),
-        Entry("Color Palettes", "6 sets", Lucide.Palette),
-        Entry("Code Snippets", "23 files", Lucide.Code)
-    ),
-    listOf(
-        Entry("Notifications", "Alerts and sounds", Lucide.Bell),
-        Entry("Privacy", "Permissions", Lucide.Lock),
-        Entry("Language", "English", Lucide.Languages),
-        Entry("Storage", "Cache and downloads", Lucide.HardDrive),
-        Entry("Audio", "Equalizer and output", Lucide.Volume2),
-        Entry("Accessibility", "Motion and text", Lucide.Accessibility),
-        Entry("Backup", "Sync your data", Lucide.Cloud),
-        Entry("About", "Version 1.0", Lucide.Info)
-    )
+private val settingsEntries = listOf(
+    Entry("Notifications", "Alerts and sounds", Lucide.Bell),
+    Entry("Privacy", "Permissions", Lucide.Lock),
+    Entry("Language", "English", Lucide.Languages),
+    Entry("Storage", "Cache and downloads", Lucide.HardDrive),
+    Entry("Audio", "Equalizer and output", Lucide.Volume2),
+    Entry("Accessibility", "Motion and text", Lucide.Accessibility),
+    Entry("Backup", "Sync your data", Lucide.Cloud),
+    Entry("About", "Version 0.1", Lucide.Info)
 )
 
 // ---------------------------------------------------------------- app
@@ -203,6 +191,15 @@ fun PremiumDockApp() {
 private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     val p = LocalPalette.current
     val haze = remember { HazeState() }
+    val vm: MusicViewModel = viewModel()
+    val context = LocalContext.current
+    val toast by vm.toast.collectAsStateWithLifecycle()
+    LaunchedEffect(toast) {
+        toast?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            vm.consumeToast()
+        }
+    }
     val bg by animateColorAsState(p.bg, tween(220), label = "bg")
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -215,6 +212,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     fun closeSearch() {
         searching = false
         query = ""
+        vm.onQuery("")
     }
     BackHandler(enabled = searching) { closeSearch() }
 
@@ -254,7 +252,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 },
                 label = "page"
             ) { page ->
-                Page(page, lists[page], mode, onMode)
+                Page(page, lists[page], mode, onMode, vm)
             }
 
             AnimatedVisibility(
@@ -262,11 +260,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 enter = slideInHorizontally(snappy()) { it / 12 } + fadeIn(tween(200)),
                 exit = slideOutHorizontally(snappy()) { it / 12 } + fadeOut(tween(140))
             ) {
-                SearchPage(query) { page ->
-                    closeSearch()
-                    compact = false
-                    tab = page
-                }
+                SearchPage(query, vm)
             }
         }
 
@@ -276,7 +270,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             searching = searching,
             compact = compact && !searching,
             query = query,
-            onQuery = { query = it },
+            onQuery = { query = it; vm.onQuery(it) },
             onTab = { tab = it; compact = false },
             onExpand = { compact = false },
             onSearch = { searching = true; compact = false },
@@ -303,7 +297,7 @@ private fun Title(title: String, subtitle: String) {
 }
 
 @Composable
-private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
+private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (ThemeMode) -> Unit, vm: MusicViewModel) {
     /* Stagger plays when the page enters, not again while scrolling */
     var entering by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
@@ -317,25 +311,224 @@ private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (Them
         contentPadding = pagePadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { Title(tabTitles[page], if (page == 2) "Appearance" else "Drag the selector or open search") }
-        if (page == 2) item { ThemeSegment(mode, onMode) }
-        itemsIndexed(pages[page], key = { _, e -> e.title }) { i, entry ->
-            val play = remember { entering && i < 8 }
-            val enter = remember { Animatable(if (play) 0f else 1f) }
-            LaunchedEffect(Unit) {
-                if (play) {
-                    delay(i * 25L)
-                    enter.animateTo(1f, snappy())
-                }
+        when (page) {
+            0 -> homeItems(vm, entering)
+            1 -> libraryItems(vm, entering)
+            else -> settingsItems(vm, mode, onMode, entering)
+        }
+    }
+}
+
+/* Same entrance as the original rows: fade + 10dp rise, staggered by index */
+@Composable
+private fun Modifier.stagger(index: Int, entering: Boolean): Modifier {
+    val play = remember { entering && index < 8 }
+    val enter = remember { Animatable(if (play) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (play) {
+            delay(index * 25L)
+            enter.animateTo(1f, snappy())
+        }
+    }
+    return graphicsLayer {
+        alpha = enter.value
+        translationY = (1f - enter.value) * 10.dp.toPx()
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(vm: MusicViewModel, entering: Boolean) {
+    item(key = "title") {
+        val account by vm.account.collectAsStateWithLifecycle()
+        val connected by vm.connected.collectAsStateWithLifecycle()
+        Title(
+            "Home",
+            when {
+                account != null -> "Made for ${account!!.name}"
+                connected -> "Your YouTube Music"
+                else -> "YouTube Music, free and open"
             }
-            Row1(
-                entry, i,
-                Modifier.graphicsLayer {
-                    alpha = enter.value
-                    translationY = (1f - enter.value) * 10.dp.toPx()
-                }
+        )
+    }
+    item(key = "connect") {
+        val connected by vm.connected.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        if (!connected) {
+            ConnectYouTubeCard(
+                LocalPalette.current.music(),
+                "See your own mixes, liked songs, playlists and history",
+                modifier = Modifier.stagger(0, entering),
+            ) { context.openYouTubeConnect() }
+        }
+    }
+    item(key = "home-state") {
+        val home by vm.home.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        when {
+            home.loading && home.shelves.isEmpty() -> StatusRow("Loading your music…", colors)
+            home.error != null && home.shelves.isEmpty() -> StatusRow("Couldn't load: ${home.error}. Tap to retry", colors) { vm.refreshHome() }
+            else -> {}
+        }
+    }
+    item(key = "shelves") {
+        val home by vm.home.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            home.shelves.forEachIndexed { i, shelf ->
+                ShelfRow(shelf, colors, onOpen = { vm.open(it) }, modifier = Modifier.stagger(i + 1, entering))
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(vm: MusicViewModel, entering: Boolean) {
+    item(key = "title") {
+        val connected by vm.connected.collectAsStateWithLifecycle()
+        LaunchedEffect(connected) { vm.refreshLibrary() }
+        Title("Library", if (connected) "Liked songs, playlists and history" else "Connect to see your library")
+    }
+    item(key = "connect") {
+        val connected by vm.connected.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        if (!connected) {
+            ConnectYouTubeCard(
+                LocalPalette.current.music(),
+                "Sign in to YouTube once; your library syncs here",
+                modifier = Modifier.stagger(0, entering),
+            ) { context.openYouTubeConnect() }
+        }
+    }
+    item(key = "lib-state") {
+        val lib by vm.library.collectAsStateWithLifecycle()
+        val connected by vm.connected.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        when {
+            connected && lib.loading -> StatusRow("Syncing your library…", colors)
+            connected && lib.error != null && lib.liked.isEmpty() && lib.playlists.isEmpty() ->
+                StatusRow("Couldn't sync: ${lib.error}. Tap to retry", colors) { vm.refreshLibrary(force = true) }
+            connected && !lib.loading && lib.liked.isEmpty() && lib.playlists.isEmpty() && lib.history.isEmpty() ->
+                StatusRow("Your library is empty. Like a few songs on YouTube Music.", colors) { vm.refreshLibrary(force = true) }
+            else -> {}
+        }
+    }
+    item(key = "playlists") {
+        val lib by vm.library.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        if (lib.playlists.isNotEmpty()) {
+            ShelfRow(
+                com.lxzrvi.crescendo.data.Shelf("Playlists", lib.playlists),
+                colors,
+                onOpen = { vm.open(it) },
+                modifier = Modifier.stagger(1, entering),
             )
         }
+    }
+    item(key = "liked-header") {
+        val lib by vm.library.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        if (lib.liked.isNotEmpty()) {
+            ShelfHeader("Liked songs", colors) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    RoundButton(Lucide.Shuffle, "Shuffle liked songs") { vm.playAll(lib.liked, shuffle = true) }
+                    RoundButton(Lucide.CirclePlay, "Play liked songs") { vm.playAll(lib.liked) }
+                }
+            }
+        }
+    }
+    item(key = "liked") {
+        val lib by vm.library.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            lib.liked.take(25).forEachIndexed { i, track ->
+                TrackRow(track, colors, Modifier.stagger(i + 2, entering)) { vm.playSong(track, lib.liked) }
+            }
+        }
+    }
+    item(key = "history") {
+        val lib by vm.library.collectAsStateWithLifecycle()
+        val colors = LocalPalette.current.music()
+        if (lib.history.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.height(8.dp))
+                ShelfHeader("History", colors)
+                lib.history.take(25).forEach { track ->
+                    TrackRow(track, colors) { vm.playSong(track, lib.history) }
+                }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
+    vm: MusicViewModel,
+    mode: ThemeMode,
+    onMode: (ThemeMode) -> Unit,
+    entering: Boolean
+) {
+    item(key = "title") { Title("Settings", "Accounts and appearance") }
+    item(key = "theme") { ThemeSegment(mode, onMode) }
+    item(key = "yt-account") {
+        val account by vm.account.collectAsStateWithLifecycle()
+        val connected by vm.connected.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        val p = LocalPalette.current
+        if (connected) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(p.surface)
+                    .padding(14.dp)
+                    .stagger(0, entering),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Artwork(account?.photoUrl, 40.dp, p.music(), CircleShape, Lucide.Youtube)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(account?.name ?: "YouTube Music", color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(account?.email ?: account?.handle ?: "Connected", color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                RoundButton(Lucide.RefreshCw, "Switch account") { context.openYouTubeConnect() }
+                RoundButton(Lucide.Unlink, "Disconnect YouTube Music") { vm.disconnectYouTube() }
+            }
+        } else {
+            ConnectYouTubeCard(p.music(), "Personal home, liked songs, playlists", modifier = Modifier.stagger(0, entering)) {
+                context.openYouTubeConnect()
+            }
+        }
+    }
+    item(key = "crescendo-account") {
+        val context = LocalContext.current
+        val user = remember { AuthManager.currentUser }
+        val p = LocalPalette.current
+        val scope = rememberCoroutineScope()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(p.surface)
+                .padding(14.dp)
+                .stagger(1, entering),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Artwork(user?.photoUrl?.toString(), 40.dp, p.music(), CircleShape, Lucide.User)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(user?.displayName ?: "Crescendo account", color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(user?.email ?: "Not signed in", color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (user != null) {
+                RoundButton(Lucide.LogOut, "Sign out") {
+                    scope.launch {
+                        AuthManager.signOut(context)
+                        context.getSharedPreferences("crescendo", Context.MODE_PRIVATE).edit().putBoolean("onboarding_done", false).apply()
+                        (context as? Activity)?.recreate()
+                    }
+                }
+            }
+        }
+    }
+    itemsIndexed(settingsEntries, key = { _, e -> e.title }) { i, entry ->
+        Row1(entry, i, Modifier.stagger(i + 2, entering))
     }
 }
 
@@ -388,13 +581,11 @@ private fun highlight(text: String, query: String, mark: Color) = buildAnnotated
 }
 
 @Composable
-private fun SearchPage(query: String, onOpen: (Int) -> Unit) {
+private fun SearchPage(query: String, vm: MusicViewModel) {
     val p = LocalPalette.current
+    val colors = p.music()
+    val state by vm.search.collectAsStateWithLifecycle()
     val q = query.trim()
-    val found = remember(q) {
-        pages.flatMapIndexed { page, list -> list.map { page to it } }
-            .filter { (_, e) -> "${e.title} ${e.meta}".contains(q, ignoreCase = true) }
-    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(p.bg),
         contentPadding = pagePadding,
@@ -402,14 +593,16 @@ private fun SearchPage(query: String, onOpen: (Int) -> Unit) {
     ) {
         item {
             val count = when {
-                q.isEmpty() -> "Browse all"
-                found.isEmpty() -> "Nothing found"
-                else -> "${found.size} results"
+                q.isEmpty() -> "Songs, albums, artists, playlists"
+                state.loading -> "Searching…"
+                state.error != null -> "Search failed: ${state.error}"
+                state.results.isEmpty() -> "Nothing found"
+                else -> "${state.results.size} results"
             }
             Title("Search", count)
         }
-        itemsIndexed(found, key = { _, item -> item.second.title }) { i, (page, entry) ->
-            Row1(entry, i, query = q, onClick = { onOpen(page) })
+        items(state.results, key = { it::class.simpleName + it.id }) { card ->
+            MediaRow(card, colors, showKind = true) { vm.open(card) }
         }
     }
 }
@@ -744,46 +937,43 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     val p = LocalPalette.current
-    val tracks = listOf("Morning Mix", "Focus Session", "Top Picks", "Voice Notes")
-    var track by rememberSaveable { mutableIntStateOf(0) }
-    var playing by rememberSaveable { mutableStateOf(false) }
-    val progress = remember { Animatable(0.2f) }
+    val state by PlayerController.state.collectAsStateWithLifecycle()
+    val track: Track? = state.track
 
-    /* Demo progress only: connect this to your player's position */
-    LaunchedEffect(playing, track) {
-        while (playing) {
-            val left = 1f - progress.value
-            progress.animateTo(1f, tween((left * 100_000).toInt(), easing = LinearEasing))
-            progress.snapTo(0f)
-        }
-    }
-    val scope = rememberCoroutineScope()
+    /* Smooth the 500ms position ticks into a continuous hairline */
+    val progress by animateFloatAsState(state.progress, tween(450, easing = LinearEasing), label = "progress")
 
     Row(
         modifier
             .drawWithContent {
                 drawContent()
                 /* Hairline on the top edge, cropped by the pill's corners */
-                drawRect(p.fg.copy(alpha = 0.7f), size = Size(size.width * progress.value, 0.75.dp.toPx()))
+                drawRect(p.fg.copy(alpha = 0.7f), size = Size(size.width * progress, 0.75.dp.toPx()))
             }
             .padding(start = 5.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(46.dp).clip(CircleShape).background(p.fill), contentAlignment = Alignment.Center) {
-            Icon(Lucide.Music, null, tint = p.fg)
-        }
+        Artwork(track?.thumbnail, 46.dp, p.music(), CircleShape, Lucide.Music)
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(tracks[track], color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("24 songs", color = p.muted, fontSize = 11.sp, maxLines = 1)
+            Text(
+                track?.title ?: "Nothing playing",
+                color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                when {
+                    state.error != null -> state.error!!
+                    state.buffering -> "Loading…"
+                    track != null -> track.artist
+                    else -> "Pick a song to start"
+                },
+                color = p.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
         }
-        RoundButton(if (playing) Lucide.Pause else Lucide.Play, if (playing) "Pause" else "Play") {
-            playing = !playing
+        RoundButton(if (state.playing) Lucide.Pause else Lucide.Play, if (state.playing) "Pause" else "Play") {
+            if (track != null) PlayerController.toggle()
         }
         if (!compact) {
-            RoundButton(Lucide.SkipForward, "Next") {
-                track = (track + 1) % tracks.size
-                scope.launch { progress.snapTo(0f) }
-            }
+            RoundButton(Lucide.SkipForward, "Next") { PlayerController.next() }
         }
     }
 }
