@@ -5,6 +5,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -17,6 +18,7 @@ import com.lxzrvi.crescendo.R
  * Inter, bundled as a single variable font (wght 100–900, opsz 14–32).
  * One Font per weight so FontWeight.* picks the right axis value.
  */
+@OptIn(ExperimentalTextApi::class)
 val Inter: FontFamily = FontFamily(
     listOf(
         FontWeight.Light, FontWeight.Normal, FontWeight.Medium,
