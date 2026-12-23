@@ -62,7 +62,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
@@ -91,6 +90,7 @@ import com.composables.icons.lucide.CircleAlert
 import com.composables.icons.lucide.CircleCheck
 import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.Folder
+import com.composables.icons.lucide.Github
 import com.composables.icons.lucide.Info
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
@@ -276,6 +276,7 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
             when (result) {
                 is AuthManager.GoogleResult.Success -> {
                     val u = result.user
+                    scope.launch { AuthManager.saveUserProfile(u, provider = "google") }
                     onAuthSuccess(u.displayName?.takeIf { it.isNotBlank() } ?: u.email ?: "Google user")
                 }
                 AuthManager.GoogleResult.Cancelled -> Unit
@@ -1010,7 +1011,12 @@ private fun DetailsPage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
-                    GitHubMarkCanvas(modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = Lucide.Github,
+                        contentDescription = null,
+                        tint = CrescendoWhite,
+                        modifier = Modifier.size(17.dp)
+                    )
                     Text("Star on GitHub", fontFamily = InterFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = CrescendoWhite)
                 }
                 Icon(
@@ -1184,10 +1190,6 @@ private fun PrimaryRedButton(
 private const val LOGO_PATH =
     "M830.5 701.5A135.5 135.5 0 1 1 966 837A163.5 163.5 0 1 0 1129.5 1000.5A135.5 135.5 0 1 1 1265 1136A163.5 163.5 0 0 0 1101.5 1299.5A135.5 135.5 0 0 1 830.5 1299.5A163.5 163.5 0 0 0 667 1136A135.5 135.5 0 0 1 667 865A163.5 163.5 0 0 0 830.5 701.5Z"
 
-// GitHub "mark-github" octicon, 16x16 viewBox
-private const val GITHUB_PATH =
-    "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"
-
 @Composable
 private fun CrescendoLogoCanvas(modifier: Modifier = Modifier) {
     val path = remember { PathParser().parsePathString(LOGO_PATH).toPath() }
@@ -1202,24 +1204,21 @@ private fun CrescendoLogoCanvas(modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-private fun GoogleGMark(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val r = size.minDimension
-        drawArc(Color(0xFF4285F4), -60f, 150f, false, style = Stroke(r * 0.2f))
-        drawArc(Color(0xFF34A853), 90f, 90f, false, style = Stroke(r * 0.2f))
-        drawArc(Color(0xFFFBBC05), 180f, 70f, false, style = Stroke(r * 0.2f))
-        drawArc(Color(0xFFEA4335), 250f, 70f, false, style = Stroke(r * 0.2f))
-    }
-}
+// Official Google "G" (24x24 viewBox)
+private val GOOGLE_G = listOf(
+    Color(0xFF4285F4) to "M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z",
+    Color(0xFF34A853) to "M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z",
+    Color(0xFFFBBC05) to "M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z",
+    Color(0xFFEA4335) to "M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z",
+)
 
 @Composable
-private fun GitHubMarkCanvas(modifier: Modifier = Modifier) {
-    val path = remember { PathParser().parsePathString(GITHUB_PATH).toPath() }
+private fun GoogleGMark(modifier: Modifier = Modifier) {
+    val paths = remember { GOOGLE_G.map { (c, d) -> c to PathParser().parsePathString(d).toPath() } }
     Canvas(modifier = modifier) {
-        val s = size.minDimension / 16f
+        val s = size.minDimension / 24f
         withTransform({ scale(s, s, Offset.Zero) }) {
-            drawPath(path = path, color = CrescendoWhite)
+            paths.forEach { (c, path) -> drawPath(path = path, color = c) }
         }
     }
 }

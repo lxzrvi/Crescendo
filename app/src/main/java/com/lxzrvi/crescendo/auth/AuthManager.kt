@@ -17,6 +17,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Thin wrapper around Firebase Auth + Firestore + Credential Manager (Google Sign-In).
@@ -79,8 +80,7 @@ object AuthManager {
                 val firebaseCred = GoogleAuthProvider.getCredential(idToken, null)
                 val user = firebaseAuth.signInWithCredential(firebaseCred).await().user
                     ?: return GoogleResult.Error("Google sign-in returned no user.")
-                saveUserProfile(user, provider = "google")
-                GoogleResult.Success(user)
+                GoogleResult.Success(user)   // caller saves the profile off the critical path
             } else {
                 GoogleResult.Error("Unexpected credential type from Google.")
             }
@@ -107,10 +107,12 @@ object AuthManager {
             "lastLoginAt" to FieldValue.serverTimestamp(),
         )
         runCatching {
-            val ref = store.collection("users").document(user.uid)
-            val exists = ref.get().await().exists()
-            if (!exists) data["createdAt"] = FieldValue.serverTimestamp()
-            ref.set(data, SetOptions.merge()).await()
+            withTimeoutOrNull(10_000) {
+                val ref = store.collection("users").document(user.uid)
+                val exists = runCatching { ref.get().await().exists() }.getOrDefault(false)
+                if (!exists) data["createdAt"] = FieldValue.serverTimestamp()
+                ref.set(data, SetOptions.merge()).await()
+            }
         }
     }
 
