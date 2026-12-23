@@ -7,7 +7,7 @@ import com.lxzrvi.crescendo.data.MusicSource
 import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.data.YouTubeMusic
-import com.lxzrvi.crescendo.player.PlayerController
+import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async

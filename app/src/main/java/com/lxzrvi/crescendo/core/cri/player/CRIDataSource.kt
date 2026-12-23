@@ -1,13 +1,17 @@
-package com.lxzrvi.crescendo.player
+package com.lxzrvi.crescendo.core.cri.player
 
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import com.lxzrvi.crescendo.data.ResolvedStream
-import com.lxzrvi.crescendo.data.YouTubeMusic
+import androidx.media3.datasource.HttpDataSource
+import com.lxzrvi.crescendo.core.cri.CRI
+import com.lxzrvi.crescendo.core.cri.model.CRIAudioStream
+import com.lxzrvi.crescendo.core.cri.model.CRIResolveException
+import com.lxzrvi.crescendo.core.cri.resolver.CRIResolver
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import kotlin.math.min
@@ -15,44 +19,69 @@ import kotlin.math.min
 /**
  * ExoPlayer data source for `crescendo://play/<videoId>` URIs.
  *
- * 1. Resolves the video id to a real googlevideo URL (+ headers) via [YouTubeMusic.resolveStream].
- * 2. For clients that require *bounded* range requests, splits the download into fixed-size
- *    chunks (`Range: bytes=a-b`) – open-ended ranges get throttled or rejected by YouTube.
+ * 1. Asks [CRIResolver] for a playable stream (memory cache → NewPipe → InnerTube → …).
+ * 2. Streams it in bounded `Range` chunks (open-ended ranges get throttled by YouTube).
+ * 3. If the CDN answers 403/410 (signed URL expired or rotated), drops the cached URL,
+ *    re-resolves once with `forceRefresh` and continues from the same byte position.
  */
 @UnstableApi
-class ResolvingChunkedDataSource(
+class CRIDataSource(
     private val upstreamFactory: DataSource.Factory,
+    private val resolver: CRIResolver = CRI.resolver,
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     private var upstream: DataSource? = null
-    private var stream: ResolvedStream? = null
+    private var stream: CRIAudioStream? = null
     private var openedUri: Uri? = null
     private var baseSpec: DataSpec? = null
+    private var videoId: String = ""
 
     private var position = 0L
     private var remaining = C.LENGTH_UNSET.toLong()
     private var chunkRemaining = 0L
     private var chunked = false
     private var chunkSize = DEFAULT_CHUNK
+    private var refreshed = false
 
     override fun open(dataSpec: DataSpec): Long {
-        val videoId = videoIdOf(dataSpec.uri) ?: throw IOException("Not a Crescendo uri: ${dataSpec.uri}")
+        videoId = videoIdOf(dataSpec.uri) ?: throw IOException("Not a Crescendo uri: ${dataSpec.uri}")
         transferInitializing(dataSpec)
-
-        val resolved = try {
-            runBlocking { YouTubeMusic.resolveStream(videoId) }
-        } catch (e: Exception) {
-            throw IOException("Could not resolve stream for $videoId: ${e.message}", e)
-        }
-        stream = resolved
         openedUri = dataSpec.uri
-        chunked = resolved.chunked
-        chunkSize = resolved.chunkSize.coerceIn(512L * 1024, 32L * 1024 * 1024)
-
         position = dataSpec.position
+        refreshed = false
+
+        applyStream(resolve(forceRefresh = false), dataSpec)
+        try {
+            openUpstream()
+        } catch (e: HttpDataSource.InvalidResponseCodeException) {
+            if (!refreshed && e.responseCode in REFRESH_CODES) {
+                Log.w(TAG, "CDN ${e.responseCode} for $videoId – refreshing stream url")
+                refreshed = true
+                applyStream(resolve(forceRefresh = true), dataSpec)
+                openUpstream()
+            } else throw e
+        }
+        transferStarted(dataSpec)
+        return remaining
+    }
+
+    private fun resolve(forceRefresh: Boolean): CRIAudioStream = try {
+        runBlocking { resolver.resolve(videoId, forceRefresh) }.also { CRI.clearError() }
+    } catch (e: CRIResolveException) {
+        CRI.reportError(videoId, e.attempts.lastOrNull()?.error ?: "Couldn't load this song")
+        throw IOException(e.message, e)
+    } catch (e: Exception) {
+        CRI.reportError(videoId, e.message)
+        throw IOException("Could not resolve stream for $videoId: ${e.message}", e)
+    }
+
+    private fun applyStream(resolved: CRIAudioStream, dataSpec: DataSpec) {
+        stream = resolved
+        chunked = resolved.chunkedRange
+        chunkSize = resolved.chunkSizeBytes.coerceIn(512L * 1024, 32L * 1024 * 1024)
         val total = resolved.contentLength
         remaining = when {
-            dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
+            dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length - (position - dataSpec.position)
             total != null && total > 0 -> (total - position).coerceAtLeast(0)
             else -> C.LENGTH_UNSET.toLong()
         }
@@ -60,17 +89,18 @@ class ResolvingChunkedDataSource(
             .setUri(Uri.parse(resolved.url))
             .setHttpRequestHeaders(resolved.headers)
             .build()
+    }
 
+    private fun openUpstream() {
         if (chunked) {
             openNextChunk()
         } else {
+            closeUpstream()
             val ds = upstreamFactory.createDataSource().also { upstream = it }
             val len = ds.open(baseSpec!!.buildUpon().setPosition(position).setLength(remaining).build())
             if (remaining == C.LENGTH_UNSET.toLong()) remaining = len
             chunkRemaining = len
         }
-        transferStarted(dataSpec)
-        return remaining
     }
 
     private fun openNextChunk() {
@@ -94,7 +124,17 @@ class ResolvingChunkedDataSource(
             attempts++
             if (chunkRemaining == 0L) {
                 if (!chunked) return C.RESULT_END_OF_INPUT
-                openNextChunk()
+                try {
+                    openNextChunk()
+                } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                    // URL expired mid-song: refresh once and continue from the same offset.
+                    if (!refreshed && e.responseCode in REFRESH_CODES) {
+                        refreshed = true
+                        val spec = baseSpec ?: throw e
+                        applyStream(resolve(forceRefresh = true), spec.buildUpon().setUri(openedUri!!).setPosition(position).setLength(C.LENGTH_UNSET.toLong()).build())
+                        openNextChunk()
+                    } else throw e
+                }
                 if (chunkRemaining == 0L) return C.RESULT_END_OF_INPUT
             }
             val ds = upstream ?: return C.RESULT_END_OF_INPUT
@@ -105,7 +145,6 @@ class ResolvingChunkedDataSource(
                     remaining = 0L
                     return C.RESULT_END_OF_INPUT
                 }
-                // Server ended this chunk early – continue from the current position.
                 chunkRemaining = 0L
                 continue
             }
@@ -139,8 +178,10 @@ class ResolvingChunkedDataSource(
     }
 
     companion object {
+        private const val TAG = "CRIDataSource"
         const val SCHEME = "crescendo"
         private const val DEFAULT_CHUNK = 10L * 1024 * 1024
+        private val REFRESH_CODES = setOf(403, 410)
 
         fun uriFor(videoId: String): Uri = Uri.parse("$SCHEME://play/$videoId")
 

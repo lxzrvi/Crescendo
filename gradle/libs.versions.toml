@@ -9,6 +9,7 @@ haze = "1.6.10"
 lucide = "1.1.0"
 coroutines = "1.11.0"
 innertubex = "v0.14.0"
+newpipeExtractor = "v0.27.2"
 ktor = "3.6.3"
 serialization = "1.13.0"
 media3 = "1.11.2"
@@ -35,6 +36,7 @@ coroutines-guava = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 # YouTube Music (unofficial InnerTube client, free) + HTTP stack
 innertubex = { group = "com.github.MetrolistGroup.innertubex", name = "innertubex", version.ref = "innertubex" }
+newpipe-extractor = { group = "com.github.TeamNewPipe", name = "NewPipeExtractor", version.ref = "newpipeExtractor" }
 ktor-client-core = { group = "io.ktor", name = "ktor-client-core", version.ref = "ktor" }
 ktor-client-okhttp = { group = "io.ktor", name = "ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-content-negotiation = { group = "io.ktor", name = "ktor-client-content-negotiation", version.ref = "ktor" }

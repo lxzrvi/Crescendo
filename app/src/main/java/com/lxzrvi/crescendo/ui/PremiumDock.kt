@@ -104,7 +104,7 @@ import com.composables.icons.lucide.CirclePlay
 import com.lxzrvi.crescendo.auth.YouTubeConnectActivity
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Track
-import com.lxzrvi.crescendo.player.PlayerController
+import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
 import com.lxzrvi.crescendo.ui.music.Artwork
 import com.lxzrvi.crescendo.ui.music.ConnectYouTubeCard
 import com.lxzrvi.crescendo.ui.music.MediaRow

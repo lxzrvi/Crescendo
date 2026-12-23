@@ -28,7 +28,7 @@ import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.lxzrvi.crescendo.data.YouTubeMusic
-import com.lxzrvi.crescendo.player.PlayerController
+import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
 import com.lxzrvi.crescendo.ui.PremiumDockApp
 import com.lxzrvi.crescendo.ui.intro.CrescendoIntro
 import com.lxzrvi.crescendo.ui.onboarding.CrescendoOnboardingApp

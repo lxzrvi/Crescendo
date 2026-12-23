@@ -30,7 +30,7 @@ android {
     }
     buildFeatures { compose = true }
     packaging {
-        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        resources { excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST", "META-INF/versions/9/OSGI-INF/MANIFEST.MF") }
     }
 }
 
@@ -54,6 +54,8 @@ dependencies {
 
     // YouTube Music data (innertubex) + HTTP
     implementation(libs.innertubex)
+    // CRI primary extractor (GPL-3.0)
+    implementation(libs.newpipe.extractor)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.ktor.client.content.negotiation)

@@ -1,4 +1,4 @@
-package com.lxzrvi.crescendo.player
+package com.lxzrvi.crescendo.core.cri.player
 
 import android.content.ComponentName
 import android.content.Context
@@ -12,6 +12,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
+import com.lxzrvi.crescendo.core.cri.CRI
+import com.lxzrvi.crescendo.core.cri.fallback.CRIFallback
+import com.lxzrvi.crescendo.core.cri.health.CRIHealth
 import com.lxzrvi.crescendo.data.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,11 +28,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * App-side handle on the [PlaybackService]. Exposes a tiny state flow for the mini player
- * and a few commands. Safe to call before the controller is connected (commands are queued).
+ * App-side playback facade (play / pause / seek / next / previous / queue) over a Media3
+ * [MediaController] bound to [CRIMediaSessionService]. UI observes [state] and calls commands;
+ * it never touches extractors or ExoPlayer directly. Safe to call before the controller is
+ * connected (commands are queued).
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-object PlayerController {
+object CRIPlayerManager {
 
     data class UiState(
         val track: Track? = null,
@@ -41,6 +46,8 @@ object PlayerController {
         val hasPrevious: Boolean = false,
         val queueSize: Int = 0,
         val error: String? = null,
+        /** True after an error: the play button becomes "retry". */
+        val canRetry: Boolean = false,
     ) {
         val progress: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
         val active: Boolean get() = track != null
@@ -58,13 +65,20 @@ object PlayerController {
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = sync(player)
         override fun onPlayerError(error: PlaybackException) {
-            _state.value = _state.value.copy(error = error.message ?: "Playback error", buffering = false)
+            val msg = CRI.lastError.value
+                ?: error.cause?.let { CRIFallback(CRIHealth()).userMessage(it) }
+                ?: when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "You're offline"
+                    else -> error.message ?: "Playback error"
+                }
+            _state.value = _state.value.copy(error = msg, buffering = false, playing = false, canRetry = true)
         }
     }
 
     fun connect(context: Context) {
         if (future != null) return
-        val token = SessionToken(context.applicationContext, ComponentName(context.applicationContext, PlaybackService::class.java))
+        val token = SessionToken(context.applicationContext, ComponentName(context.applicationContext, CRIMediaSessionService::class.java))
         val f = MediaController.Builder(context.applicationContext, token).buildAsync()
         future = f
         f.addListener({
@@ -94,7 +108,7 @@ object PlayerController {
 
     fun play(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
-        _state.value = _state.value.copy(track = tracks[startIndex.coerceIn(tracks.indices)], buffering = true, error = null)
+        _state.value = _state.value.copy(track = tracks[startIndex.coerceIn(tracks.indices)], buffering = true, error = null, canRetry = false)
         withController { c ->
             c.setMediaItems(tracks.map { it.toMediaItem() }, startIndex.coerceIn(tracks.indices), 0L)
             c.prepare()
@@ -112,12 +126,26 @@ object PlayerController {
     }
 
     fun toggle() = withController { c ->
+        if (_state.value.canRetry || c.playerError != null) { retry(); return@withController }
         if (c.isPlaying) c.pause() else {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
             if (c.playbackState == Player.STATE_ENDED) c.seekTo(0)
             c.play()
         }
     }
+
+    /** Re-prepare the current item after a failure (fresh resolve, same position in the queue). */
+    fun retry() = withController { c ->
+        _state.value = _state.value.copy(error = null, canRetry = false, buffering = true)
+        CRI.clearError()
+        _state.value.track?.id?.let { CRI.resolver.forget(it) }
+        c.prepare()
+        c.play()
+    }
+
+    fun pause() = withController { it.pause() }
+    fun play() = withController { c -> if (c.playerError != null) retry() else { if (c.playbackState == Player.STATE_IDLE) c.prepare(); c.play() } }
+    fun seekToMs(positionMs: Long) = withController { it.seekTo(positionMs.coerceAtLeast(0)) }
 
     fun next() = withController { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
     fun previous() = withController { it.seekToPrevious() }
@@ -140,6 +168,7 @@ object PlayerController {
             hasPrevious = p.hasPreviousMediaItem(),
             queueSize = p.mediaItemCount,
             error = if (p.playerError == null) null else _state.value.error,
+            canRetry = p.playerError != null && _state.value.canRetry,
         )
     }
 
@@ -167,7 +196,7 @@ object PlayerController {
 
     fun Track.toMediaItem(): MediaItem = MediaItem.Builder()
         .setMediaId(id)
-        .setUri(ResolvingChunkedDataSource.uriFor(id))
+        .setUri(CRIDataSource.uriFor(id))
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)
