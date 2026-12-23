@@ -34,12 +34,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
-import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -76,6 +70,44 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Accessibility
+import com.composables.icons.lucide.Archive
+import com.composables.icons.lucide.Bell
+import com.composables.icons.lucide.BookOpen
+import com.composables.icons.lucide.Bookmark
+import com.composables.icons.lucide.Calendar
+import com.composables.icons.lucide.Clock
+import com.composables.icons.lucide.Cloud
+import com.composables.icons.lucide.Code
+import com.composables.icons.lucide.Disc
+import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.Film
+import com.composables.icons.lucide.Folder
+import com.composables.icons.lucide.HardDrive
+import com.composables.icons.lucide.Headphones
+import com.composables.icons.lucide.Heart
+import com.composables.icons.lucide.House
+import com.composables.icons.lucide.Image
+import com.composables.icons.lucide.Info
+import com.composables.icons.lucide.Languages
+import com.composables.icons.lucide.Library
+import com.composables.icons.lucide.ListMusic
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.Mic
+import com.composables.icons.lucide.Music
+import com.composables.icons.lucide.Palette
+import com.composables.icons.lucide.Pause
+import com.composables.icons.lucide.Play
+import com.composables.icons.lucide.Search
+import com.composables.icons.lucide.Settings
+import com.composables.icons.lucide.SkipForward
+import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Star
+import com.composables.icons.lucide.User
+import com.composables.icons.lucide.Volume2
+import com.composables.icons.lucide.X
+import com.lxzrvi.crescendo.ui.theme.Inter
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -117,38 +149,38 @@ private val tabTitles = listOf("Home", "Library", "Settings")
 
 private val pages = listOf(
     listOf(
-        Entry("Today", "3 updates", Icons.Filled.AutoAwesome),
-        Entry("Recently Opened", "Design References", Icons.Filled.Schedule),
-        Entry("Favourites", "5 items", Icons.Filled.Favorite),
-        Entry("Morning Mix", "24 songs", Icons.Filled.MusicNote),
-        Entry("Focus Session", "45 minutes", Icons.Filled.Headphones),
-        Entry("Mood Board", "16 images", Icons.Filled.Image),
-        Entry("Upcoming", "2 events", Icons.Filled.CalendarMonth),
-        Entry("Downloads", "9 files", Icons.Filled.Download),
-        Entry("Voice Notes", "4 recordings", Icons.Filled.Mic),
-        Entry("Top Picks", "11 items", Icons.Filled.Star)
+        Entry("Today", "3 updates", Lucide.Sparkles),
+        Entry("Recently Opened", "Design References", Lucide.Clock),
+        Entry("Favourites", "5 items", Lucide.Heart),
+        Entry("Morning Mix", "24 songs", Lucide.Music),
+        Entry("Focus Session", "45 minutes", Lucide.Headphones),
+        Entry("Mood Board", "16 images", Lucide.Image),
+        Entry("Upcoming", "2 events", Lucide.Calendar),
+        Entry("Downloads", "9 files", Lucide.Download),
+        Entry("Voice Notes", "4 recordings", Lucide.Mic),
+        Entry("Top Picks", "11 items", Lucide.Star)
     ),
     listOf(
-        Entry("Saved Notes", "12 items", Icons.Filled.Bookmark),
-        Entry("Design References", "8 items", Icons.Filled.Folder),
-        Entry("Albums", "32 collections", Icons.Filled.Album),
-        Entry("Playlists", "14 lists", Icons.Filled.QueueMusic),
-        Entry("Artists", "58 names", Icons.Filled.Person),
-        Entry("Videos", "7 clips", Icons.Filled.Movie),
-        Entry("Reading List", "19 articles", Icons.Filled.MenuBook),
-        Entry("Archive", "41 items", Icons.Filled.Archive),
-        Entry("Color Palettes", "6 sets", Icons.Filled.Palette),
-        Entry("Code Snippets", "23 files", Icons.Filled.Code)
+        Entry("Saved Notes", "12 items", Lucide.Bookmark),
+        Entry("Design References", "8 items", Lucide.Folder),
+        Entry("Albums", "32 collections", Lucide.Disc),
+        Entry("Playlists", "14 lists", Lucide.ListMusic),
+        Entry("Artists", "58 names", Lucide.User),
+        Entry("Videos", "7 clips", Lucide.Film),
+        Entry("Reading List", "19 articles", Lucide.BookOpen),
+        Entry("Archive", "41 items", Lucide.Archive),
+        Entry("Color Palettes", "6 sets", Lucide.Palette),
+        Entry("Code Snippets", "23 files", Lucide.Code)
     ),
     listOf(
-        Entry("Notifications", "Alerts and sounds", Icons.Filled.Notifications),
-        Entry("Privacy", "Permissions", Icons.Filled.Lock),
-        Entry("Language", "English", Icons.Filled.Language),
-        Entry("Storage", "Cache and downloads", Icons.Filled.Storage),
-        Entry("Audio", "Equalizer and output", Icons.Filled.VolumeUp),
-        Entry("Accessibility", "Motion and text", Icons.Filled.Accessibility),
-        Entry("Backup", "Sync your data", Icons.Filled.Cloud),
-        Entry("About", "Version 1.0", Icons.Filled.Info)
+        Entry("Notifications", "Alerts and sounds", Lucide.Bell),
+        Entry("Privacy", "Permissions", Lucide.Lock),
+        Entry("Language", "English", Lucide.Languages),
+        Entry("Storage", "Cache and downloads", Lucide.HardDrive),
+        Entry("Audio", "Equalizer and output", Lucide.Volume2),
+        Entry("Accessibility", "Motion and text", Lucide.Accessibility),
+        Entry("Backup", "Sync your data", Lucide.Cloud),
+        Entry("About", "Version 1.0", Lucide.Info)
     )
 )
 
@@ -494,8 +526,8 @@ private fun Dock(
     }
 }
 
-private val outlineIcons = listOf(Icons.Outlined.Home, Icons.AutoMirrored.Outlined.LibraryBooks, Icons.Outlined.Settings)
-private val filledIcons = listOf(Icons.Filled.Home, Icons.AutoMirrored.Filled.LibraryBooks, Icons.Filled.Settings)
+private val outlineIcons = listOf(Lucide.House, Lucide.Library, Lucide.Settings)
+private val filledIcons = outlineIcons
 
 @Composable
 private fun NavPill(
@@ -673,7 +705,7 @@ private fun SearchShell(
                     value = query,
                     onValueChange = onQuery,
                     singleLine = true,
-                    textStyle = TextStyle(color = p.fg, fontSize = 16.sp),
+                    textStyle = TextStyle(color = p.fg, fontSize = 16.sp, fontFamily = Inter),
                     cursorBrush = SolidColor(p.fg),
                     modifier = Modifier.weight(1f),
                     decorationBox = { field ->
@@ -681,13 +713,13 @@ private fun SearchShell(
                         field()
                     }
                 )
-                RoundButton(Icons.Filled.Close, "Clear or close search") {
+                RoundButton(Lucide.X, "Clear or close search") {
                     if (query.isEmpty()) onClose() else onQuery("")
                 }
             }
         }
         Box(Modifier.align(Alignment.CenterEnd).size(56.dp), contentAlignment = Alignment.Center) {
-            RoundButton(Icons.Filled.Search, "Search") { onSearch() }
+            RoundButton(Lucide.Search, "Search") { onSearch() }
         }
     }
 }
@@ -738,17 +770,17 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(46.dp).clip(CircleShape).background(p.fill), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.MusicNote, null, tint = p.fg)
+            Icon(Lucide.Music, null, tint = p.fg)
         }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(tracks[track], color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("24 songs", color = p.muted, fontSize = 11.sp, maxLines = 1)
         }
-        RoundButton(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play") {
+        RoundButton(if (playing) Lucide.Pause else Lucide.Play, if (playing) "Pause" else "Play") {
             playing = !playing
         }
         if (!compact) {
-            RoundButton(Icons.Filled.SkipNext, "Next") {
+            RoundButton(Lucide.SkipForward, "Next") {
                 track = (track + 1) % tracks.size
                 scope.launch { progress.snapTo(0f) }
             }

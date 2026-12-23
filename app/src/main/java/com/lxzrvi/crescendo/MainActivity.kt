@@ -5,15 +5,27 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import com.lxzrvi.crescendo.ui.PremiumDockApp
 import com.lxzrvi.crescendo.ui.intro.CrescendoIntro
 import com.lxzrvi.crescendo.ui.onboarding.CrescendoOnboardingApp
+import com.lxzrvi.crescendo.ui.theme.CrescendoTheme
 
 private const val PREFS = "crescendo"
 private const val KEY_ONBOARDED = "onboarding_done"
@@ -28,29 +40,38 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
         setContent {
-            // Survives rotation, so the intro only plays once per launch.
-            var stage by rememberSaveable { mutableStateOf(Stage.Intro) }
+            CrescendoTheme {
+                // Survives rotation, so the intro only plays once per launch.
+                var stage by rememberSaveable { mutableStateOf(Stage.Intro) }
 
-            Crossfade(
-                targetState = stage,
-                animationSpec = tween(durationMillis = 500),
-                label = "stage",
-            ) { s ->
-                when (s) {
-                    Stage.Intro -> CrescendoIntro(
-                        onFinished = {
-                            stage = if (prefs.getBoolean(KEY_ONBOARDED, false)) Stage.App else Stage.Onboarding
-                        },
-                    )
+                AnimatedContent(
+                    targetState = stage,
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    transitionSpec = {
+                        // Incoming screen fades + settles in from 96%; outgoing fades out quickly.
+                        (fadeIn(tween(520, delayMillis = 80, easing = LinearOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.96f, animationSpec = tween(600, delayMillis = 80, easing = LinearOutSlowInEasing))) togetherWith
+                            (fadeOut(tween(260, easing = FastOutSlowInEasing)) +
+                                scaleOut(targetScale = 1.02f, animationSpec = tween(260, easing = FastOutSlowInEasing)))
+                    },
+                    label = "stage",
+                ) { s ->
+                    when (s) {
+                        Stage.Intro -> CrescendoIntro(
+                            onFinished = {
+                                stage = if (prefs.getBoolean(KEY_ONBOARDED, false)) Stage.App else Stage.Onboarding
+                            },
+                        )
 
-                    Stage.Onboarding -> CrescendoOnboardingApp(
-                        onComplete = {
-                            prefs.edit().putBoolean(KEY_ONBOARDED, true).apply()
-                            stage = Stage.App
-                        },
-                    )
+                        Stage.Onboarding -> CrescendoOnboardingApp(
+                            onComplete = {
+                                prefs.edit().putBoolean(KEY_ONBOARDED, true).apply()
+                                stage = Stage.App
+                            },
+                        )
 
-                    Stage.App -> PremiumDockApp()
+                        Stage.App -> PremiumDockApp()
+                    }
                 }
             }
         }

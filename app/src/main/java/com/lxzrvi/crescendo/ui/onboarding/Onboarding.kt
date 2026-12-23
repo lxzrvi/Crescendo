@@ -7,8 +7,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -37,21 +35,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Mail
-import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,7 +69,6 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -95,8 +77,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.ArrowRight
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.CircleAlert
+import com.composables.icons.lucide.CircleCheck
+import com.composables.icons.lucide.ExternalLink
+import com.composables.icons.lucide.Folder
+import com.composables.icons.lucide.Info
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Mail
+import com.composables.icons.lucide.Shield
+import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Wifi
+import com.composables.icons.lucide.X
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
+import com.lxzrvi.crescendo.auth.AuthManager
+import com.lxzrvi.crescendo.ui.theme.Inter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -111,11 +117,12 @@ private val InputBorder = Color(0xFF292929)
 private val ErrorText = Color(0xFFFF6B74)
 private val SuccessText = Color(0xFF6EE7B7)
 
-// Inter font family (add Inter font XML/TTF files under res/font/ if bundling locally)
-private val InterFontFamily = FontFamily.SansSerif
+// Inter, bundled in res/font (see ui/theme/Theme.kt)
+private val InterFontFamily = Inter
 
 private const val GITHUB_URL = "https://github.com/lxzrvi/Crescendo"
-private const val CONTACT_MAIL = "mailto:hello@yourdomain.com"
+// Opened via the mail app only; the address itself is never rendered on screen.
+private const val CONTACT_MAIL = "mailto:thaparavi382@gmail.com?subject=Crescendo"
 
 private enum class OnboardingRoute(val counter: String) {
     HOME("01 / 04"),
@@ -145,14 +152,8 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Safely resolve FirebaseAuth instance (null until google-services.json is added)
-    val auth: FirebaseAuth? = remember {
-        try {
-            FirebaseAuth.getInstance()
-        } catch (_: Exception) {
-            null
-        }
-    }
+    // Null until google-services.json is added (AuthManager wraps Firebase safely)
+    val auth: FirebaseAuth? = remember { AuthManager.auth }
 
     var currentRoute by rememberSaveable { mutableStateOf(OnboardingRoute.HOME) }
     var isSignUp by rememberSaveable { mutableStateOf(false) }
@@ -251,7 +252,9 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
         task.addOnCompleteListener { result ->
             isEmailLoading = false
             if (result.isSuccessful) {
-                val userLabel = result.result?.user?.email ?: trimmedEmail
+                val user = result.result?.user
+                if (user != null) scope.launch { AuthManager.saveUserProfile(user, provider = "password") }
+                val userLabel = user?.email ?: trimmedEmail
                 onAuthSuccess(userLabel)
             } else {
                 authMessage = AuthMessage(mapFirebaseError(result.exception), AuthMessageType.ERROR)
@@ -266,15 +269,19 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
             authMessage = AuthMessage("Authentication service is unavailable. Please try again later.", AuthMessageType.ERROR)
             return
         }
-        // Wire ActivityResultLauncher with Credential Manager / GoogleSignInClient in your Activity
         isGoogleLoading = true
         scope.launch {
-            delay(450)
+            val result = AuthManager.signInWithGoogle(context)
             isGoogleLoading = false
-            authMessage = AuthMessage(
-                "Configure Google Sign-In launcher in MainActivity to complete OAuth.",
-                AuthMessageType.ERROR
-            )
+            when (result) {
+                is AuthManager.GoogleResult.Success -> {
+                    val u = result.user
+                    onAuthSuccess(u.displayName?.takeIf { it.isNotBlank() } ?: u.email ?: "Google user")
+                }
+                AuthManager.GoogleResult.Cancelled -> Unit
+                is AuthManager.GoogleResult.Error ->
+                    authMessage = AuthMessage(result.message, AuthMessageType.ERROR)
+            }
         }
     }
 
@@ -346,8 +353,13 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                 AnimatedContent(
                     targetState = currentRoute,
                     transitionSpec = {
-                        (fadeIn(tween(300)) + slideInVertically(tween(350)) { it / 12 }) togetherWith
-                            (fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 16 })
+                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        val enter = fadeIn(tween(320, delayMillis = 60, easing = LinearOutSlowInEasing)) +
+                            slideInHorizontally(spring(dampingRatio = 1f, stiffness = 380f)) { dir * it / 7 } +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(320, delayMillis = 60, easing = LinearOutSlowInEasing))
+                        val exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -dir * it / 9 }
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
                     },
                     label = "PageTransition"
                 ) { route ->
@@ -440,7 +452,7 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
+                        imageVector = Lucide.CircleCheck,
                         contentDescription = null,
                         tint = Color(0xFF34D399),
                         modifier = Modifier.size(14.dp)
@@ -488,7 +500,7 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                         )
                         IconButton(onClick = { activeModal = null }) {
                             Icon(
-                                imageVector = Icons.Outlined.Close,
+                                imageVector = Lucide.X,
                                 contentDescription = "Close",
                                 tint = Color(0xFFAAAAAA)
                             )
@@ -688,7 +700,7 @@ private fun LoginPage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+                    imageVector = if (isError) Lucide.CircleAlert else Lucide.CircleCheck,
                     contentDescription = null,
                     tint = if (isError) ErrorText else SuccessText,
                     modifier = Modifier.size(15.dp)
@@ -829,7 +841,7 @@ private fun PermissionPage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
+                        imageVector = Lucide.CircleCheck,
                         contentDescription = null,
                         tint = Color(0xFF34D399),
                         modifier = Modifier.size(13.dp)
@@ -851,9 +863,9 @@ private fun PermissionPage(
         DescriptionText("Choose the access you need.\nNothing is accessed automatically in this demo.")
         Spacer(modifier = Modifier.height(16.dp))
 
-        PermissionRow(Icons.Outlined.Folder, "Files & Media", "Select music files from your device for offline use.")
-        PermissionRow(Icons.Outlined.Wifi, "Internet Access", "Use online features when connected.")
-        PermissionRow(Icons.Outlined.Lock, "Privacy & Security", "Your permissions remain under your control.")
+        PermissionRow(Lucide.Folder, "Files & Media", "Select music files from your device for offline use.")
+        PermissionRow(Lucide.Wifi, "Internet Access", "Use online features when connected.")
+        PermissionRow(Lucide.Lock, "Privacy & Security", "Your permissions remain under your control.")
 
         Spacer(modifier = Modifier.height(20.dp))
         PrimaryRedButton(text = "Continue", showArrow = true, onClick = onContinue)
@@ -873,7 +885,7 @@ private fun GoBackRow(onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+            imageVector = Lucide.ArrowLeft,
             contentDescription = null,
             tint = CrescendoGray,
             modifier = Modifier.size(13.dp)
@@ -965,13 +977,13 @@ private fun DetailsPage(
             modifier = Modifier.padding(top = 17.dp, bottom = 4.dp)
         )
 
-        DetailRow(Icons.Outlined.Info, "About Crescendo", Icons.AutoMirrored.Filled.KeyboardArrowRight) {
+        DetailRow(Lucide.Info, "About Crescendo", Lucide.ChevronRight) {
             onOpenModal(aboutModal)
         }
-        DetailRow(Icons.Outlined.AutoAwesome, "Our Features", Icons.AutoMirrored.Filled.KeyboardArrowRight) {
+        DetailRow(Lucide.Sparkles, "Our Features", Lucide.ChevronRight) {
             onOpenModal(featuresModal)
         }
-        DetailRow(Icons.Outlined.Shield, "Privacy Policy", Icons.AutoMirrored.Filled.KeyboardArrowRight) {
+        DetailRow(Lucide.Shield, "Privacy Policy", Lucide.ChevronRight) {
             onOpenModal(privacyModal)
         }
 
@@ -1002,7 +1014,7 @@ private fun DetailsPage(
                     Text("Star on GitHub", fontFamily = InterFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = CrescendoWhite)
                 }
                 Icon(
-                    imageVector = Icons.Outlined.OpenInNew,
+                    imageVector = Lucide.ExternalLink,
                     contentDescription = null,
                     tint = Color(0xFF666666),
                     modifier = Modifier.size(14.dp)
@@ -1011,7 +1023,7 @@ private fun DetailsPage(
             HorizontalDivider(thickness = 1.dp, color = CrescendoLine)
         }
 
-        DetailRow(Icons.Outlined.Mail, "Contact Us", Icons.Outlined.OpenInNew, onClick = onContact)
+        DetailRow(Lucide.Mail, "Contact Us", Lucide.ExternalLink, onClick = onContact)
 
         Text(
             text = "CRESCENDO · VERSION 1.0.0",
@@ -1160,7 +1172,7 @@ private fun PrimaryRedButton(
         if (showArrow) {
             Spacer(modifier = Modifier.width(10.dp))
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                imageVector = Lucide.ArrowRight,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
             )
