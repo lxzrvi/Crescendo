@@ -7,6 +7,7 @@ A YouTube Music–style player for Android, built with **Kotlin + Jetpack Compos
   - Pill with **Home / Library / Settings**, selector follows your finger
   - Search circle expands into a search bar; dock folds into compact mode on scroll
   - Mini player with play/pause, next and a hairline progress
+- [x] Onboarding (Home / Login / Permission / Details) — Firebase Email + Google, guest mode, Firestore profile. See [FIREBASE_SETUP.md](FIREBASE_SETUP.md)
 - [ ] YouTube Music data (planned: `innertubex` behind a swappable `MusicSource`)
 - [ ] Playback with Media3 / ExoPlayer
 
@@ -22,6 +23,6 @@ Every push to `main` is built by GitHub Actions; download the APK from the workf
 | Thing | Choice |
 |---|---|
 | Language | Kotlin 2.2 |
-| UI | Jetpack Compose (Material 3) |
+| UI | Jetpack Compose (Material 3) · Inter font · Lucide icons |
 | Blur | [Haze](https://github.com/chrisbanes/haze) |
 | Min SDK | 26 (real blur on Android 12+, translucent fallback below) |
