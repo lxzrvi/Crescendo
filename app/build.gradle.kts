@@ -14,7 +14,10 @@ if (hasGoogleServices) {
 
 android {
     namespace = "com.lxzrvi.crescendo"
-    compileSdk = 37
+    // Compose 1.13 / Coil 3.7 require compile SDK 37.1+ (platform package "android-37.2")
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.lxzrvi.crescendo"
