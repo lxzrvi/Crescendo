@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "724152584241",
+    "project_id": "crescendo-83c59",
+    "storage_bucket": "crescendo-83c59.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:724152584241:android:cf1d62cc6e126ff8bead10",
+        "android_client_info": {
+          "package_name": "com.lxzrvi.crescendo"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "724152584241-ug8olu79lm3flmnk807ghoi9bthjp0m2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.lxzrvi.crescendo",
+            "certificate_hash": "99a90364ec0a6e470b03fb2e8049ec06b9a21f43"
+          }
+        },
+        {
+          "client_id": "724152584241-0pmm0dlt423lt0p1jpj4iu6ossdna0vu.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyABH4tud26DacTOhs2Y5nFA9Y_LWYD4rcU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "724152584241-0pmm0dlt423lt0p1jpj4iu6ossdna0vu.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
