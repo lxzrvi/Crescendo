@@ -51,5 +51,7 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.haze)
     implementation(libs.haze.materials)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
     debugImplementation(libs.androidx.ui.tooling)
 }
