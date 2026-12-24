@@ -24,6 +24,7 @@ import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.YTItem
 import com.metrolist.innertubex.pages.PageContinuation
 import com.metrolist.innertubex.pages.lyricsForVideo
+import com.metrolist.innertubex.pages.moreQueue
 import com.metrolist.innertubex.pages.syncedLyricsForVideo
 import com.metrolist.innertubex.pages.Section
 import com.metrolist.innertubex.pages.albumPage
@@ -297,8 +298,25 @@ object YouTubeMusic : MusicSource {
         page.songs.map { s -> s.toTrack().let { if (it.thumbnail == null) it.copy(thumbnail = cover) else it } }
     }
 
+    /**
+     * Radio for a song. YouTube only returns a real queue when asked for the song's auto-generated
+     * radio playlist (`RDAMVM<videoId>`); with just a videoId the "next" panel holds the song alone.
+     */
     override suspend fun radio(videoId: String): List<Track> = withContext(Dispatchers.IO) {
-        innerTube.watchQueue(videoId = videoId).items.items.map { it.toTrack() }
+        val radioId = "RDAMVM$videoId"
+        val queue = runCatching { innerTube.watchQueue(videoId = videoId, playlistId = radioId) }
+            .recoverCatching { innerTube.watchQueue(videoId = videoId) }
+            .getOrThrow()
+        val tracks = ArrayList(queue.items.items.map { it.toTrack() })
+        var next = queue.items.continuation
+        var pages = 0
+        while (tracks.size < 25 && next != null && pages < 2) {
+            val more = runCatching { innerTube.moreQueue(next, playlistId = radioId) }.getOrNull() ?: break
+            tracks += more.items.map { it.toTrack() }
+            next = more.continuation
+            pages++
+        }
+        tracks.distinctBy { it.id }
     }
 
     override suspend fun lyrics(videoId: String): Lyrics? = withContext(Dispatchers.IO) {

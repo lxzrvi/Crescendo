@@ -23,6 +23,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -53,8 +54,11 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -959,6 +963,8 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     val p = LocalPalette.current
     val state by PlayerController.state.collectAsStateWithLifecycle()
     val track: Track? = state.track
+    val npScope = rememberCoroutineScope()
+    val screenH = LocalWindowInfo.current.containerSize.height.toFloat().coerceAtLeast(1f)
 
     /* Smooth the 500ms position ticks into a continuous hairline */
     val progress by animateFloatAsState(state.progress, tween(450, easing = LinearEasing), label = "progress")
@@ -970,11 +976,26 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                 /* Hairline on the top edge, cropped by the pill's corners */
                 drawRect(p.fg.copy(alpha = 0.7f), size = Size(size.width * progress, 0.75.dp.toPx()))
             }
+            .onGloballyPositioned { NowPlayingSheet.miniRect = it.boundsInRoot() }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 enabled = track != null,
-            ) { NowPlayingSheet.open = true }
+            ) { npScope.launch { NowPlayingSheet.expand() } }
+            .pointerInput(track != null) {
+                if (track == null) return@pointerInput
+                /* swipe up: the pill itself grows into the Now Playing screen, following the finger */
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f; NowPlayingSheet.beginDrag() },
+                    onDragEnd = { npScope.launch { NowPlayingSheet.settle() } },
+                    onDragCancel = { npScope.launch { NowPlayingSheet.settle() } },
+                ) { change, dy ->
+                    change.consume()
+                    total += dy
+                    npScope.launch { NowPlayingSheet.drag(-total / (screenH * .6f)) }
+                }
+            }
             .padding(start = 5.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

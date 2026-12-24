@@ -187,8 +187,15 @@ class MusicViewModel(
         }
         PlayerController.play(listOf(track), 0)
         viewModelScope.launch {
-            runCatching { source.radio(track.id) }
-                .onSuccess { radio -> PlayerController.enqueue(radio.filter { it.id != track.id }) }
+            var more = runCatching { source.radio(track.id) }.getOrElse { emptyList() }.filter { it.id != track.id }
+            if (more.isEmpty()) {
+                // Radio unavailable – fall back to more songs by the same artist so Next always works.
+                more = runCatching { source.search(track.artist.ifBlank { track.title }) }.getOrElse { emptyList() }
+                    .flatMap { it.items }.filterIsInstance<MediaCard.Song>().map { it.track }
+                    .filter { it.id != track.id }.distinctBy { it.id }
+            }
+            if (more.isEmpty()) _toast.value = "Couldn't build a queue for this song"
+            else PlayerController.enqueue(more)
         }
     }
 

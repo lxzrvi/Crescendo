@@ -1,7 +1,12 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
 import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,9 +17,45 @@ import com.lxzrvi.crescendo.data.Lyrics
 import com.lxzrvi.crescendo.data.Track
 import kotlin.math.abs
 
-/** Global "is the Now Playing screen open" switch – flipped by the mini player, read by MainActivity. */
+/**
+ * Shared open/expand state for the Now Playing surface.
+ * [progress] 0 = the mini player pill, 1 = full screen. The mini player drives it while you drag,
+ * the Now Playing screen drives it while you swipe down / predictive-back, and the host draws the morph.
+ */
 object NowPlayingSheet {
     var open by mutableStateOf(false)
+        private set
+    val progress = Animatable(0f)
+    /** Mini player bounds in root coordinates (px) – the morph starts/ends here. */
+    var miniRect by mutableStateOf(Rect.Zero)
+
+    /** Begin a finger-driven expand from the mini player. */
+    fun beginDrag() { open = true }
+
+    suspend fun drag(p: Float) {
+        open = true
+        progress.snapTo(p.coerceIn(0f, 1f))
+    }
+
+    suspend fun expand() {
+        open = true
+        progress.animateTo(1f, spring(dampingRatio = .92f, stiffness = 320f))
+    }
+
+    suspend fun collapse() {
+        progress.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+        open = false
+    }
+
+    /** Release after a drag: finish whichever way is closer (with a little bias from velocity). */
+    suspend fun settle(velocityPxPerSec: Float = 0f) {
+        val target = when {
+            velocityPxPerSec < -900f -> 1f
+            velocityPxPerSec > 900f -> 0f
+            else -> if (progress.value > .5f) 1f else 0f
+        }
+        if (target == 1f) expand() else collapse()
+    }
 }
 
 /**
