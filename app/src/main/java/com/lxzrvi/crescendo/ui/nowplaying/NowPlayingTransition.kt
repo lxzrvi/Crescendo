@@ -6,10 +6,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
@@ -30,11 +31,20 @@ object NowPlayingSheet {
     var pill by mutableStateOf(Rect.Zero)
     var thumb by mutableStateOf(Rect.Zero)
 
+    /** Where the mini player's two text lines are, and their colours, so they can travel too. */
+    var title by mutableStateOf(Rect.Zero)
+    var artist by mutableStateOf(Rect.Zero)
+    var titleColor by mutableStateOf(Color.White)
+    var artistColor by mutableStateOf(Color.White)
+
+    /** A finger is on the pill: compose the player now so the first drag frame is already smooth. */
+    var armed by mutableStateOf(false)
+
     /** True while the surface is meant to be open (arms predictive back). */
     var target by mutableStateOf(false)
         private set
 
-    private val openState = derivedStateOf { target || progress.value > .001f }
+    private val openState = derivedStateOf { armed || target || progress.value > .001f }
     val open: Boolean get() = openState.value
 
     /** Finger-follow. */

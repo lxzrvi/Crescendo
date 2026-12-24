@@ -68,6 +68,10 @@ class MusicViewModel(
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
 
+    /** True while an album / playlist / artist is being fetched. */
+    private val _opening = MutableStateFlow(false)
+    val opening: StateFlow<Boolean> = _opening.asStateFlow()
+
     val account = YouTubeMusic.account
     val connected = YouTubeMusic.connected
     val player = PlayerController.state
@@ -207,6 +211,8 @@ class MusicViewModel(
     }
 
     private fun playCollection(label: String, load: suspend () -> List<Track>) {
+        if (_opening.value) return
+        _opening.value = true
         viewModelScope.launch {
             runCatching { load() }
                 .onSuccess { tracks ->
@@ -214,6 +220,7 @@ class MusicViewModel(
                     else PlayerController.play(tracks, 0)
                 }
                 .onFailure { _toast.value = it.message ?: "Couldn't open $label" }
+            _opening.value = false
         }
     }
 

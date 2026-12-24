@@ -5,10 +5,10 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -23,16 +23,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +45,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,8 +61,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -75,9 +86,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.composables.icons.lucide.Lucide
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.composables.icons.lucide.Accessibility
 import com.composables.icons.lucide.Bell
+import com.composables.icons.lucide.CirclePlay
 import com.composables.icons.lucide.Cloud
 import com.composables.icons.lucide.HardDrive
 import com.composables.icons.lucide.House
@@ -85,34 +98,23 @@ import com.composables.icons.lucide.Info
 import com.composables.icons.lucide.Languages
 import com.composables.icons.lucide.Library
 import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Settings
+import com.composables.icons.lucide.Shuffle
 import com.composables.icons.lucide.SkipForward
+import com.composables.icons.lucide.Unlink
 import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.X
-import com.lxzrvi.crescendo.ui.theme.Inter
-import android.content.Context
-import android.content.Intent
-import android.widget.Toast
-import androidx.compose.foundation.lazy.items
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.ui.platform.LocalContext
-import com.composables.icons.lucide.Shuffle
-import com.composables.icons.lucide.Unlink
 import com.composables.icons.lucide.Youtube
-import com.composables.icons.lucide.CirclePlay
 import com.lxzrvi.crescendo.auth.YouTubeConnectActivity
+import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Track
-import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
-import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
-import com.lxzrvi.crescendo.ui.nowplaying.hiRes
-import com.lxzrvi.crescendo.ui.settings.ArtworkSettingsCard
 import com.lxzrvi.crescendo.ui.music.Artwork
 import com.lxzrvi.crescendo.ui.music.ConnectYouTubeCard
 import com.lxzrvi.crescendo.ui.music.MediaRow
@@ -122,15 +124,21 @@ import com.lxzrvi.crescendo.ui.music.ShelfHeader
 import com.lxzrvi.crescendo.ui.music.ShelfRow
 import com.lxzrvi.crescendo.ui.music.StatusRow
 import com.lxzrvi.crescendo.ui.music.TrackRow
+import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
+import com.lxzrvi.crescendo.ui.nowplaying.isDefault
+import com.lxzrvi.crescendo.ui.nowplaying.rememberArt
+import com.lxzrvi.crescendo.ui.settings.ArtworkSettingsCard
+import com.lxzrvi.crescendo.ui.theme.Inter
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------- tokens
 
@@ -256,7 +264,12 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 },
                 label = "page"
             ) { page ->
-                Page(page, lists[page], mode, onMode, vm)
+                val list = @Composable { Page(page, lists[page], mode, onMode, vm) }
+                when (page) {
+                    0 -> PullReload(p.fg, { vm.refreshHome(); vm.home.first { !it.loading } }, content = list)
+                    1 -> PullReload(p.fg, { vm.refreshLibrary(force = true); vm.library.first { !it.loading } }, content = list)
+                    else -> list()
+                }
             }
 
             AnimatedVisibility(
@@ -266,6 +279,11 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             ) {
                 SearchPage(query, vm)
             }
+        }
+
+        val opening by vm.opening.collectAsStateWithLifecycle()
+        AnimatedVisibility(opening, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
+            Box(Modifier.fillMaxSize().background(p.bg).pointerInput(Unit) {}, Alignment.Center) { SpinningLoader(p.fg) }
         }
 
         Dock(
@@ -368,7 +386,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(vm: MusicVi
         val home by vm.home.collectAsStateWithLifecycle()
         val colors = LocalPalette.current.music()
         when {
-            home.loading && home.shelves.isEmpty() -> StatusRow("Loading your music…", colors)
+            home.loading && home.shelves.isEmpty() -> StatusRow("Loading your music…", colors, loading = true)
             home.error != null && home.shelves.isEmpty() -> StatusRow("Couldn't load: ${home.error}. Tap to retry", colors) { vm.refreshHome() }
             else -> {}
         }
@@ -385,7 +403,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(vm: MusicVi
     item(key = "home-more") {
         val home by vm.home.collectAsStateWithLifecycle()
         val colors = LocalPalette.current.music()
-        if (home.loadingMore) StatusRow("Loading more sections…", colors)
+        if (home.loadingMore) StatusRow("Loading more sections…", colors, loading = true)
         else if (home.shelves.isNotEmpty()) StatusRow("${home.shelves.size} sections • tap to refresh", colors) { vm.refreshHome() }
     }
 }
@@ -412,7 +430,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(vm: Musi
         val connected by vm.connected.collectAsStateWithLifecycle()
         val colors = LocalPalette.current.music()
         when {
-            connected && lib.loading && lib.isEmpty -> StatusRow("Syncing your library…", colors)
+            connected && lib.loading && lib.isEmpty -> StatusRow("Syncing your library…", colors, loading = true)
             connected && lib.error != null && lib.isEmpty ->
                 StatusRow("Couldn't sync: ${lib.error}. Tap to retry", colors) { vm.refreshLibrary(force = true) }
             connected && !lib.loading && lib.isEmpty ->
@@ -615,6 +633,11 @@ private fun SearchPage(query: String, vm: MusicViewModel) {
             }
             Title("Search", count)
         }
+        if (state.loading && state.groups.isEmpty() && q.isNotEmpty()) {
+            item(key = "loading") {
+                Box(Modifier.fillMaxWidth().padding(top = 48.dp), Alignment.Center) { SpinningLoader(p.fg) }
+            }
+        }
         state.groups.forEach { group ->
             item(key = "h-" + group.title) {
                 Column {
@@ -733,7 +756,6 @@ private fun Dock(
         Box(
             Modifier.place(miniX, miniY, miniW)
                 .onGloballyPositioned { NowPlayingSheet.pill = it.boundsInRoot() }
-                .graphicsLayer { alpha = 1f - (NowPlayingSheet.progress.value / .12f).coerceIn(0f, 1f) }
         ) {
             MiniPlayer(compact, Modifier.fillMaxSize().glass(haze))
         }
@@ -981,8 +1003,24 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     /* Smooth the 500ms position ticks into a continuous hairline */
     val progress by animateFloatAsState(state.progress, tween(450, easing = LinearEasing), label = "progress")
 
+    /* the player draws cover, title and artist itself once it is moving; hide ours so there is only one */
+    val own = Modifier.graphicsLayer { alpha = if (NowPlayingSheet.progress.value > .001f) 0f else 1f }
+    SideEffect { NowPlayingSheet.titleColor = p.fg; NowPlayingSheet.artistColor = p.muted }
+
     Row(
         modifier
+            .pointerInput(track != null) {
+                if (track == null) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    NowPlayingSheet.armed = true
+                    try {
+                        do { val event = awaitPointerEvent(PointerEventPass.Final) } while (event.changes.any { it.pressed })
+                    } finally {
+                        NowPlayingSheet.armed = false
+                    }
+                }
+            }
             .drawWithContent {
                 drawContent()
                 /* Hairline on the top edge, cropped by the pill's corners */
@@ -1017,16 +1055,15 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
             .padding(start = 5.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Artwork(
-            hiRes(track?.thumbnail), 46.dp, p.music(), CircleShape, Lucide.Music,
-            Modifier
-                .onGloballyPositioned { NowPlayingSheet.thumb = it.boundsInRoot() }
-                .graphicsLayer { alpha = if (NowPlayingSheet.progress.value > .001f) 0f else 1f },
-        )
+        val thumb = Modifier.onGloballyPositioned { NowPlayingSheet.thumb = it.boundsInRoot() }.then(own)
+        val art = track?.let { rememberArt(it) }
+        if (art == null || art.isDefault) Artwork(null, 46.dp, p.music(), CircleShape, Lucide.Music, thumb)
+        else Image(art.cover, null, thumb.size(46.dp).clip(CircleShape), contentScale = ContentScale.Crop)
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(
                 track?.title ?: "Nothing playing",
-                color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().onGloballyPositioned { NowPlayingSheet.title = it.boundsInRoot() }.then(own)
             )
             Text(
                 when {
@@ -1035,7 +1072,8 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                     track != null -> track.artist
                     else -> "Pick a song to start"
                 },
-                color = p.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                color = p.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().onGloballyPositioned { NowPlayingSheet.artist = it.boundsInRoot() }.then(own)
             )
         }
         RoundButton(if (state.playing) Lucide.Pause else Lucide.Play, if (state.playing) "Pause" else "Play") {

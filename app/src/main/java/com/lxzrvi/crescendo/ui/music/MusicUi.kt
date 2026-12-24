@@ -25,11 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +46,7 @@ import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.data.Track
+import com.lxzrvi.crescendo.ui.SpinningLoader
 
 /** Minimal colour contract so these components work inside the dock's monochrome palette. */
 data class MusicColors(
@@ -258,15 +259,20 @@ fun ConnectYouTubeCard(colors: MusicColors, subtitle: String, modifier: Modifier
 
 /** Plain status line (loading / error / empty). */
 @Composable
-fun StatusRow(text: String, colors: MusicColors, onClick: (() -> Unit)? = null) {
-    Box(
+fun StatusRow(text: String, colors: MusicColors, loading: Boolean = false, onClick: (() -> Unit)? = null) {
+    Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(colors.surface)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (loading) {
+            SpinningLoader(colors.fg, Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+        }
         Text(text, color = colors.muted, fontSize = 13.sp)
     }
 }
