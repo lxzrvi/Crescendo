@@ -69,7 +69,7 @@ object CRIArtworkResolver {
 
         val embeddedOnly = !CRIArtworkSettings.automatic || !CRIArtworkCache.shouldRetry(id)
         val chain = if (embeddedOnly) listOf(EmbeddedArtwork) else providers.filter { it.enabled }
-        val minEdge = if (CRIArtworkSettings.preferHiRes) CRIArtworkValidator.HIRES_EDGE else CRIArtworkValidator.MIN_EDGE
+        val minEdge = if (CRIArtworkSettings.quality == CRIArtworkSettings.LOW) CRIArtworkValidator.MIN_EDGE else CRIArtworkValidator.HIRES_EDGE
         var fallback: Resolved? = null
 
         val found = withTimeoutOrNull(BUDGET_MS) {

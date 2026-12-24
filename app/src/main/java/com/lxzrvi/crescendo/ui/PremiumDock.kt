@@ -6,11 +6,11 @@
 package com.lxzrvi.crescendo.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -110,14 +110,8 @@ import com.lxzrvi.crescendo.auth.YouTubeConnectActivity
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
-import com.lxzrvi.crescendo.ui.nowplaying.LocalNowPlayingTransition
-import com.lxzrvi.crescendo.ui.nowplaying.NP_KEY_ARTIST
-import com.lxzrvi.crescendo.ui.nowplaying.NP_KEY_TITLE
 import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
 import com.lxzrvi.crescendo.ui.nowplaying.hiRes
-import com.lxzrvi.crescendo.ui.nowplaying.npArt
-import com.lxzrvi.crescendo.ui.nowplaying.npContainer
-import com.lxzrvi.crescendo.ui.nowplaying.npText
 import com.lxzrvi.crescendo.ui.settings.ArtworkSettingsCard
 import com.lxzrvi.crescendo.ui.music.Artwork
 import com.lxzrvi.crescendo.ui.music.ConnectYouTubeCard
@@ -734,16 +728,14 @@ private fun Dock(
         val miniW = anim(if (compact) full - 128.dp else full)
         val rowY = rememberUpdatedState(top)
 
-        /* The pill is one end of the shared-element morph into Now Playing (see NowPlayingTransitionLayout). */
-        val np = LocalNowPlayingTransition.current
-        Box(Modifier.place(miniX, miniY, miniW)) {
-            if (np == null) {
-                MiniPlayer(compact, Modifier.fillMaxSize().glass(haze))
-            } else {
-                np.transition.AnimatedVisibility(visible = { !it }, enter = EnterTransition.None, exit = ExitTransition.None) {
-                    MiniPlayer(compact, Modifier.fillMaxSize().npContainer(np, this).glass(haze), this)
-                }
-            }
+        /* The pill is the closed end of the Now Playing container transform. It stays composed so a
+           swipe that started on it keeps tracking the finger. */
+        Box(
+            Modifier.place(miniX, miniY, miniW)
+                .onGloballyPositioned { NowPlayingSheet.pill = it.boundsInRoot() }
+                .graphicsLayer { alpha = 1f - (NowPlayingSheet.progress.value / .12f).coerceIn(0f, 1f) }
+        ) {
+            MiniPlayer(compact, Modifier.fillMaxSize().glass(haze))
         }
 
         NavPill(
@@ -979,9 +971,8 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MiniPlayer(compact: Boolean, modifier: Modifier, vis: AnimatedVisibilityScope? = null) {
+private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     val p = LocalPalette.current
-    val np = LocalNowPlayingTransition.current
     val state by PlayerController.state.collectAsStateWithLifecycle()
     val track: Track? = state.track
     val npScope = rememberCoroutineScope()
@@ -1006,25 +997,36 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier, vis: AnimatedVisibi
                 if (track == null) return@pointerInput
                 /* swipe up: the pill itself grows into the Now Playing screen, following the finger */
                 var total = 0f
+                val tracker = VelocityTracker()
+                val travel = { NowPlayingSheet.pill.top.takeIf { it > 0f } ?: (screenH * .8f) }
+                fun end() {
+                    val v = tracker.calculateVelocity().y
+                    npScope.launch { NowPlayingSheet.settle(v, travel()) }
+                }
                 detectVerticalDragGestures(
-                    onDragStart = { total = 0f; NowPlayingSheet.beginDrag() },
-                    onDragEnd = { npScope.launch { NowPlayingSheet.settle() } },
-                    onDragCancel = { npScope.launch { NowPlayingSheet.settle() } },
+                    onDragStart = { total = 0f; tracker.resetTracking() },
+                    onDragEnd = { end() },
+                    onDragCancel = { end() },
                 ) { change, dy ->
                     change.consume()
                     total += dy
-                    npScope.launch { NowPlayingSheet.drag(-total / (screenH * .6f)) }
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    npScope.launch { NowPlayingSheet.drag(-total / travel()) }
                 }
             }
             .padding(start = 5.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Artwork(hiRes(track?.thumbnail), 46.dp, p.music(), CircleShape, Lucide.Music, Modifier.npArt(np, vis))
+        Artwork(
+            hiRes(track?.thumbnail), 46.dp, p.music(), CircleShape, Lucide.Music,
+            Modifier
+                .onGloballyPositioned { NowPlayingSheet.thumb = it.boundsInRoot() }
+                .graphicsLayer { alpha = if (NowPlayingSheet.progress.value > .001f) 0f else 1f },
+        )
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(
                 track?.title ?: "Nothing playing",
-                color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.npText(np, vis, NP_KEY_TITLE)
+                color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Text(
                 when {
@@ -1033,8 +1035,7 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier, vis: AnimatedVisibi
                     track != null -> track.artist
                     else -> "Pick a song to start"
                 },
-                color = p.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.npText(np, vis, NP_KEY_ARTIST)
+                color = p.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
         RoundButton(if (state.playing) Lucide.Pause else Lucide.Play, if (state.playing) "Pause" else "Play") {

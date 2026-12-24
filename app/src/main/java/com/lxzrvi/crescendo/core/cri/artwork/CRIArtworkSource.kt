@@ -21,13 +21,16 @@ object EmbeddedArtwork : CRIArtworkProvider {
     override val source = CRIArtworkSource.EMBEDDED
     override val enabled get() = true
 
-    /** Ask Google's image CDN for a large square instead of the 60px list thumbnail. */
+    /** Ask the image CDN for a square that matches the chosen cover quality. */
     fun upscale(url: String?): String? {
         if (url == null) return null
-        return if ("googleusercontent.com" in url || "ggpht.com" in url) {
-            val px = if (hiRes) 1000 else 600
-            url.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w$px-h$px-l90-rj")
-        } else url
+        val px = CRIArtworkSettings.requestPx
+        return when {
+            "googleusercontent.com" in url || "ggpht.com" in url ->
+                url.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w$px-h$px-l90-rj")
+            "mzstatic.com" in url -> url.replace(Regex("\\d+x\\d+bb"), "${px}x${px}bb")
+            else -> url
+        }
     }
 
     override suspend fun candidates(track: Track): List<String> {

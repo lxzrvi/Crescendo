@@ -19,14 +19,13 @@ object CRIArtworkSettings {
         if (prefs != null) return
         prefs = context.applicationContext.getSharedPreferences("cri_artwork_settings", Context.MODE_PRIVATE)
         automatic = load("automatic", true)
-        preferHiRes = load("hires", true)
+        quality = prefs!!.getInt("quality", HIGH)
         youtube = load("youtube", true)
         itunes = load("itunes", true)
         musicBrainz = load("musicbrainz", true)
         deezer = load("deezer", true)
         lastFm = load("lastfm", false)
         manualReplacement = load("manual", true)
-        generatedPlaceholder = load("generated", true)
         cacheLimitMb = prefs!!.getInt("cache_mb", DEFAULT_CACHE_MB)
         lastFmApiKey = prefs!!.getString("lastfm_key", "") ?: ""
     }
@@ -47,8 +46,24 @@ object CRIArtworkSettings {
 
     /** Master switch: look up artwork online when the track has none / a poor one. */
     var automatic by BoolPref("automatic", true)
-    /** Ask every source for its biggest image (1200px) instead of ~600px. */
-    var preferHiRes by BoolPref("hires", true)
+    const val LOW = 0
+    const val MEDIUM = 1
+    const val HIGH = 2
+
+    private var qualityState by mutableStateOf(HIGH)
+    /** Cover quality: [LOW], [MEDIUM] or [HIGH]. */
+    var quality: Int
+        get() = qualityState
+        set(value) {
+            qualityState = value.coerceIn(LOW, HIGH)
+            prefs?.edit()?.putInt("quality", qualityState)?.apply()
+        }
+    /** Edge (px) asked from image CDNs. */
+    val requestPx: Int get() = when (quality) { LOW -> 360; MEDIUM -> 720; else -> 1200 }
+    /** Longest edge (px) of the decoded cover kept in memory. */
+    val decodePx: Int get() = when (quality) { LOW -> 360; MEDIUM -> 720; else -> 1200 }
+    val preferHiRes: Boolean get() = quality == HIGH
+
     var youtube by BoolPref("youtube", true)
     var itunes by BoolPref("itunes", true)
     var musicBrainz by BoolPref("musicbrainz", true)
@@ -57,9 +72,6 @@ object CRIArtworkSettings {
     var lastFm by BoolPref("lastfm", false)
     /** Allow the user to pin a custom image URL for a track. */
     var manualReplacement by BoolPref("manual", true)
-    /** Draw initials + gradient when nothing is found (otherwise a plain dark tile). */
-    var generatedPlaceholder by BoolPref("generated", true)
-
     private var cacheLimitState by mutableStateOf(DEFAULT_CACHE_MB)
     /** Disk budget for cached artwork in MB. Applies to the image loader at next launch. */
     var cacheLimitMb: Int

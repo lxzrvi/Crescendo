@@ -1,120 +1,70 @@
-@file:OptIn(ExperimentalSharedTransitionApi::class)
-
 package com.lxzrvi.crescendo.ui.nowplaying
 
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.Transition
-import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.layout.Box
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 
 /**
- * Apple-Music style expansion between the *existing* MiniPlayer and the *existing* Now Playing screen.
+ * Mini player ⇄ Now Playing as one container transform driven by a single number:
+ * 0 = the pill, 1 = full screen. Taps animate it, drags set it directly, so the surface never
+ * jumps when a finger takes over a running animation.
  *
- * [NowPlayingSheet.state] is a seekable `false → true` transition (false = pill, true = full screen).
- * The MiniPlayer is shown with `transition.AnimatedVisibility(visible = { !it })`, Now Playing with
- * `visible = { it }`; both tag the same four shared keys (container, artwork, title, artist) so the pill's
- * bounds morph into the screen, the thumbnail flies into the cover and the texts scale – and the exact
- * same animation runs in reverse on close. Because the state is seekable, the very same transition also
- * follows the finger (mini swipe-up, Now Playing swipe-down, predictive back).
- *
- * Nothing in either screen is duplicated: the modifiers below are the only additions.
+ * The mini player reports where its pill and thumbnail are; Now Playing grows out of the pill
+ * (clip), carries its content up with it and flies the cover out of the thumbnail.
  */
-class NowPlayingTransition(val shared: SharedTransitionScope, val transition: Transition<Boolean>)
+object NowPlayingSheet {
+    val progress = Animatable(0f)
 
-val LocalNowPlayingTransition = staticCompositionLocalOf<NowPlayingTransition?> { null }
+    /** Bounds of the mini player pill and of its thumbnail, in root coordinates. */
+    var pill by mutableStateOf(Rect.Zero)
+    var thumb by mutableStateOf(Rect.Zero)
 
-/** The AnimatedVisibility scope of the surface currently being composed (mini or full). */
-val LocalNowPlayingVisibility = staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
+    /** True while the surface is meant to be open (arms predictive back). */
+    var target by mutableStateOf(false)
+        private set
 
-/** Wraps the app stage; everything inside can opt into the shared transition through the locals. */
-@Composable
-fun NowPlayingTransitionLayout(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    SharedTransitionLayout(modifier) {
-        val transition = rememberTransition(NowPlayingSheet.state, label = "nowPlaying")
-        val np = remember(this, transition) { NowPlayingTransition(this, transition) }
-        CompositionLocalProvider(LocalNowPlayingTransition provides np) {
-            Box(Modifier) { content() }
+    private val openState = derivedStateOf { target || progress.value > .001f }
+    val open: Boolean get() = openState.value
+
+    /** Finger-follow. */
+    suspend fun drag(p: Float) = progress.snapTo(p.coerceIn(0f, 1f))
+
+    /** [velocity] is in progress units per second. */
+    suspend fun expand(velocity: Float = 0f) {
+        target = true
+        progress.animateTo(1f, spring(dampingRatio = .88f, stiffness = 320f, visibilityThreshold = .001f), velocity)
+    }
+
+    suspend fun collapse(velocity: Float = 0f) {
+        target = false
+        progress.animateTo(0f, spring(dampingRatio = 1f, stiffness = 340f, visibilityThreshold = .001f), velocity)
+    }
+
+    /** Release after swiping the pill up. [velocityY] is px/s (negative = upwards). */
+    suspend fun settle(velocityY: Float, travelPx: Float) {
+        val v = -velocityY / travelPx.coerceAtLeast(1f)
+        when {
+            velocityY < -900f -> expand(v)
+            velocityY > 900f -> collapse(v)
+            progress.value > .3f -> expand(v)
+            else -> collapse(v)
         }
     }
 }
 
-/* shared-content keys */
-internal const val NP_KEY_CONTAINER = "np-container"
-internal const val NP_KEY_ART = "np-art"
-internal const val NP_KEY_TITLE = "np-title"
-internal const val NP_KEY_ARTIST = "np-artist"
-
-/** Rounded-corner clip for the morphing container: 28dp while it is a pill, 0 once it fills the width. */
-private class PillClip(private val fullWidthPx: Float, private val radiusPx: Float) : SharedTransitionScope.OverlayClip {
-    override fun getClipPath(sharedContentState: SharedTransitionScope.SharedContentState, bounds: Rect, layoutDirection: LayoutDirection, density: Density): Path {
-        val inset = ((fullWidthPx - bounds.width) / (radiusPx * 1.2f)).coerceIn(0f, 1f)
-        val r = radiusPx * inset
-        return Path().apply { addRoundRect(RoundRect(bounds, r, r)) }
-    }
-}
-
-/** Container morph: pill ⇄ screen. Applied to the MiniPlayer surface and the Now Playing root. */
-@Composable
-fun Modifier.npContainer(np: NowPlayingTransition?, scope: AnimatedVisibilityScope?): Modifier {
-    if (np == null || scope == null) return this
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val fullW = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toFloat()
-    val clip = remember(fullW, density) { PillClip(fullW, with(density) { 28.dp.toPx() }) }
-    return with(np.shared) {
-        this@npContainer.sharedBounds(
-            sharedContentState = rememberSharedContentState(NP_KEY_CONTAINER),
-            animatedVisibilityScope = scope,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
-            clipInOverlayDuringTransition = clip,
-        )
-    }
-}
-
-/** Artwork: the mini thumbnail flies into the big cover (same image, so a true shared element). */
-@Composable
-fun Modifier.npArt(np: NowPlayingTransition?, scope: AnimatedVisibilityScope?): Modifier {
-    if (np == null || scope == null) return this
-    return with(np.shared) {
-        this@npArt.sharedElement(
-            sharedContentState = rememberSharedContentState(NP_KEY_ART),
-            animatedVisibilityScope = scope,
-            zIndexInOverlay = 1f,
-        )
-    }
-}
-
-/** Title / artist: scaled between the two text sizes and cross-faded. */
-@Composable
-fun Modifier.npText(np: NowPlayingTransition?, scope: AnimatedVisibilityScope?, key: String): Modifier {
-    if (np == null || scope == null) return this
-    return with(np.shared) {
-        this@npText.sharedBounds(
-            sharedContentState = rememberSharedContentState(key),
-            animatedVisibilityScope = scope,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Fit, Alignment.CenterStart),
-            zIndexInOverlay = 2f,
-        )
-    }
+/** Rounded rectangle anywhere inside the layer – the growing container. */
+internal class RectShape(private val rect: Rect, private val radius: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rounded(RoundRect(rect, CornerRadius(radius.coerceAtLeast(0f))))
 }

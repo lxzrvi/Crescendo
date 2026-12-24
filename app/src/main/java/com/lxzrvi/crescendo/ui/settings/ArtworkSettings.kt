@@ -45,6 +45,8 @@ import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkSettings
 import com.lxzrvi.crescendo.ui.music.MusicColors
 import kotlinx.coroutines.launch
 
+private val qualityNames = listOf("Low", "Medium", "High")
+
 /** Settings card for the CRI artwork resolver: source toggles, cache limit, cache usage and clearing. */
 @Composable
 fun ArtworkSettingsCard(colors: MusicColors, modifier: Modifier = Modifier) {
@@ -68,7 +70,7 @@ fun ArtworkSettingsCard(colors: MusicColors, modifier: Modifier = Modifier) {
             Column(Modifier.weight(1f)) {
                 Text("Artwork", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    if (CRIArtworkSettings.automatic) "Automatic covers • ${CRIArtworkSettings.cacheLimitMb} MB cache" else "Automatic covers off",
+                    "${qualityNames[CRIArtworkSettings.quality]} quality • " + if (CRIArtworkSettings.automatic) "${CRIArtworkSettings.cacheLimitMb} MB cache" else "online covers off",
                     color = colors.muted, fontSize = 12.sp
                 )
             }
@@ -76,8 +78,19 @@ fun ArtworkSettingsCard(colors: MusicColors, modifier: Modifier = Modifier) {
         }
         AnimatedVisibility(expanded) {
             Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)) {
+                Text("Cover quality", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 6.dp))
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+                    qualityNames.forEachIndexed { q, name ->
+                        val on = CRIArtworkSettings.quality == q
+                        Box(
+                            Modifier.weight(1f).height(34.dp).clip(CircleShape)
+                                .background(if (on) colors.fg else colors.fill)
+                                .clickable { CRIArtworkSettings.quality = q },
+                            Alignment.Center
+                        ) { Text(name, color = if (on) colors.surface else colors.fg, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+                    }
+                }
                 Toggle(colors, "Automatic Artwork", "Look up missing or low-res covers online", CRIArtworkSettings.automatic) { CRIArtworkSettings.automatic = it }
-                Toggle(colors, "Prefer HiRes", "Ask every source for 1000px+ images", CRIArtworkSettings.preferHiRes) { CRIArtworkSettings.preferHiRes = it }
                 Toggle(colors, "YouTube Thumbnails", "i.ytimg.com video frames", CRIArtworkSettings.youtube) { CRIArtworkSettings.youtube = it }
                 Toggle(colors, "iTunes", "Apple's search API, square covers", CRIArtworkSettings.itunes) { CRIArtworkSettings.itunes = it }
                 Toggle(colors, "MusicBrainz", "Cover Art Archive, 1 request / second", CRIArtworkSettings.musicBrainz) { CRIArtworkSettings.musicBrainz = it }
@@ -91,7 +104,6 @@ fun ArtworkSettingsCard(colors: MusicColors, modifier: Modifier = Modifier) {
                     )
                 }
                 Toggle(colors, "Manual Replacement", "“Custom artwork…” in the Now Playing menu", CRIArtworkSettings.manualReplacement) { CRIArtworkSettings.manualReplacement = it }
-                Toggle(colors, "Generated Placeholder", "Initials on a gradient when nothing is found", CRIArtworkSettings.generatedPlaceholder) { CRIArtworkSettings.generatedPlaceholder = it }
 
                 Text("Cache Limit", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

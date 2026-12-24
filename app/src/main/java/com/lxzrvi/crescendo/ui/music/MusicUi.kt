@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.music
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -39,6 +42,7 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Youtube
+import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.data.Track
@@ -65,16 +69,17 @@ fun Artwork(
         modifier.size(size).clip(shape).background(colors.fill),
         contentAlignment = Alignment.Center,
     ) {
-        if (url != null) {
-            AsyncImage(
-                model = url,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
+        if (fallback == Lucide.Youtube) {
+            if (url == null) Icon(fallback, null, tint = colors.fg, modifier = Modifier.size(size * 0.42f))
+        } else {
+            /* default cover: shown when there is none, and stays underneath if the image fails */
+            Image(
+                painterResource(if (colors.bg.luminance() < .5f) R.drawable.cover_default_dark else R.drawable.cover_default_light),
+                null, Modifier.matchParentSize(), contentScale = ContentScale.Crop,
             )
         }
-        if (url == null) {
-            Icon(fallback, null, tint = colors.fg, modifier = Modifier.size(size * 0.42f))
+        if (url != null) {
+            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
         }
     }
 }
