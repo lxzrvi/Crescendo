@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalSharedTransitionApi::class)
+
 package com.lxzrvi.crescendo.ui.nowplaying
 
 import android.content.Context
@@ -10,7 +12,11 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
@@ -34,17 +40,17 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,10 +62,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -80,8 +90,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -99,21 +107,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -126,7 +129,11 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkFallback
+import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkResolver
+import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkSettings
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
+import com.lxzrvi.crescendo.data.Favorites
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.data.YouTubeMusic
 import kotlinx.coroutines.CancellationException
@@ -142,41 +149,23 @@ import kotlin.math.roundToInt
 enum class Sheet { None, Lyrics, Queue }
 
 /**
- * Draws the Now Playing surface as a morph of the mini player pill: at progress 0 it *is* the pill's
- * rectangle, at 1 it is the full window. Progress is finger-driven (mini swipe-up, NP swipe-down,
- * predictive back) and animated on release – see [NowPlayingSheet].
+ * Hosts the Now Playing surface inside the shared-element transition: it is composed while
+ * [NowPlayingSheet] is open or mid-flight, and its root takes the container key so the mini player pill
+ * morphs into it (and back) – see [NowPlayingTransitionLayout].
  */
 @Composable
 fun NowPlayingHost() {
-    if (!NowPlayingSheet.open) return
     val scope = rememberCoroutineScope()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wPx = constraints.maxWidth
-        val hPx = constraints.maxHeight
-        val pr = NowPlayingSheet.progress.value
-        val pillH = with(LocalDensity.current) { 56.dp.toPx() }
-        val mini = NowPlayingSheet.miniRect.takeIf { it.width > 0f }
-            ?: Rect(16f, hPx * .82f, wPx - 16f, hPx * .82f + pillH)
-        val x = lerp(mini.left, 0f, pr)
-        val y = lerp(mini.top, 0f, pr)
-        val w = lerp(mini.width, wPx.toFloat(), pr)
-        val h = lerp(mini.height, hPx.toFloat(), pr)
-        val radius = with(LocalDensity.current) { lerp(28.dp.toPx(), 0f, pr) }
-        Box(
-            Modifier
-                .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                .graphicsLayer {
-                    shape = RoundedCornerShape(radius)
-                    clip = true
-                    alpha = ((pr - .02f) / .22f).coerceIn(0f, 1f)
-                }
-                .background(Color(0xFF15121F))
-                .layout { measurable, _ ->
-                    val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-                    layout(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)) { placeable.place(0, 0) }
-                },
-        ) {
-            NowPlaying(onClose = { scope.launch { NowPlayingSheet.collapse() } })
+    val close: () -> Unit = { scope.launch { NowPlayingSheet.collapse() } }
+    val np = LocalNowPlayingTransition.current
+    if (np == null) {
+        if (NowPlayingSheet.open) Box(Modifier.fillMaxSize()) { NowPlaying(close) }
+        return
+    }
+    np.transition.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
+        val vis = this
+        CompositionLocalProvider(LocalNowPlayingVisibility provides vis) {
+            Box(Modifier.fillMaxSize().npContainer(np, vis)) { NowPlaying(close) }
         }
     }
 }
@@ -184,6 +173,8 @@ fun NowPlayingHost() {
 @Composable
 fun NowPlaying(onClose: () -> Unit) {
     val ctx = LocalContext.current
+    val np = LocalNowPlayingTransition.current
+    val vis = LocalNowPlayingVisibility.current
     val model = remember { NowPlayingModel() }
     LaunchedEffect(Unit) { CRIPlayerManager.state.collect { model.s = it } }
     LaunchedEffect(Unit) { while (true) { withFrameNanos { }; model.tick() } }
@@ -207,21 +198,22 @@ fun NowPlaying(onClose: () -> Unit) {
     var mode by remember { mutableStateOf(Sheet.None) }
     var shown by remember { mutableStateOf(Sheet.Queue) }
     var hidden by remember { mutableStateOf(false) }
-    var ctrlH by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
+    var customArt by remember { mutableStateOf(false) }
     val spec = spring<Float>(dampingRatio = .9f, stiffness = 260f)
+    fun say(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show()
     fun open(s: Sheet) {
         mode = s; hidden = false
         if (s != Sheet.None) shown = s
         scope.launch { p.animateTo(if (s == Sheet.None) 0f else 1f, spec) }
     }
-    /* predictive back: the whole surface shrinks toward the mini player while the gesture is in flight */
+    /* predictive back: a sheet closes first; otherwise the surface follows the gesture back toward the pill */
     PredictiveBackHandler(true) { events ->
         try {
-            events.collect { e -> NowPlayingSheet.drag(1f - .28f * e.progress) }
-            if (mode != Sheet.None) { open(Sheet.None); scope.launch { NowPlayingSheet.expand() } } else onClose()
+            events.collect { e -> if (mode == Sheet.None) NowPlayingSheet.drag(1f - .28f * e.progress) }
+            if (mode != Sheet.None) open(Sheet.None) else onClose()
         } catch (e: CancellationException) {
-            scope.launch { NowPlayingSheet.expand() }
+            if (mode == Sheet.None) scope.launch { NowPlayingSheet.expand() }
         }
     }
 
@@ -233,19 +225,26 @@ fun NowPlaying(onClose: () -> Unit) {
         val h = constraints.maxHeight.toFloat()
         val wide = w > h && maxHeight <= 560.dp
         val status = WindowInsets.statusBars.getTop(d).toFloat()
+        val navBottom = WindowInsets.navigationBars.getBottom(d).toFloat()
         val cw = if (wide) w / 2 else w
-        val titleY = if (wide) max(status, h - ctrlH - 78.dp.f()) else h - ctrlH - 78.dp.f()
+        /* the reference is laid out for a 833dp tall phone; everything below scales with k */
+        val k = (maxHeight.value / 833f).coerceIn(.7f, 1.05f)
+        val sx = (cw / d.density / 390f).coerceIn(.8f, 1.1f)
+        val navExtra = max(0f, navBottom - 24.dp.f())
+        val ctrlH = (314 * k).dp.f() + navExtra
+        val titleY = if (wide) max(status, h - ctrlH - 78.dp.f()) else h - navExtra - (337 * k + 24).dp.f()
         val side = min(h - 40.dp.f(), w / 2 - 40.dp.f())
         val bx = if (wide) (cw - side) / 2 else 0f
         val by = if (wide) (h - side) / 2 else 0f
         val bw = if (wide) side else w
-        val bh = if (wide) side else max(120.dp.f(), titleY + 30.dp.f())
+        val bh = if (wide) side else max(120.dp.f(), h - navExtra - (365 * k).dp.f())
         val v = p.value
         val q = v.coerceIn(0f, 1f)
         fun at(x: Float, y: Float, wd: Float, ht: Float) =
             Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.size(wd.dp_(), ht.dp_())
 
-        Crossfade(art.ambient, animationSpec = tween(350), label = "bg") { image ->
+        /* ambient backdrop derived from the artwork, cross-faded when the resolver finds a sharper cover */
+        Crossfade(art.ambient, animationSpec = tween(500), label = "bg") { image ->
             Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
         }
 
@@ -284,16 +283,17 @@ fun NowPlaying(onClose: () -> Unit) {
                     }
                     if (axis == 1 && mode == Sheet.None) scope.launch { dragX.snapTo(dx) }
                     if (axis == 2) scope.launch {
-                        val k = dy / 320.dp.toPx()
-                        p.snapTo(if (mode == Sheet.None) (-k).coerceIn(0f, 1f) else 1f - k.coerceIn(0f, 1f))
+                        val kk = dy / 320.dp.toPx()
+                        p.snapTo(if (mode == Sheet.None) (-kk).coerceIn(0f, 1f) else 1f - kk.coerceIn(0f, 1f))
                         if (mode == Sheet.None && dy > 0f) NowPlayingSheet.drag(1f - dy / (h * .85f))
                     }
                 }
             }
 
-        /* cover */
+        /* cover – shared element with the mini player thumbnail */
         Box(
             at(lerp(bx, 20.dp.f(), v), lerp(by, status + 16.dp.f(), v), lerp(bw, 60.dp.f(), v), lerp(bh, 60.dp.f(), v))
+                .npArt(np, vis)
                 .graphicsLayer {
                     shape = RoundedCornerShape(lerp(if (wide) 18.dp.toPx() else 0f, 10.dp.toPx(), q))
                     clip = true
@@ -317,34 +317,49 @@ fun NowPlaying(onClose: () -> Unit) {
             }
         }
 
-        /* title and three dots travel with the cover */
-        val tx = if (wide) w / 2 + 28.dp.f() else 28.dp.f()
+        /* title, favourite star and three dots travel with the cover */
+        val tx = if (wide) w / 2 + 24.dp.f() else 24.dp.f()
         Column(
-            at(lerp(tx, 92.dp.f(), v), lerp(titleY, status + 21.dp.f(), v), lerp(cw - 100.dp.f(), w - 150.dp.f(), q), 56.dp.f())
+            at(lerp(tx, 92.dp.f(), v), lerp(titleY, status + 21.dp.f(), v), lerp(cw - 150.dp.f(), w - 190.dp.f(), q), 56.dp.f())
                 .playerGestures(false)
         ) {
-            Text(track.title, fontSize = lerp(24f, 19f, q).sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                track.title, fontSize = lerp(24f, 19f, q).sp, fontWeight = FontWeight.Bold, color = Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.npText(np, vis, NP_KEY_TITLE)
+            )
             Text(
                 when {
                     model.error != null -> model.error!!
                     model.buffering -> "Loading…"
                     else -> track.artist
                 },
-                fontSize = lerp(17f, 14f, q).sp, color = Color.White.copy(.7f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                fontSize = lerp(17f, 14f, q).sp, color = Color.White.copy(.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.npText(np, vis, NP_KEY_ARTIST)
             )
         }
+        val dotsX = w - 52.dp.f()
+        val dotsY = lerp(titleY + 10.dp.f(), status + 30.dp.f(), v)
+        val fav = Favorites.has(track.id)
+        val favBg by animateColorAsState(if (fav) Color.White else Color.White.copy(.15f), label = "fav")
         Box(
-            at(lerp(w - 60.dp.f(), w - 52.dp.f(), v), lerp(titleY + 10.dp.f(), status + 30.dp.f(), v), 32.dp.f(), 32.dp.f())
-                .background(Color.White.copy(.15f), CircleShape)
-                .clip(CircleShape)
+            at(dotsX - 36.dp.f(), dotsY, 28.dp.f(), 28.dp.f())
+                .clip(CircleShape).background(favBg)
+                .clickable(enabled = track.id.isNotBlank()) { say(if (Favorites.toggle(track)) "Added to favourites" else "Removed from favourites") },
+            Alignment.Center
+        ) {
+            Ico(if (fav) STAR_ON else STAR, if (fav) Color(0xFF211C33) else Color.White, Modifier.size(16.dp))
+        }
+        Box(
+            at(dotsX, dotsY, 28.dp.f(), 28.dp.f())
+                .clip(CircleShape).background(Color.White.copy(.15f))
                 .clickable { menu = true },
             Alignment.Center
         ) {
-            Ico(DOTS, Color.White, Modifier.size(20.dp))
+            Ico(DOTS, Color.White, Modifier.size(18.dp))
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Add similar songs") }, onClick = {
                     menu = false
-                    model.addSimilar { n -> Toast.makeText(ctx, if (n > 0) "Added $n songs" else "Nothing more to add", Toast.LENGTH_SHORT).show() }
+                    model.addSimilar { n -> say(if (n > 0) "Added $n songs" else "Nothing more to add") }
                 })
                 DropdownMenuItem(text = { Text("Share") }, onClick = {
                     menu = false
@@ -356,9 +371,13 @@ fun NowPlaying(onClose: () -> Unit) {
                         ),
                     )
                 })
+                if (CRIArtworkSettings.manualReplacement && track.id.isNotBlank()) {
+                    DropdownMenuItem(text = { Text("Custom artwork…") }, onClick = { menu = false; customArt = true })
+                }
                 DropdownMenuItem(text = { Text("Close player") }, onClick = { menu = false; onClose() })
             }
         }
+        if (customArt) CustomArtworkDialog(track, onDone = { customArt = false; if (it != null) say(it) })
 
         /* lyrics / queue */
         val sheetTop = status + 92.dp.f()
@@ -384,14 +403,15 @@ fun NowPlaying(onClose: () -> Unit) {
             if (shown == Sheet.Lyrics) Lyrics(model, sheetH.dp_()) else QueueList(model)
         }
 
-        /* controls */
+        /* controls – absolute slots measured from the bottom, scaled by k */
         val hide by animateFloatAsState(if (hidden && !wide) 1f else 0f, tween(420), label = "hide")
         if (!(hidden && !wide && hide == 1f)) Box(
             Modifier.align(Alignment.BottomEnd).width(cw.dp_())
-                .onSizeChanged { ctrlH = it.height }
+                .padding(bottom = navExtra.dp_())
+                .height((314 * k).dp)
                 .graphicsLayer { translationY = hide * size.height * .55f; alpha = 1 - hide; scaleX = 1 - .06f * hide; scaleY = scaleX }
                 .blur((14 * hide).dp, BlurredEdgeTreatment.Unbounded)
-        ) { Controls(model, mode) { open(it) } }
+        ) { Controls(model, mode, k, sx) { open(it) } }
 
         /* grab handle – tap to close */
         Box(
@@ -402,60 +422,91 @@ fun NowPlaying(onClose: () -> Unit) {
     }
 }
 
+/** Paste-a-URL dialog for the "Custom artwork" menu item (manual replacement, verified by the resolver). */
+@Composable
+private fun CustomArtworkDialog(track: Track, onDone: (String?) -> Unit) {
+    var url by remember { mutableStateOf(CRIArtworkResolver.cached(track.id)?.artworkUrl ?: "") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDone(null) },
+        title = { Text("Custom artwork") },
+        text = {
+            Column {
+                Text("Image URL for “${track.title}”. It is checked before it replaces the cover.", fontSize = 13.sp)
+                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().padding(top = 10.dp), singleLine = true, placeholder = { Text("https://…/cover.jpg") })
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && url.isNotBlank(), onClick = {
+                busy = true
+                scope.launch {
+                    val ok = CRIArtworkResolver.setManual(track, url)
+                    if (ok) forgetArt(track.id)
+                    busy = false
+                    onDone(if (ok) "Artwork updated" else "That link is not an image")
+                }
+            }) { Text(if (busy) "Checking…" else "Use") }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = {
+                CRIArtworkResolver.invalidate(track.id); forgetArt(track.id); onDone("Artwork reset")
+            }) { Text("Reset") }
+        },
+    )
+}
+
 /** Real cover + the blurred "ambient" backdrop derived from it (reference pipeline, run on the artwork). */
 class Art(val cover: ImageBitmap, val ambient: ImageBitmap)
 
 private val artCache = object : LinkedHashMap<String, Art>(16, .75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Art>?): Boolean = size > 14
 }
-private val generated = HashMap<List<Color>, Art>()
-
-private fun generatedArt(c: List<Color>): Art = synchronized(generated) {
-    generated.getOrPut(c) { val b = coverBitmap(c); Art(b.asImageBitmap(), ambient(b)) }
+private val generated = object : LinkedHashMap<String, Art>(32, .75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Art>?): Boolean = size > 40
 }
 
+private fun generatedArt(track: Track): Art = synchronized(generated) {
+    val key = track.id.ifBlank { "none" } + if (CRIArtworkSettings.generatedPlaceholder) "" else "#plain"
+    generated.getOrPut(key) {
+        val b = CRIArtworkFallback.bitmap(track.id, track.title, track.artist)
+        Art(b.asImageBitmap(), ambient(b))
+    }
+}
+
+/** Drop the decoded art for a track (after a manual replacement / reset) so [rememberArt] reloads it. */
+fun forgetArt(trackId: String) { synchronized(artCache) { artCache.remove(trackId.ifBlank { "none" }) } }
+
+/**
+ * Artwork for the Now Playing surface: generated placeholder instantly, then the CRI artwork resolver
+ * (embedded → YouTube → iTunes → MusicBrainz → Deezer → Last.fm) – the sharp cover and its ambient blur
+ * replace the placeholder together, cross-faded by the callers.
+ */
 @Composable
 fun rememberArt(track: Track): Art {
     val ctx = LocalContext.current
     val key = track.id.ifBlank { "none" }
-    val url = hiRes(track.thumbnail)
-    val fallback = remember(key) { generatedArt(fallbackColors(track.id)) }
-    val art by produceState(synchronized(artCache) { artCache[key] } ?: fallback, key, url) {
+    val fallback = remember(key, CRIArtworkSettings.generatedPlaceholder) { generatedArt(track) }
+    val art by produceState(synchronized(artCache) { artCache[key] } ?: fallback, key, track.thumbnail, CRIArtworkSettings.automatic) {
         synchronized(artCache) { artCache[key] }?.let { value = it; return@produceState }
         value = fallback
-        if (url == null) return@produceState
-        val bmp = withContext(Dispatchers.IO) {
+        if (track.id.isBlank()) return@produceState
+        val resolved = runCatching { CRIArtworkResolver.resolve(track) }.getOrNull() ?: return@produceState
+        val url = resolved.artwork.artworkUrl ?: return@produceState
+        val src: Bitmap = resolved.bitmap ?: withContext(Dispatchers.IO) {
             runCatching {
-                val req = ImageRequest.Builder(ctx).data(url).allowHardware(false).size(640, 640).build()
+                val req = ImageRequest.Builder(ctx).data(url).allowHardware(false).size(720).build()
                 (SingletonImageLoader.get(ctx).execute(req) as? SuccessResult)?.image?.toBitmap()
             }.getOrNull()
-        } ?: return@produceState
-        val a = withContext(Dispatchers.Default) { Art(bmp.asImageBitmap(), ambient(bmp)) }
+        } ?: run { CRIArtworkResolver.invalidate(track.id); return@produceState }
+        val a = withContext(Dispatchers.Default) {
+            val bmp = if (src.width > 800) Bitmap.createScaledBitmap(src, 800, (800f * src.height / src.width).roundToInt().coerceAtLeast(1), true) else src
+            Art(bmp.asImageBitmap(), ambient(bmp))
+        }
         synchronized(artCache) { artCache[key] = a }
         value = a
     }
     return art
-}
-
-/* generated cover for songs without artwork (and as the instant placeholder) */
-private fun coverBitmap(c: List<Color>): Bitmap {
-    val b = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
-    val cv = android.graphics.Canvas(b)
-    cv.drawColor(c[0].toArgb())
-    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    listOf(Triple(80f, 440f, c[1]), Triple(430f, 420f, c[2]), Triple(370f, 100f, c[3])).forEach { (x, y, col) ->
-        paint.shader = android.graphics.RadialGradient(
-            x, y, 300f, intArrayOf(col.toArgb(), col.toArgb(), col.copy(0f).toArgb()),
-            floatArrayOf(0f, 10f / 300f, 1f), android.graphics.Shader.TileMode.CLAMP,
-        )
-        cv.drawRect(0f, 0f, 512f, 512f, paint)
-    }
-    paint.shader = null
-    paint.style = android.graphics.Paint.Style.STROKE
-    paint.strokeWidth = 2f
-    paint.color = 0x30FFFFFF
-    cv.drawCircle(256f, 215f, 170f, paint)
-    return b
 }
 
 /* bottom of the cover -> tiny -> soft upscale, then a dark wash */
@@ -470,17 +521,25 @@ private fun ambient(src: Bitmap): ImageBitmap {
     return out.asImageBitmap()
 }
 
+/** Cover image, cross-faded (500 ms) whenever a sharper bitmap arrives. */
 @Composable
 fun Cover(image: ImageBitmap, modifier: Modifier) {
-    Image(image, null, modifier, contentScale = ContentScale.Crop)
+    Crossfade(image, modifier, animationSpec = tween(500), label = "cover") { img ->
+        Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    }
 }
 
-/** Small list artwork: generated placeholder underneath, real thumbnail on top. */
+/** Small list artwork: generated placeholder underneath, the best known cover on top (cached winner or embedded). */
 @Composable
 fun SmallCover(track: Track, modifier: Modifier) {
+    val cached = CRIArtworkResolver.cached(track.id)
+    var url by remember(track.id, cached?.artworkUrl) { mutableStateOf(cached?.artworkUrl ?: track.thumbnail) }
+    if (url == null && track.id.isNotBlank() && CRIArtworkSettings.automatic) {
+        LaunchedEffect(track.id) { url = runCatching { CRIArtworkResolver.resolve(track) }.getOrNull()?.artwork?.artworkUrl }
+    }
     Box(modifier) {
-        Image(remember(track.id) { generatedArt(fallbackColors(track.id)).cover }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (track.thumbnail != null) AsyncImage(track.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Image(remember(track.id, CRIArtworkSettings.generatedPlaceholder) { generatedArt(track).cover }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }
 
@@ -489,6 +548,7 @@ fun SmallCover(track: Track, modifier: Modifier) {
 class Glyph(val fill: String = "", val line: String = "", val w: Float = 2f)
 private const val SPK = "M12 5.5L7.5 9.5H4V14.5H7.5L12 18.5Z"
 private const val RPT = "M4 11V10C4 8 5.5 7 7.5 7H19M16.5 4L19.5 7L16.5 10M20 13V14C20 16 18.5 17 16.5 17H5M7.5 14L4.5 17L7.5 20"
+private const val STAR_PATH = "M12 2.8L14.8 8.6L21.2 9.4L16.5 13.9L17.7 20.2L12 17.1L6.3 20.2L7.5 13.9L2.8 9.4L9.2 8.6Z"
 val DOTS = Glyph(fill = "M3 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0zM10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0zM17 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0z")
 val SHUFFLE = Glyph(line = "M3 17H6C10 17 13 7 17 7H20M3 7H6C10 7 13 17 17 17H20M18 4L21 7L18 10M18 14L21 17L18 20", w = 2.2f)
 val REPEAT = Glyph(line = RPT, w = 2.2f)
@@ -502,6 +562,12 @@ val SPEAKER_LOW = Glyph(SPK, SPK + "M15.500 9Q17.800 12 15.500 15")
 val SPEAKER_HIGH = Glyph(SPK, SPK + "M15.500 9Q17.800 12 15.500 15M18.500 6.500Q22.500 12 18.500 17.500")
 val PLAY = Glyph("M7.500 5L19 12L7.500 19Z", "M7.500 5L19 12L7.500 19Z", 3.2f)
 val PAUSE = Glyph(line = "M8 6V18M16 6V18", w = 4.6f)
+val STAR = Glyph(line = STAR_PATH, w = 2f)
+val STAR_ON = Glyph(fill = STAR_PATH, line = STAR_PATH, w = 1.6f)
+val HEADPHONES = Glyph(
+    fill = "M3 15.500C3 14.700 3.700 14 4.500 14H6C6.800 14 7.500 14.700 7.500 15.500V19.500C7.500 20.300 6.800 21 6 21H4.500C3.700 21 3 20.300 3 19.500ZM16.500 15.500C16.500 14.700 17.200 14 18 14H19.500C20.300 14 21 14.700 21 15.500V19.500C21 20.300 20.300 21 19.500 21H18C17.200 21 16.500 20.300 16.500 19.500Z",
+    line = "M4 16V12C4 7.600 7.600 4 12 4C16.400 4 20 7.600 20 12V16", w = 2.2f,
+)
 
 @Composable
 fun Ico(glyph: Glyph, tint: Color, modifier: Modifier = Modifier.size(24.dp)) {
@@ -652,46 +718,76 @@ fun RowScope.Pill(icon: Glyph, on: Boolean, click: () -> Unit) {
     }
 }
 
+/**
+ * Transport block. Every row sits in an absolute slot measured from the bottom of a (314·k)dp box –
+ * centre distance / height from the reference – so the composition never shifts between devices;
+ * [sx] scales the horizontal offsets with the width.
+ */
 @Composable
-fun Controls(model: NowPlayingModel, mode: Sheet, open: (Sheet) -> Unit) {
+fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, open: (Sheet) -> Unit) {
     val ctx = LocalContext.current
     val line by remember { derivedStateOf { model.lines[model.lineAt()].text } }
-    val gap = if (LocalConfiguration.current.screenHeightDp < 700) .45f else 1f
     val lineAlpha by animateFloatAsState(if (mode == Sheet.Lyrics) 0f else .72f, label = "line")
+    val dim = Color.White.copy(.55f)
 
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 28.dp, end = 28.dp, bottom = (30 * gap).dp)) {
-        AnimatedContent(
-            line, Modifier.graphicsLayer { alpha = lineAlpha },
-            transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith fadeOut() }, label = "lyric"
-        ) {
-            Text(it, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clickable(null, null) { open(Sheet.Lyrics) })
+    Box(Modifier.fillMaxSize()) {
+        @Composable
+        fun slot(centerFromBottom: Float, height: Float, x: Float = 0f, width: Dp? = null, content: @Composable BoxScope.() -> Unit) {
+            Box(
+                Modifier.align(Alignment.BottomCenter)
+                    .offset(x = (x * sx).dp, y = -(centerFromBottom * k - height / 2).dp)
+                    .height(height.dp)
+                    .then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth().padding(horizontal = 28.dp)),
+                Alignment.Center, content = content,
+            )
         }
-        Spacer(Modifier.height((14 * gap).dp))
-        Bar({ model.time / model.dur }, model::seek)
-        Times(model)
-        Row(Modifier.fillMaxWidth().padding(vertical = (28 * gap).dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-            Skip(true) { model.prev() }
-            PlayPause(model.playing, model.buffering) { model.toggle() }
-            Skip(false) { model.next() }
+
+        slot(301f, 18f) {
+            AnimatedContent(
+                line, Modifier.fillMaxWidth().graphicsLayer { alpha = lineAlpha },
+                transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith fadeOut() }, label = "lyric"
+            ) {
+                Text(it, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clickable(null, null) { open(Sheet.Lyrics) })
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Ico(SPEAKER_LOW, Color.White.copy(.7f), Modifier.size(18.dp))
-            Box(Modifier.weight(1f).padding(horizontal = 10.dp)) { Bar({ model.volume }, model::vol) }
-            Ico(SPEAKER_HIGH, Color.White.copy(.7f), Modifier.size(18.dp))
+        slot(282f, 24f) { Bar({ model.time / model.dur }, model::seek) }
+        slot(261f, 16f) { Times(model) }
+        slot(192f, 72f, x = -100f, width = 72.dp) { Skip(true) { model.prev() } }
+        slot(192f, 76f, width = 76.dp) { PlayPause(model.playing, model.buffering) { model.toggle() } }
+        slot(192f, 72f, x = 100f, width = 72.dp) { Skip(false) { model.next() } }
+        slot(123f, 24f) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Ico(SPEAKER_LOW, dim, Modifier.size(16.dp))
+                Box(Modifier.weight(1f).padding(horizontal = 10.dp)) { Bar({ model.volume }, model::vol) }
+                Ico(SPEAKER_HIGH, dim, Modifier.size(18.dp))
+            }
         }
-        Spacer(Modifier.height((34 * gap).dp))
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+        slot(65f, 40f, x = -96f, width = 44.dp) {
             Foot(mode == Sheet.Lyrics, { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }) { tint ->
-                Ico(QUOTE, tint, Modifier.size(25.dp))
-            }
-            Foot(false, { runCatching { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } }) { tint -> AirPlay(tint) }
-            Foot(mode == Sheet.Queue, { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }) { tint ->
-                Ico(LIST, tint, Modifier.size(25.dp))
+                Ico(QUOTE, tint, Modifier.size(23.dp))
             }
         }
-        Text(deviceName(), color = Color.White.copy(.6f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, modifier = Modifier.align(Alignment.CenterHorizontally))
+        slot(65f, 40f, width = 44.dp) {
+            Foot(false, { runCatching { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } }) { tint ->
+                Ico(HEADPHONES, tint, Modifier.size(23.dp))
+            }
+        }
+        slot(65f, 40f, x = 95f, width = 44.dp) {
+            val badge = when {
+                model.shuffle -> SHUFFLE
+                model.repeat == 2 -> REPEAT_ONE
+                model.repeat == 1 -> REPEAT
+                model.endless -> ENDLESS
+                else -> null
+            }
+            Foot(mode == Sheet.Queue, { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }, badge) { tint ->
+                Ico(LIST, tint, Modifier.size(23.dp))
+            }
+        }
+        slot(37f, 16f) {
+            Text(deviceName(), color = dim, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -707,11 +803,12 @@ fun Times(model: NowPlayingModel) {
     }
 }
 
-/* thumbless bar, grows while held, rounded tip */
+/* thumbless bar: 5dp, grows to 14dp while held, rounded tips */
 @Composable
 fun Bar(value: () -> Float, set: (Float) -> Unit) {
     var active by remember { mutableStateOf(false) }
-    val thick by animateDpAsState(if (active) 14.dp else 6.dp, spring(.55f, 500f), label = "bar")
+    val thick by animateDpAsState(if (active) 14.dp else 5.dp, spring(.55f, 500f), label = "bar")
+    val fillAlpha by animateFloatAsState(if (active) .9f else .55f, tween(160), label = "barFill")
     Canvas(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown()
@@ -725,9 +822,9 @@ fun Bar(value: () -> Float, set: (Float) -> Unit) {
         val y = center.y
         fun seg(end: Float, color: Color) =
             drawLine(color, Offset(t / 2, y), Offset(max(t / 2, end - t / 2), y), t, StrokeCap.Round)
-        seg(size.width, Color.White.copy(.22f))
+        seg(size.width, Color.White.copy(.11f))
         val f = value().coerceIn(0f, 1f)
-        if (f > 0f) seg(size.width * f, Color.White)
+        if (f > 0f) seg(size.width * f, Color.White.copy(fillAlpha))
     }
 }
 
@@ -763,41 +860,38 @@ fun Skip(back: Boolean, click: () -> Unit) {
 }
 
 @Composable
-fun PlayPause(playing: Boolean, buffering: Boolean, click: () -> Unit) {
+fun PlayPause(playing: Boolean, buffering: Boolean = false, click: () -> Unit) {
     val t by animateFloatAsState(if (playing) 1f else 0f, spring(.6f, 350f), label = "pp")
     val pulse by animateFloatAsState(if (buffering) .55f else 1f, tween(500), label = "pulse")
     Box(Modifier.size(76.dp).clip(CircleShape).clickable(onClick = click), Alignment.Center) {
         listOf(false, true).forEach { pause ->
-            val k = (if (pause) t else 1 - t).coerceIn(0f, 1f)
+            val kk = (if (pause) t else 1 - t).coerceIn(0f, 1f)
             Ico(
                 if (pause) PAUSE else PLAY, Color.White,
                 modifier = Modifier.size(50.dp)
-                    .graphicsLayer { alpha = k * pulse; scaleX = .3f + .7f * k; scaleY = scaleX }
-                    .blur((8 * (1 - k)).dp, BlurredEdgeTreatment.Unbounded)
+                    .graphicsLayer { alpha = kk * pulse; scaleX = .3f + .7f * kk; scaleY = scaleX }
+                    .blur((8 * (1 - kk)).dp, BlurredEdgeTreatment.Unbounded)
             )
         }
     }
 }
 
+/** Bottom action; [badge] draws the queue mode (shuffle / repeat / endless) as a 19dp disc on the top-end corner. */
 @Composable
-fun Foot(on: Boolean, click: () -> Unit, content: @Composable (Color) -> Unit) {
+fun Foot(on: Boolean, click: () -> Unit, badge: Glyph? = null, content: @Composable (Color) -> Unit) {
     val bg by animateColorAsState(if (on) Color.White else Color.Transparent, label = "foot")
-    Box(Modifier.size(44.dp, 40.dp).clip(RoundedCornerShape(11.dp)).background(bg).clickable(onClick = click), Alignment.Center) {
-        content(if (on) Color(0xFF211C33) else Color.White.copy(.8f))
-    }
-}
-
-@Composable
-fun AirPlay(tint: Color) {
-    Canvas(Modifier.size(26.dp)) {
-        val u = size.width / 24
-        val c = Offset(12 * u, 11 * u)
-        listOf(9f, 5.6f, 2.3f).forEach { r ->
-            drawArc(tint, 135f, 270f, false, c - Offset(r * u, r * u),
-                Size(2 * r * u, 2 * r * u), style = Stroke(1.8f * u, cap = StrokeCap.Round))
+    Box(Modifier.size(44.dp, 40.dp)) {
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)).background(bg).clickable(onClick = click), Alignment.Center) {
+            content(if (on) Color(0xFF211C33) else Color.White.copy(.8f))
         }
-        val tri = Path().apply { moveTo(12 * u, 14.5f * u); lineTo(17 * u, 21 * u); lineTo(7 * u, 21 * u); close() }
-        drawPath(tri, tint)
+        AnimatedVisibility(badge != null, Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-5).dp), enter = fadeIn(), exit = fadeOut()) {
+            val lastBadge = remember { mutableStateOf(badge ?: SHUFFLE) }
+            badge?.let { lastBadge.value = it }
+            val last = lastBadge.value
+            Box(Modifier.size(19.dp).clip(CircleShape).background(if (on) Color(0xFF211C33) else Color.White), Alignment.Center) {
+                Ico(last, if (on) Color.White else Color(0xFF211C33), Modifier.size(12.dp))
+            }
+        }
     }
 }
 

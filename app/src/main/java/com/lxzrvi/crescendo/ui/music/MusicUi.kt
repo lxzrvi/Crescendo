@@ -70,7 +70,7 @@ fun Artwork(
                 model = url,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(size),
+                modifier = Modifier.matchParentSize(),
             )
         }
         if (url == null) {

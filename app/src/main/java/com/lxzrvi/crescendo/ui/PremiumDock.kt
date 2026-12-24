@@ -8,6 +8,9 @@ package com.lxzrvi.crescendo.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -54,9 +57,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -109,7 +110,15 @@ import com.lxzrvi.crescendo.auth.YouTubeConnectActivity
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
+import com.lxzrvi.crescendo.ui.nowplaying.LocalNowPlayingTransition
+import com.lxzrvi.crescendo.ui.nowplaying.NP_KEY_ARTIST
+import com.lxzrvi.crescendo.ui.nowplaying.NP_KEY_TITLE
 import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
+import com.lxzrvi.crescendo.ui.nowplaying.hiRes
+import com.lxzrvi.crescendo.ui.nowplaying.npArt
+import com.lxzrvi.crescendo.ui.nowplaying.npContainer
+import com.lxzrvi.crescendo.ui.nowplaying.npText
+import com.lxzrvi.crescendo.ui.settings.ArtworkSettingsCard
 import com.lxzrvi.crescendo.ui.music.Artwork
 import com.lxzrvi.crescendo.ui.music.ConnectYouTubeCard
 import com.lxzrvi.crescendo.ui.music.MediaRow
@@ -508,6 +517,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
 ) {
     item(key = "title") { Title("Settings", "YouTube Music and appearance") }
     item(key = "theme") { ThemeSegment(mode, onMode) }
+    item(key = "artwork") { ArtworkSettingsCard(LocalPalette.current.music(), Modifier.stagger(1, entering)) }
     item(key = "yt-account") {
         val account by vm.account.collectAsStateWithLifecycle()
         val connected by vm.connected.collectAsStateWithLifecycle()
@@ -724,7 +734,17 @@ private fun Dock(
         val miniW = anim(if (compact) full - 128.dp else full)
         val rowY = rememberUpdatedState(top)
 
-        MiniPlayer(compact, Modifier.place(miniX, miniY, miniW).glass(haze))
+        /* The pill is one end of the shared-element morph into Now Playing (see NowPlayingTransitionLayout). */
+        val np = LocalNowPlayingTransition.current
+        Box(Modifier.place(miniX, miniY, miniW)) {
+            if (np == null) {
+                MiniPlayer(compact, Modifier.fillMaxSize().glass(haze))
+            } else {
+                np.transition.AnimatedVisibility(visible = { !it }, enter = EnterTransition.None, exit = ExitTransition.None) {
+                    MiniPlayer(compact, Modifier.fillMaxSize().npContainer(np, this).glass(haze), this)
+                }
+            }
+        }
 
         NavPill(
             selected = tab,
@@ -959,8 +979,9 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
+private fun MiniPlayer(compact: Boolean, modifier: Modifier, vis: AnimatedVisibilityScope? = null) {
     val p = LocalPalette.current
+    val np = LocalNowPlayingTransition.current
     val state by PlayerController.state.collectAsStateWithLifecycle()
     val track: Track? = state.track
     val npScope = rememberCoroutineScope()
@@ -976,7 +997,6 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                 /* Hairline on the top edge, cropped by the pill's corners */
                 drawRect(p.fg.copy(alpha = 0.7f), size = Size(size.width * progress, 0.75.dp.toPx()))
             }
-            .onGloballyPositioned { NowPlayingSheet.miniRect = it.boundsInRoot() }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -999,11 +1019,12 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
             .padding(start = 5.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Artwork(track?.thumbnail, 46.dp, p.music(), CircleShape, Lucide.Music)
+        Artwork(hiRes(track?.thumbnail), 46.dp, p.music(), CircleShape, Lucide.Music, Modifier.npArt(np, vis))
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(
                 track?.title ?: "Nothing playing",
-                color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.npText(np, vis, NP_KEY_TITLE)
             )
             Text(
                 when {
@@ -1012,7 +1033,8 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                     track != null -> track.artist
                     else -> "Pick a song to start"
                 },
-                color = p.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                color = p.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.npText(np, vis, NP_KEY_ARTIST)
             )
         }
         RoundButton(if (state.playing) Lucide.Pause else Lucide.Play, if (state.playing) "Pause" else "Play") {

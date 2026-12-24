@@ -15,7 +15,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,9 +27,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkResolver
+import com.lxzrvi.crescendo.data.Favorites
 import com.lxzrvi.crescendo.data.YouTubeMusic
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
 import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingHost
+import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingTransitionLayout
 import com.lxzrvi.crescendo.ui.PremiumDockApp
 import com.lxzrvi.crescendo.ui.intro.CrescendoIntro
 import com.lxzrvi.crescendo.ui.onboarding.CrescendoOnboardingApp
@@ -51,6 +53,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         YouTubeMusic.init(this)
+        CRIArtworkResolver.init(this)
+        Favorites.init(this)
         PlayerController.connect(this)
         askNotificationPermission()
 
@@ -87,7 +91,7 @@ class MainActivity : ComponentActivity() {
                             },
                         )
 
-                        Stage.App -> Box(Modifier.fillMaxSize()) {
+                        Stage.App -> NowPlayingTransitionLayout(Modifier.fillMaxSize()) {
                             PremiumDockApp()
                             NowPlayingHost()
                         }

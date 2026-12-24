@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.MusicSource
 import com.lxzrvi.crescendo.data.Shelf
+import com.lxzrvi.crescendo.data.Favorites
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.data.YouTubeMusic
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
@@ -148,6 +149,7 @@ class MusicViewModel(
                 artists = artists.await().getOrDefault(emptyList()),
                 error = firstError?.message,
             )
+            Favorites.syncRemote(_library.value.liked)
         }
     }
 

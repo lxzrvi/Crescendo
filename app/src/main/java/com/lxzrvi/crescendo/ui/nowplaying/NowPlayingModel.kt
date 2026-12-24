@@ -1,58 +1,61 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
 import android.os.SystemClock
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkFallback
+import com.lxzrvi.crescendo.core.cri.artwork.EmbeddedArtwork
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
 import com.lxzrvi.crescendo.data.LyricLine
 import com.lxzrvi.crescendo.data.Lyrics
 import com.lxzrvi.crescendo.data.Track
-import kotlin.math.abs
 
 /**
- * Shared open/expand state for the Now Playing surface.
- * [progress] 0 = the mini player pill, 1 = full screen. The mini player drives it while you drag,
- * the Now Playing screen drives it while you swipe down / predictive-back, and the host draws the morph.
+ * Shared open/expand state for the Now Playing surface – one seekable transition, `false` = the mini player
+ * pill, `true` = full screen. The mini player drives it while you drag up, the Now Playing screen drives it
+ * while you swipe down / predictive-back, and [NowPlayingTransitionLayout] turns it into the shared-element
+ * morph. [progress] is the visual expansion 0..1 regardless of direction.
  */
 object NowPlayingSheet {
-    var open by mutableStateOf(false)
-        private set
-    val progress = Animatable(0f)
-    /** Mini player bounds in root coordinates (px) – the morph starts/ends here. */
-    var miniRect by mutableStateOf(Rect.Zero)
+    val state = SeekableTransitionState(false)
+
+    /** True whenever the Now Playing surface is composed (fully open or mid-transition). */
+    val open: Boolean get() = state.currentState || state.targetState
+
+    /** 0 = pill, 1 = full screen, in whichever direction the transition is running. */
+    val progress: Float
+        get() = when {
+            state.currentState == state.targetState -> if (state.currentState) 1f else 0f
+            state.targetState -> state.fraction
+            else -> 1f - state.fraction
+        }
 
     /** Begin a finger-driven expand from the mini player. */
-    fun beginDrag() { open = true }
+    fun beginDrag() {}
 
+    /** Finger-follow: move the surface to expansion [p] (0 = pill, 1 = full screen). */
     suspend fun drag(p: Float) {
-        open = true
-        progress.snapTo(p.coerceIn(0f, 1f))
+        val v = p.coerceIn(0f, 1f)
+        if (state.currentState) state.seekTo(1f - v, false) else state.seekTo(v, true)
     }
 
-    suspend fun expand() {
-        open = true
-        progress.animateTo(1f, spring(dampingRatio = .92f, stiffness = 320f))
-    }
+    suspend fun expand() = state.animateTo(true, spring(dampingRatio = .92f, stiffness = 320f))
 
-    suspend fun collapse() {
-        progress.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
-        open = false
-    }
+    suspend fun collapse() = state.animateTo(false, tween(300, easing = FastOutSlowInEasing))
 
     /** Release after a drag: finish whichever way is closer (with a little bias from velocity). */
     suspend fun settle(velocityPxPerSec: Float = 0f) {
         val target = when {
             velocityPxPerSec < -900f -> 1f
             velocityPxPerSec > 900f -> 0f
-            else -> if (progress.value > .5f) 1f else 0f
+            else -> if (progress > .5f) 1f else 0f
         }
         if (target == 1f) expand() else collapse()
     }
@@ -142,20 +145,8 @@ class NowPlayingModel {
     fun addSimilar(onDone: (Int) -> Unit) = CRIPlayerManager.addSimilar(onDone)
 }
 
-/** Stable, pretty fallback palettes keyed by track id (used until the artwork palette is ready). */
-internal val FALLBACK_PALETTES = listOf(
-    listOf(0xFF1A0B38, 0xFF06B6D4, 0xFFF43F5E, 0xFFF59E0B),
-    listOf(0xFF052E3A, 0xFF3B82F6, 0xFF34D399, 0xFFA855F7),
-    listOf(0xFF3B0724, 0xFFE11D48, 0xFFFDE047, 0xFFA21CAF),
-    listOf(0xFF052E16, 0xFF14B8A6, 0xFFEAB308, 0xFF0EA5E9),
-).map { set -> set.map { Color(it) } }
-
-internal fun fallbackColors(id: String): List<Color> = FALLBACK_PALETTES[abs(id.hashCode()) % FALLBACK_PALETTES.size]
+/** Stable, pretty fallback palettes keyed by track id (shared with the CRI artwork fallback). */
+internal fun fallbackColors(id: String): List<Color> = CRIArtworkFallback.colors(id)
 
 /** Ask Google's image CDN for a large square instead of the 60px list thumbnail. */
-internal fun hiRes(url: String?): String? {
-    if (url == null) return null
-    return if ("googleusercontent.com" in url || "ggpht.com" in url) {
-        url.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w1000-h1000-l90-rj")
-    } else url
-}
+internal fun hiRes(url: String?): String? = EmbeddedArtwork.upscale(url)
