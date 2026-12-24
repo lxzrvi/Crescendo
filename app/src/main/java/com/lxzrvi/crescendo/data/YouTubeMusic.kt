@@ -23,6 +23,8 @@ import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.YTItem
 import com.metrolist.innertubex.pages.PageContinuation
+import com.metrolist.innertubex.pages.lyricsForVideo
+import com.metrolist.innertubex.pages.syncedLyricsForVideo
 import com.metrolist.innertubex.pages.Section
 import com.metrolist.innertubex.pages.albumPage
 import com.metrolist.innertubex.pages.browsePage
@@ -297,6 +299,17 @@ object YouTubeMusic : MusicSource {
 
     override suspend fun radio(videoId: String): List<Track> = withContext(Dispatchers.IO) {
         innerTube.watchQueue(videoId = videoId).items.items.map { it.toTrack() }
+    }
+
+    override suspend fun lyrics(videoId: String): Lyrics? = withContext(Dispatchers.IO) {
+        val synced = runCatching { innerTube.syncedLyricsForVideo(videoId) }.getOrNull()
+        val timed = synced?.lines.orEmpty().filter { it.text.isNotBlank() }
+        if (timed.isNotEmpty()) {
+            return@withContext Lyrics(timed.map { LyricLine(it.text.trim(), it.startMillis, it.endMillis) }, synced = true)
+        }
+        val plain = runCatching { innerTube.lyricsForVideo(videoId) }.getOrNull()?.text ?: return@withContext null
+        val lines = plain.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) null else Lyrics(lines.map { LyricLine(it) }, synced = false)
     }
 
     // ------------------------------------------------------------------ streams

@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.lxzrvi.crescendo.data.YouTubeMusic
 
 /**
  * App-side playback facade (play / pause / seek / next / previous / queue) over a Media3
@@ -48,6 +50,17 @@ object CRIPlayerManager {
         val error: String? = null,
         /** True after an error: the play button becomes "retry". */
         val canRetry: Boolean = false,
+        /** Full queue in playback order and the index of the current item. */
+        val queue: List<Track> = emptyList(),
+        val index: Int = -1,
+        val shuffle: Boolean = false,
+        /** 0 = off, 1 = repeat all, 2 = repeat one. */
+        val repeat: Int = 0,
+        val volume: Float = 1f,
+        /** Keep the queue topped up with radio when it runs low. */
+        val endless: Boolean = false,
+        /** SystemClock.elapsedRealtime() when [positionMs] was sampled – lets the UI interpolate between ticks. */
+        val sampledAt: Long = 0L,
     ) {
         val progress: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
         val active: Boolean get() = track != null
@@ -63,7 +76,15 @@ object CRIPlayerManager {
     private val pending = ArrayDeque<(MediaController) -> Unit>()
 
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = sync(player)
+        override fun onEvents(player: Player, events: Player.Events) {
+            sync(
+                player,
+                queueChanged = events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_REPEAT_MODE_CHANGED,
+                ),
+            )
+            if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) refillIfNeeded()
+        }
         override fun onPlayerError(error: PlaybackException) {
             val msg = CRI.lastError.value
                 ?: error.cause?.let { CRIFallback(CRIHealth()).userMessage(it) }
@@ -85,7 +106,7 @@ object CRIPlayerManager {
             val c = runCatching { f.get() }.getOrNull() ?: run { future = null; return@addListener }
             controller = c
             c.addListener(listener)
-            sync(c)
+            sync(c, queueChanged = true)
             startTicker()
             while (pending.isNotEmpty()) pending.removeFirst().invoke(c)
         }, MoreExecutors.directExecutor())
@@ -154,11 +175,107 @@ object CRIPlayerManager {
         if (d > 0) c.seekTo((d * fraction.coerceIn(0f, 1f)).toLong())
     }
 
+    // ------------------------------------------------------------------ queue / modes (Now Playing)
+
+    /** Jump to a queue position and start playing. */
+    fun playIndex(index: Int) = withController { c ->
+        if (index !in 0 until c.mediaItemCount) return@withController
+        _state.value = _state.value.copy(error = null, canRetry = false, buffering = true)
+        c.seekTo(index, 0L)
+        if (c.playbackState == Player.STATE_IDLE || c.playerError != null) c.prepare()
+        c.play()
+    }
+
+    fun moveItem(from: Int, to: Int) = withController { c ->
+        if (from == to || from !in 0 until c.mediaItemCount || to !in 0 until c.mediaItemCount) return@withController
+        c.moveMediaItem(from, to)
+    }
+
+    fun removeAt(index: Int) = withController { c ->
+        if (index in 0 until c.mediaItemCount && index != c.currentMediaItemIndex) c.removeMediaItem(index)
+    }
+
+    /** Toggle shuffle. Turning it on reshuffles the *upcoming* part of the queue (what you see is what plays). */
+    fun toggleShuffle() = withController { c ->
+        val on = !_state.value.shuffle
+        _state.value = _state.value.copy(shuffle = on)
+        if (on) {
+            val start = c.currentMediaItemIndex + 1
+            val count = c.mediaItemCount - start
+            if (count > 1) {
+                val rest = List(count) { c.getMediaItemAt(start + it) }.shuffled()
+                c.removeMediaItems(start, c.mediaItemCount)
+                c.addMediaItems(rest)
+            }
+        }
+    }
+
+    /** Off → all → one → off. */
+    fun cycleRepeat() = withController { c ->
+        val next = (_state.value.repeat + 1) % 3
+        c.repeatMode = when (next) {
+            1 -> Player.REPEAT_MODE_ALL
+            2 -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        _state.value = _state.value.copy(repeat = next)
+    }
+
+    fun setVolume(volume: Float) = withController { c ->
+        val v = volume.coerceIn(0f, 1f)
+        c.volume = v
+        _state.value = _state.value.copy(volume = v)
+    }
+
+    fun toggleEndless() {
+        _state.value = _state.value.copy(endless = !_state.value.endless)
+        if (_state.value.endless) refillIfNeeded()
+    }
+
+    /** Append radio for the current song (used by the queue "+" pill). */
+    fun addSimilar(onDone: (Int) -> Unit = {}) {
+        val id = _state.value.track?.id ?: return
+        scope.launch {
+            val have = _state.value.queue.map { it.id }.toSet()
+            val more = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.radio(id) } }
+                .getOrDefault(emptyList()).filter { it.id !in have }
+            enqueue(more)
+            onDone(more.size)
+        }
+    }
+
+    @Volatile private var refilling = false
+
+    private fun refillIfNeeded() {
+        val s = _state.value
+        if (!s.endless || refilling || s.queue.isEmpty()) return
+        if (s.queue.size - s.index > 4) return
+        refilling = true
+        val seed = s.queue.last().id
+        scope.launch {
+            try {
+                val have = s.queue.map { it.id }.toSet()
+                val more = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.radio(seed) } }
+                    .getOrDefault(emptyList()).filter { it.id !in have }.take(20)
+                if (more.isNotEmpty()) enqueue(more)
+            } finally {
+                refilling = false
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ state
 
-    private fun sync(p: Player) {
+    private fun sync(p: Player, queueChanged: Boolean = false) {
         val item = p.currentMediaItem
+        val prev = _state.value
+        val queue = if (queueChanged || prev.queue.size != p.mediaItemCount) List(p.mediaItemCount) { p.getMediaItemAt(it).toTrack() } else prev.queue
         _state.value = _state.value.copy(
+            queue = queue,
+            index = p.currentMediaItemIndex,
+            repeat = when (p.repeatMode) { Player.REPEAT_MODE_ALL -> 1; Player.REPEAT_MODE_ONE -> 2; else -> 0 },
+            volume = p.volume,
+            sampledAt = android.os.SystemClock.elapsedRealtime(),
             track = item?.toTrack() ?: _state.value.track.takeIf { p.mediaItemCount > 0 },
             playing = p.isPlaying,
             buffering = p.playbackState == Player.STATE_BUFFERING,
@@ -181,6 +298,7 @@ object CRIPlayerManager {
                         _state.value = _state.value.copy(
                             positionMs = c.currentPosition.coerceAtLeast(0),
                             durationMs = c.duration.takeIf { it > 0 } ?: _state.value.durationMs,
+                            sampledAt = android.os.SystemClock.elapsedRealtime(),
                         )
                     }
                 }

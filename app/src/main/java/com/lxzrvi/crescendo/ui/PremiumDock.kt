@@ -105,6 +105,7 @@ import com.lxzrvi.crescendo.auth.YouTubeConnectActivity
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
+import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
 import com.lxzrvi.crescendo.ui.music.Artwork
 import com.lxzrvi.crescendo.ui.music.ConnectYouTubeCard
 import com.lxzrvi.crescendo.ui.music.MediaRow
@@ -969,6 +970,11 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                 /* Hairline on the top edge, cropped by the pill's corners */
                 drawRect(p.fg.copy(alpha = 0.7f), size = Size(size.width * progress, 0.75.dp.toPx()))
             }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = track != null,
+            ) { NowPlayingSheet.open = true }
             .padding(start = 5.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

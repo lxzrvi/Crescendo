@@ -96,4 +96,10 @@ interface MusicSource {
     suspend fun albumTracks(browseId: String): List<Track>
     suspend fun radio(videoId: String): List<Track>
     suspend fun resolveStream(videoId: String): ResolvedStream
+    /** Lyrics for a song (timed when YouTube has them). Null when none exist. */
+    suspend fun lyrics(videoId: String): Lyrics?
 }
+
+data class LyricLine(val text: String, val startMs: Long? = null, val endMs: Long? = null)
+
+data class Lyrics(val lines: List<LyricLine>, val synced: Boolean)

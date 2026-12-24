@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.lxzrvi.crescendo.data.YouTubeMusic
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
+import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingHost
 import com.lxzrvi.crescendo.ui.PremiumDockApp
 import com.lxzrvi.crescendo.ui.intro.CrescendoIntro
 import com.lxzrvi.crescendo.ui.onboarding.CrescendoOnboardingApp
@@ -85,7 +87,10 @@ class MainActivity : ComponentActivity() {
                             },
                         )
 
-                        Stage.App -> PremiumDockApp()
+                        Stage.App -> Box(Modifier.fillMaxSize()) {
+                            PremiumDockApp()
+                            NowPlayingHost()
+                        }
                     }
                 }
             }
