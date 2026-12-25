@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -7,7 +8,6 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.provider.Settings
-import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -268,21 +268,34 @@ fun NowPlaying(onClose: () -> Unit) {
         scope.launch { slide.snapTo(1f); slide.animateTo(0f, tween(380)) }
     }
 
-    /* predictive back: a sheet peeks closed first; otherwise the player shrinks under the finger */
-    val back = remember { Animatable(0f) }
-    var backFromLeft by remember { mutableStateOf(true) }
+    /* predictive back: a sheet peeks closed first; otherwise the player sinks back towards the pill */
+    var backing by remember { mutableStateOf(false) }
+    var touching by remember { mutableStateOf(false) }
     PredictiveBackHandler(NowPlayingSheet.target) { events ->
+        val from = mode
+        backing = true
         try {
             events.collect { e ->
-                backFromLeft = e.swipeEdge == BackEventCompat.EDGE_LEFT
-                if (mode == Sheet.None) back.snapTo(e.progress) else p.snapTo(1f - .35f * e.progress)
+                if (from == Sheet.None) NowPlayingSheet.drag(1f - .22f * e.progress) else p.snapTo(1f - .35f * e.progress)
             }
-            if (mode != Sheet.None) open(Sheet.None) else {
-                onClose()
-                scope.launch { back.animateTo(0f, tween(320)) }
-            }
+            if (from != Sheet.None) open(Sheet.None) else onClose()
         } catch (e: CancellationException) {
-            if (mode == Sheet.None) scope.launch { back.animateTo(0f, spec) } else open(mode)
+            if (from == Sheet.None) scope.launch { NowPlayingSheet.expand() } else open(from)
+        } finally {
+            backing = false
+        }
+    }
+
+    /* whatever interrupts a gesture or an animation, the player never stays half open */
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            val v = NowPlayingSheet.progress.value
+            !NowPlayingSheet.progress.isRunning && !touching && !backing && !NowPlayingSheet.armed && v > .001f && v < .999f
+        }.collectLatest { stuck ->
+            if (stuck) {
+                delay(160)
+                scope.launch { if (NowPlayingSheet.target) NowPlayingSheet.expand() else NowPlayingSheet.collapse() }
+            }
         }
     }
 
@@ -291,14 +304,9 @@ fun NowPlaying(onClose: () -> Unit) {
             .graphicsLayer {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
                 val (rect, round) = container(e, size)
-                val b = back.value
-                val radius = max(round, 32.dp.toPx() * (b * 3f).coerceAtMost(1f) * e)
-                shape = RectShape(rect, radius)
-                clip = e < 1f || b > 0f
+                shape = RectShape(rect, round)
+                clip = e < 1f
                 alpha = if (e <= 0f) 0f else 1f
-                scaleX = 1f - .09f * b
-                scaleY = scaleX
-                translationX = (if (backFromLeft) 1 else -1) * b * 14.dp.toPx()
             }
             .drawWithContent {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
@@ -319,6 +327,18 @@ fun NowPlaying(onClose: () -> Unit) {
             }
             /* nothing reaches the pages underneath */
             .pointerInput(Unit) {}
+            /* only watches whether a finger is down; consumes nothing */
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    touching = true
+                    try {
+                        do { val event = awaitPointerEvent(PointerEventPass.Initial) } while (event.changes.any { it.pressed })
+                    } finally {
+                        touching = false
+                    }
+                }
+            }
     ) {
         val d = LocalDensity.current
         fun Dp.f() = with(d) { toPx() }
@@ -406,9 +426,16 @@ fun NowPlaying(onClose: () -> Unit) {
                             } else dragX.animateTo(0f, spec)
                         }
                     }
+                    fun cancel() {
+                        if (axis == 1) scope.launch { dragX.animateTo(0f, spec) }
+                        if (axis == 2) {
+                            open(mode)
+                            if (mode == Sheet.None) scope.launch { NowPlayingSheet.expand() }
+                        }
+                    }
                     detectDragGestures(
                         onDragStart = { start = root(it); dx = 0f; dy = 0f; axis = 0; tracker.resetTracking() },
-                        onDragEnd = { end() }, onDragCancel = { end() }
+                        onDragEnd = { end() }, onDragCancel = { cancel() }
                     ) { change, amount ->
                         change.consume()
                         // the first call carries the movement past touch slop – start from before it, or every swipe reads as vertical
@@ -498,7 +525,7 @@ fun NowPlaying(onClose: () -> Unit) {
         Text(
             track.title,
             fontSize = lerp(13f, lerp(20f, 16f, q), e).sp, lineHeight = lerp(24f, titleLine, e).sp,
-            fontWeight = if (e < .5f) FontWeight.SemiBold else FontWeight.Bold,
+            fontWeight = if (e < .5f) FontWeight.SemiBold else FontWeight.ExtraBold,
             color = lerpColor(NowPlayingSheet.titleColor, Color.White, (e / .4f).coerceAtMost(1f)), maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = at(fly(miniTitle.left, textX), fly(miniTitle.top, textY), fly(miniTitle.width, textW), fly(miniTitle.height, titleLine.dp.f()))
                 .playerGestures(false)
@@ -517,6 +544,28 @@ fun NowPlaying(onClose: () -> Unit) {
                 fly(miniArtist.width, textW), fly(miniArtist.height, lerp(22f, 18f, q).dp.f())
             ).playerGestures(false)
         )
+        /* with the queue or lyrics open, the whole header (cover, name) pulls down to close */
+        if (mode != Sheet.None) Box(
+            at(0f, 0f, cw, status + 92.dp.f())
+                .pointerInput(Unit) { detectTapGestures { open(Sheet.None) } }
+                .pointerInput(Unit) {
+                    var dy = 0f
+                    val tracker = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = { dy = 0f; tracker.resetTracking() },
+                        onDragEnd = {
+                            open(if (dy > 56.dp.toPx() || tracker.calculateVelocity().y > 700f) Sheet.None else mode)
+                        },
+                        onDragCancel = { open(mode) },
+                    ) { change, amount ->
+                        change.consume()
+                        dy += amount
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        scope.launch { p.snapTo(1f - (dy / 320.dp.toPx()).coerceIn(0f, 1f)) }
+                    }
+                }
+        )
+
         val dotsX = w - 56.dp.f()
         val dotsY = lerp(titleY + 6.dp.f(), status + 26.dp.f(), v)
         val fav = Favorites.has(track.id)
@@ -740,66 +789,99 @@ private fun soften(src: Bitmap): ImageBitmap {
 }
 
 /*
- * Backdrop = soft round patches of the cover's own colours. The band where the cover ends gets the
- * colours of its bottom edge in their left→right places, so the picture seems to run into it; the rest
- * is scattered with colours from elsewhere in the cover. Darkened only as much as white text needs.
+ * Backdrop after the CRI gradient engine: a 6x6 grid of the cover's colours, blurred into a soft mesh,
+ * four wide glows taken from its corners and a gentle scrim. Baked into one bitmap per song.
  */
+private const val MESH_SAMPLE = 128
+private const val MESH_GRID = 6
+private const val MESH_VIBRANCE = 1.12f
+private const val MESH_FLOOR = .045f
+private const val MESH_TEX = 32
+private const val MESH_BLUR_PASSES = 3
+
 private fun ambient(src: Bitmap): ImageBitmap {
-    val n = 6
-    val grid = Bitmap.createScaledBitmap(shrink(src, n), n, n, true)
-    fun at(x: Int, y: Int) = grid.getPixel(x, y)
-    val edge = listOf(at(0, n - 1), at(2, n - 1), at(3, n - 1), at(5, n - 1))
-    val others = listOf(at(1, 3), at(4, 4), at(2, 2), at(5, 2), at(0, 3), at(3, 1), at(1, 1))
-    val brightest = (edge + others).maxOf { android.graphics.Color.luminance(it) }
-    val dim = if (brightest > .22f) (.22f / brightest).coerceAtLeast(.42f) else 1f
-    fun shade(c: Int, alpha: Int) = android.graphics.Color.argb(
-        alpha,
-        (android.graphics.Color.red(c) * dim).toInt(),
-        (android.graphics.Color.green(c) * dim).toInt(),
-        (android.graphics.Color.blue(c) * dim).toInt(),
-    )
+    val sample = Bitmap.createScaledBitmap(shrink(src, MESH_SAMPLE), MESH_SAMPLE, MESH_SAMPLE, true)
+    val pixels = IntArray(MESH_SAMPLE * MESH_SAMPLE)
+    sample.getPixels(pixels, 0, MESH_SAMPLE, 0, 0, MESH_SAMPLE, MESH_SAMPLE)
+
+    val grid = IntArray(MESH_GRID * MESH_GRID) { i ->
+        val gx = i % MESH_GRID
+        val gy = i / MESH_GRID
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        var n = 0
+        for (y in gy * MESH_SAMPLE / MESH_GRID until (gy + 1) * MESH_SAMPLE / MESH_GRID) {
+            for (x in gx * MESH_SAMPLE / MESH_GRID until (gx + 1) * MESH_SAMPLE / MESH_GRID) {
+                val c = pixels[y * MESH_SAMPLE + x]
+                r += android.graphics.Color.red(c)
+                g += android.graphics.Color.green(c)
+                b += android.graphics.Color.blue(c)
+                n++
+            }
+        }
+        val red = r / (255f * n)
+        val green = g / (255f * n)
+        val blue = b / (255f * n)
+        val average = (red + green + blue) / 3f
+        fun vivid(c: Float) = ((average + (c - average) * MESH_VIBRANCE).coerceIn(MESH_FLOOR, 1f) * 255).roundToInt()
+        android.graphics.Color.rgb(vivid(red), vivid(green), vivid(blue))
+    }
+
+    /* grid -> 32px texture, then three box blurs */
+    val cells = Bitmap.createBitmap(grid, MESH_GRID, MESH_GRID, Bitmap.Config.ARGB_8888)
+    var tex = IntArray(MESH_TEX * MESH_TEX)
+    Bitmap.createScaledBitmap(cells, MESH_TEX, MESH_TEX, true).getPixels(tex, 0, MESH_TEX, 0, 0, MESH_TEX, MESH_TEX)
+    fun blur(from: IntArray, horizontal: Boolean): IntArray = IntArray(from.size) { i ->
+        val x = i % MESH_TEX
+        val y = i / MESH_TEX
+        var r = 0
+        var g = 0
+        var b = 0
+        for (o in -2..2) {
+            val c = if (horizontal) from[y * MESH_TEX + (x + o).coerceIn(0, MESH_TEX - 1)]
+            else from[(y + o).coerceIn(0, MESH_TEX - 1) * MESH_TEX + x]
+            r += android.graphics.Color.red(c)
+            g += android.graphics.Color.green(c)
+            b += android.graphics.Color.blue(c)
+        }
+        android.graphics.Color.rgb(r / 5, g / 5, b / 5)
+    }
+    repeat(MESH_BLUR_PASSES) { tex = blur(blur(tex, true), false) }
+    val mesh = Bitmap.createBitmap(tex, MESH_TEX, MESH_TEX, Bitmap.Config.ARGB_8888)
 
     val w = 180
-    val h = 360
+    val h = 390
     val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(out)
-    canvas.drawColor(
-        shade(
-            android.graphics.Color.rgb(
-                edge.sumOf { android.graphics.Color.red(it) } / edge.size,
-                edge.sumOf { android.graphics.Color.green(it) } / edge.size,
-                edge.sumOf { android.graphics.Color.blue(it) } / edge.size,
-            ), 255,
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+    /* centre crop of the square mesh */
+    canvas.drawBitmap(mesh, null, android.graphics.RectF((w - h) / 2f, 0f, (w + h) / 2f, h.toFloat()), paint)
+
+    /* glows: the whole group at 14%, each fading from 45% of its colour */
+    val last = MESH_GRID - 1
+    val corners = listOf(grid[0], grid[last], grid[last * MESH_GRID], grid[grid.size - 1])
+    val places = listOf(.25f to .44f, .75f to .48f, .34f to .72f, .70f to .74f)
+    corners.zip(places).forEach { (c, at) ->
+        fun a(alpha: Float) = android.graphics.Color.argb(
+            (alpha * 255).roundToInt(), android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c)
         )
-    )
-    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    fun patch(c: Int, x: Float, y: Float, r: Float, alpha: Int) {
         paint.shader = android.graphics.RadialGradient(
-            x * w, y * h, r * w,
-            intArrayOf(shade(c, alpha), shade(c, alpha * 3 / 5), shade(c, 0)),
-            floatArrayOf(0f, .5f, 1f), android.graphics.Shader.TileMode.CLAMP,
+            at.first * w, at.second * h, h * .47f, a(.45f * .14f), a(0f), android.graphics.Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(x * w, y * h, r * w, paint)
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
     }
-    // lower patches first, the edge band last so it stays truest where the cover ends
-    patch(others[0], .1f, .73f, .7f, 235)
-    patch(others[1], .92f, .7f, .62f, 230)
-    patch(others[2], .55f, .86f, .72f, 225)
-    patch(others[3], .08f, .97f, .6f, 215)
-    patch(others[4], .97f, .93f, .66f, 215)
-    patch(others[5], .72f, .2f, .8f, 200)
-    patch(others[6], .2f, .1f, .7f, 200)
-    patch(edge[0], .06f, .53f, .52f, 255)
-    patch(edge[1], .4f, .6f, .42f, 240)
-    patch(edge[2], .66f, .5f, .44f, 245)
-    patch(edge[3], .98f, .58f, .5f, 255)
     paint.shader = android.graphics.LinearGradient(
-        0f, h * .6f, 0f, h.toFloat(),
-        android.graphics.Color.TRANSPARENT, android.graphics.Color.argb(125, 0, 0, 0),
-        android.graphics.Shader.TileMode.CLAMP,
+        0f, 0f, 0f, h.toFloat(),
+        intArrayOf(0x24080A0F, 0x00080A0F, 0x47080A0F, 0x85080A0F.toInt()),
+        floatArrayOf(0f, .42f, .66f, 1f), android.graphics.Shader.TileMode.CLAMP,
     )
     canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-    return Bitmap.createScaledBitmap(out, 360, 720, true).asImageBitmap()
+
+    /* very pale covers only: keep the white text readable */
+    val light = grid.map { android.graphics.Color.luminance(it) }.average().toFloat()
+    if (light > .35f) canvas.drawColor(android.graphics.Color.argb(((1f - .35f / light) * 255).roundToInt(), 0, 0, 0))
+    return out.asImageBitmap()
 }
 
 /**
@@ -1248,7 +1330,7 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
             }
         }
         slot(282f, 24f) { Bar({ model.time / model.dur }, model::seek) }
-        slot(261f, 16f) { Times(model) }
+        slot(268f, 16f) { Times(model) }
         slot(192f, 72f, x = -100f, width = 72.dp) { Skip(true) { skip(-1) } }
         slot(192f, 76f, width = 76.dp) { PlayPause(model.playing, model.buffering) { model.toggle() } }
         slot(192f, 72f, x = 100f, width = 72.dp) { Skip(false) { skip(1) } }
@@ -1295,7 +1377,7 @@ fun Times(model: NowPlayingModel) {
     }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
         Text(fmt(model.time), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f))
-        Text(fmt(model.dur), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f))
+        Text("-" + fmt(model.dur - model.time), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f))
     }
 }
 

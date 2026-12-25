@@ -5,6 +5,7 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import androidx.compose.foundation.border
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -125,6 +126,7 @@ import com.lxzrvi.crescendo.ui.music.ShelfHeader
 import com.lxzrvi.crescendo.ui.music.ShelfRow
 import com.lxzrvi.crescendo.ui.music.StatusRow
 import com.lxzrvi.crescendo.ui.music.TrackRow
+import com.lxzrvi.crescendo.ui.detail.CoverSheet
 import com.lxzrvi.crescendo.ui.detail.DetailHost
 import com.lxzrvi.crescendo.data.Saved
 import com.lxzrvi.crescendo.data.Shelf
@@ -304,6 +306,8 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(start = 12.dp, end = 12.dp, bottom = 18.dp)
         )
+
+        CoverSheet()
 
         /* with the player fully open, a touch must never reach the pages or the dock behind it */
         val covered by remember { derivedStateOf { NowPlayingSheet.target && NowPlayingSheet.progress.value > .99f } }
@@ -726,6 +730,7 @@ private fun Modifier.glass(haze: HazeState): Modifier {
         .shadow(12.dp, CircleShape, clip = false, ambientColor = shadow, spotColor = shadow)
         .clip(CircleShape)
         .hazeEffect(haze, style)
+        .border(1.dp, p.fg.copy(alpha = .16f), CircleShape) // the same hairline Now Playing opens with
         .pointerInput(Unit) {} // touches must not fall through to the list underneath
 }
 
@@ -816,13 +821,17 @@ private fun NavPill(
     val stretch = remember { Animatable(1f) }
     var origin by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
+    var following by remember { mutableStateOf(false) } // icons track the selector until it has landed
 
     val current by rememberUpdatedState(selected)
     val isFolded by rememberUpdatedState(folded)
     val tabCallback by rememberUpdatedState(onTab)
     val foldedCallback by rememberUpdatedState(onFoldedClick)
 
-    LaunchedEffect(selected) { position.animateTo(selected.toFloat(), snappy()) }
+    LaunchedEffect(selected) {
+        position.animateTo(selected.toFloat(), snappy())
+        following = false
+    }
 
     /* A very light stretch when the selector reaches either corner */
     fun nudge(index: Int) = scope.launch {
@@ -855,31 +864,31 @@ private fun NavPill(
                     if (!dragging) return
                     dragging = false
                     val index = target.roundToInt()
-                    scope.launch { stretch.animateTo(1f, snappy()) }
-                    scope.launch { position.animateTo(index.toFloat(), snappy()) }
+                    scope.launch {
+                        position.animateTo(index.toFloat(), snappy())
+                        following = false
+                    }
                     tabCallback(index)
+                }
+                /* the selector sits under the finger, whichever tab the drag started on */
+                fun follow(x: Float) {
+                    target = ((x - padPx) / tabPx - .5f).coerceIn(0f, 2f)
+                    scope.launch { position.animateTo(target, spring(dampingRatio = 1f, stiffness = 1400f)) }
                 }
                 detectHorizontalDragGestures(
                     onDragStart = {
                         if (!isFolded) {
                             dragging = true
-                            target = position.value
+                            following = true
+                            follow(it.x)
                         }
                     },
                     onDragEnd = { release() },
                     onDragCancel = { release() }
-                ) { change, amount ->
+                ) { change, _ ->
                     if (!dragging) return@detectHorizontalDragGestures
                     change.consume()
-                    val raw = target + amount / tabPx
-                    target = raw.coerceIn(0f, 2f)
-                    scope.launch { position.snapTo(target) }
-                    if (raw <= 0f || raw >= 2f) {
-                        origin = if (raw <= 0f) 1f else 0f
-                        scope.launch { stretch.animateTo(1.014f, snappy()) }
-                    } else {
-                        scope.launch { stretch.animateTo(1f, snappy()) }
-                    }
+                    follow(change.position.x)
                 }
             }
     ) {
@@ -907,7 +916,7 @@ private fun NavPill(
 
             /* While dragging, icons follow the finger; on tap only the two tabs involved change */
             val ratio = {
-                if (dragging) (1f - abs(position.value - i)).coerceIn(0f, 1f) else chosen
+                if (following) (1f - abs(position.value - i)).coerceIn(0f, 1f) else chosen
             }
 
             Box(

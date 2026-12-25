@@ -1,5 +1,11 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -65,7 +71,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -124,6 +129,25 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         if (uri != null) toaster.say(if (CustomCovers.set(context, card.id, uri)) "Photo & theme updated" else "Couldn't use that picture")
     }
 
+    val haptic = LocalHapticFeedback.current
+    fun openMenu() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val songs = detail?.songs.orEmpty()
+        val name = detail?.name ?: card.title
+        CoverMenu.show(
+            CoverRequest(
+                card.id, name, detail?.audience ?: "Artist", photo, tint,
+                coverActions(
+                    context, card, name, "https://music.youtube.com/channel/${card.id}", songs, photo,
+                    hasCustom = CustomCovers.get(card.id) != null,
+                    change = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    say = toaster::say,
+                ),
+            )
+        )
+    }
+    DisposableEffect(card.id) { onDispose { CoverMenu.dismiss(card.id) } }
+
     var tab by remember { mutableIntStateOf(0) }
     var direction by remember { mutableIntStateOf(36) }
     var generation by remember { mutableIntStateOf(0) }
@@ -161,11 +185,9 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 190.dp)) {
             item(key = "hero") {
                 Box(Modifier.fillMaxWidth().height(status + 440.dp)) {
-                    Backdrop(photo, tint, Modifier.fillMaxSize().onGloballyPositioned { report(it.boundsInRoot(), large(photo)) })
+                    Backdrop(photo, tint, Modifier.fillMaxSize().onGloballyPositioned { report(it.fullBounds(), large(photo)) })
                     Box(
-                        Modifier.fillMaxSize().clickable(null, null) {
-                            pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }
+                        Modifier.fillMaxSize().combinedClickable(null, null, onLongClick = ::openMenu) {}
                     )
                     Row(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp), Arrangement.SpaceBetween) {
                         GlassButton(BACK) { close() }

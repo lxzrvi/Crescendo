@@ -1,5 +1,11 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -51,7 +57,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -95,7 +100,7 @@ internal fun CollectionScreen(
     }
 
     val isList = card is MediaCard.Playlist
-    val custom = if (isList) CustomCovers.get(card.id) else null
+    val custom = CustomCovers.get(card.id)
     val cover: Any? = custom ?: detail?.thumbnail ?: card.thumbnail
     val tint = rememberTint(cover)
     val now = rememberNow()
@@ -118,6 +123,25 @@ internal fun CollectionScreen(
         if (uri != null) toaster.say(if (CustomCovers.set(context, card.id, uri)) "Cover updated" else "Couldn't use that picture")
     }
     BackHandler(searching) { searching = false; query = "" }
+    val haptic = LocalHapticFeedback.current
+    fun openMenu() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val name = detail?.title ?: card.title
+        val url = if (isList) "https://music.youtube.com/playlist?list=${card.id.removePrefix("VL")}"
+        else "https://music.youtube.com/browse/${card.id}"
+        CoverMenu.show(
+            CoverRequest(
+                card.id, name, detail?.meta?.ifBlank { null } ?: card.subtitle, cover, tint,
+                coverActions(
+                    context, card, name, url, all, cover,
+                    hasCustom = custom != null,
+                    change = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    say = toaster::say,
+                ),
+            )
+        )
+    }
+    DisposableEffect(card.id) { onDispose { CoverMenu.dismiss(card.id) } }
 
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(
@@ -131,12 +155,10 @@ internal fun CollectionScreen(
                     Picture(
                         cover,
                         Modifier.padding(top = 6.dp).size(184.dp)
-                            .onGloballyPositioned { report(it.boundsInRoot(), large(cover)) }
+                            .onGloballyPositioned { report(it.fullBounds(), large(cover)) }
                             .graphicsLayer { alpha = if (hideCover()) 0f else 1f }
                             .clip(RoundedCornerShape(22.dp))
-                            .clickable(enabled = isList) {
-                                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
+                            .combinedClickable(null, null, onLongClick = ::openMenu) {},
                     )
                     Text(
                         detail?.title ?: card.title, color = Color.White, fontSize = 24.sp, lineHeight = 29.sp,

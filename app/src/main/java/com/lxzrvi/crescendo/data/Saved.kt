@@ -85,6 +85,12 @@ object CustomCovers {
         }.file
     }
 
+    /** Go back to the original picture. */
+    fun remove(id: String) {
+        dir?.listFiles { f -> f.name.startsWith(name(id) + ".") }?.forEach { it.delete() }
+        version++
+    }
+
     /** Copy the picked image into the app; a new file name each time so image caches notice. */
     fun set(context: Context, id: String, source: Uri): Boolean {
         val folder = dir ?: return false
