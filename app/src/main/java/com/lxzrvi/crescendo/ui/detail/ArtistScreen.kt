@@ -2,6 +2,8 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.HazeState
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.DisposableEffect
@@ -168,7 +170,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         derivedStateOf {
             val info = state.layoutInfo
             val item = info.visibleItemsInfo.firstOrNull { it.key == "tabs" }
-            if (item != null) item.offset <= stickAt else state.firstVisibleItemIndex > 2
+            if (item != null) item.offset <= stickAt else state.firstVisibleItemIndex > 1
         }
     }
 
@@ -178,20 +180,23 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         tab = index
         changedAt = System.currentTimeMillis()
         generation++
-        if (stuck) scope.launch { state.scrollToItem(2, -stickAt) }
+        if (stuck) scope.launch { state.scrollToItem(1, -stickAt) }
     }
 
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to tint.deep, .5f to tint.deep, 1f to PageEnd))) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 190.dp)) {
             item(key = "hero") {
+                val heroHaze = remember { HazeState() }
+                Box(Modifier.fillMaxWidth()) {
+                    Backdrop(photo, tint, Modifier.matchParentSize().hazeSource(heroHaze).onGloballyPositioned { report(it.fullBounds(), large(photo)) })
+                    Column(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(status + 440.dp)) {
-                    Backdrop(photo, tint, Modifier.fillMaxSize().onGloballyPositioned { report(it.fullBounds(), large(photo)) })
                     Box(
                         Modifier.fillMaxSize().combinedClickable(null, null, onLongClick = ::openMenu) {}
                     )
                     Row(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp), Arrangement.SpaceBetween) {
-                        GlassButton(BACK) { close() }
-                        GlassButton(SHARE) { share(context, detail?.name ?: card.title, "https://music.youtube.com/channel/${card.id}") }
+                        GlassButton(BACK, haze = heroHaze) { close() }
+                        GlassButton(SHARE, haze = heroHaze) { share(context, detail?.name ?: card.title, "https://music.youtube.com/channel/${card.id}") }
                     }
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
@@ -216,27 +221,28 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                                 },
                                 onPlay = { playOrPause(playable, now) },
                                 onAdd = { toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library") },
+                                haze = heroHaze,
                             )
                         }
                     }
                 }
-            }
-            item(key = "recent") {
                 detail?.latest?.let { latest ->
                     val spot = remember { CoverSpot() }
                     Row(
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
-                            .bounce(RoundedCornerShape(22.dp), .97f) { spot.remember(15f); vm.open(latest) }
-                            .background(Color.White.copy(.06f)).border(1.dp, Color.White.copy(.10f), RoundedCornerShape(22.dp))
-                            .padding(horizontal = 14.dp, vertical = 16.dp),
+                            .bounce(RoundedCornerShape(24.dp), .97f) { spot.remember(18f); vm.open(latest) }
+                            .frost(heroHaze, RoundedCornerShape(24.dp), Color.White.copy(.08f))
+                            .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Picture(latest.thumbnail, spot.track().size(70.dp).clip(RoundedCornerShape(15.dp)))
-                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                            Text("RECENT", color = tint.dominant, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                            Text(latest.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(latest.subtitle, color = Color.White.copy(.55f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Picture(latest.thumbnail, spot.track().size(98.dp).clip(RoundedCornerShape(18.dp)))
+                        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                            Text("RECENT", color = androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .4f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Text(latest.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(latest.subtitle, color = Color.White.copy(.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                }
                     }
                 }
             }
@@ -342,7 +348,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                         Text(
                             "READ MORE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
                             modifier = Modifier.padding(top = 14.dp).bounce(CircleShape) { bioOpen = true }
-                                .background(Color.White.copy(.12f)).padding(horizontal = 18.dp, vertical = 10.dp),
+                                .background(Color.White.copy(.12f)).padding(horizontal = 22.dp, vertical = 13.dp),
                         )
                     }
                 }
@@ -369,30 +375,19 @@ private fun Square(url: String?, modifier: Modifier) {
     }
 }
 
-/** Sharp photo, a blurred copy taking over towards the bottom, then the fade into the page colour. */
+/** The photo, sharp as far as the recent card, then fading into the page colour. */
 @Composable
 private fun Backdrop(photo: Any?, tint: Tint, modifier: Modifier) {
-    fun Modifier.mask(vararg stops: Pair<Float, Color>) = this
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            drawRect(Brush.verticalGradient(*stops), blendMode = BlendMode.DstIn)
-        }
     val at = BiasAlignment(0f, -.56f)
     Box(modifier) {
-        Box(Modifier.fillMaxSize().mask(0f to Color.Black, .55f to Color.Black.copy(.9f), 1f to Color.Transparent)) {
-            Image(painterResource(R.drawable.cover_default_dark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (photo != null) AsyncImage(large(photo), null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
-        }
-        if (photo != null) AsyncImage(
-            large(photo), null,
-            Modifier.fillMaxSize().mask(0f to Color.Transparent, .55f to Color.Black.copy(.72f), 1f to Color.Transparent)
-                .graphicsLayer { scaleX = 1.12f; scaleY = 1.12f }.blur(26.dp, BlurredEdgeTreatment.Rectangle),
-            alignment = at, contentScale = ContentScale.Crop,
-        )
+        Image(painterResource(R.drawable.cover_default_dark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (photo != null) AsyncImage(large(photo), null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to tint.deep.copy(.14f), .68f to tint.deep.copy(.55f), 1f to tint.deep)
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(.18f), .18f to Color.Transparent, .5f to Color.Transparent,
+                    .68f to tint.deep.copy(.45f), .86f to tint.deep.copy(.82f), 1f to tint.deep,
+                )
             )
         )
     }

@@ -5,6 +5,16 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import androidx.compose.foundation.lazy.LazyRow
+import kotlin.math.exp
+import androidx.compose.runtime.withFrameNanos
+import com.lxzrvi.crescendo.ui.music.quickPicks
+import com.lxzrvi.crescendo.ui.music.topPicks
+import com.lxzrvi.crescendo.ui.music.QuickPicks
+import com.lxzrvi.crescendo.ui.music.TopPicks
+import com.lxzrvi.crescendo.data.RecentSearches
+import com.lxzrvi.crescendo.ui.theme.FontSettings
+import com.lxzrvi.crescendo.ui.theme.AppFont
 import androidx.compose.foundation.border
 import android.content.Context
 import android.content.Intent
@@ -208,7 +218,7 @@ fun PremiumDockApp() {
 @Composable
 private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     val p = LocalPalette.current
-    val haze = remember { HazeState() }
+    val haze = NowPlayingSheet.haze
     val vm: MusicViewModel = viewModel()
     val context = LocalContext.current
     val toast by vm.toast.collectAsStateWithLifecycle()
@@ -225,12 +235,12 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     var compact by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
 
+    val searchList = rememberLazyListState()
     val lists = listOf(rememberLazyListState(), rememberLazyListState(), rememberLazyListState())
 
     fun closeSearch() {
         searching = false
-        query = ""
-        vm.onQuery("")
+        RecentSearches.add(query)   // the text and the results stay for next time
     }
     BackHandler(enabled = searching) { closeSearch() }
 
@@ -283,7 +293,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 enter = slideInHorizontally(snappy()) { it / 12 } + fadeIn(tween(200)),
                 exit = slideOutHorizontally(snappy()) { it / 12 } + fadeOut(tween(140))
             ) {
-                SearchPage(query, vm)
+                SearchPage(query, vm, searchList) { picked -> query = picked; vm.onQuery(picked) }
             }
 
             /* artist / album / playlist pages sit over the tabs, under the dock */
@@ -409,7 +419,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(vm: MusicVi
         val home by vm.home.collectAsStateWithLifecycle()
         val colors = LocalPalette.current.music()
         Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            home.shelves.forEachIndexed { i, shelf ->
+            val library by vm.library.collectAsStateWithLifecycle()
+            val top = remember(home.shelves) { topPicks(home.shelves) }
+            val quick = remember(home.shelves, library.history, library.liked) {
+                quickPicks(home.shelves, library.history + library.liked)
+            }
+            if (top.isNotEmpty()) TopPicks(top, colors) { vm.open(it) }
+            if (quick.isNotEmpty()) QuickPicks(quick, colors) { vm.playSong(it, quick) }
+            home.shelves.filterNot { it.title.equals("Quick picks", ignoreCase = true) }.forEachIndexed { i, shelf ->
                 ShelfRow(shelf, colors, onOpen = { vm.open(it) }, modifier = Modifier.stagger(i + 1, entering))
             }
         }
@@ -549,6 +566,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
 ) {
     item(key = "title") { Title("Settings", "YouTube Music and appearance") }
     item(key = "theme") { ThemeSegment(mode, onMode) }
+    item(key = "font") { FontPicker() }
     item(key = "artwork") { ArtworkSettingsCard(LocalPalette.current.music(), Modifier.stagger(1, entering)) }
     item(key = "yt-account") {
         val account by vm.account.collectAsStateWithLifecycle()
@@ -633,12 +651,13 @@ private fun highlight(text: String, query: String, mark: Color) = buildAnnotated
 }
 
 @Composable
-private fun SearchPage(query: String, vm: MusicViewModel) {
+private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, onPick: (String) -> Unit) {
     val p = LocalPalette.current
     val colors = p.music()
     val state by vm.search.collectAsStateWithLifecycle()
     val q = query.trim()
     LazyColumn(
+        state = list,
         modifier = Modifier.fillMaxSize().background(p.bg),
         contentPadding = pagePadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -653,6 +672,7 @@ private fun SearchPage(query: String, vm: MusicViewModel) {
             }
             Title("Search", count)
         }
+        if (RecentSearches.items.isNotEmpty()) item(key = "recent") { RecentBox(onPick) }
         if (state.loading && state.groups.isEmpty() && q.isNotEmpty()) {
             item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp), Alignment.Center) { SpinningLoader(p.fg) }
@@ -667,12 +687,72 @@ private fun SearchPage(query: String, vm: MusicViewModel) {
             }
             if (group.title == "Albums" || group.title == "Artists" || group.title == "Playlists") {
                 item(key = "s-" + group.title) {
-                    ShelfRow(group.copy(title = ""), colors, onOpen = { vm.open(it) })
+                    ShelfRow(group.copy(title = ""), colors, onOpen = { RecentSearches.add(q); vm.open(it) })
                 }
             } else {
                 items(group.items, key = { group.title + it::class.simpleName + it.id }) { card ->
-                    MediaRow(card, colors, showKind = group.title == "Top results") { vm.open(card) }
+                    MediaRow(card, colors, showKind = group.title == "Top results") { RecentSearches.add(q); vm.open(card) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentBox(onPick: (String) -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.surface).padding(vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Recent searches", color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(
+                "Clear", color = p.muted, fontSize = 12.sp,
+                modifier = Modifier.clip(CircleShape).clickable { RecentSearches.clear() }.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+        LazyRow(
+            Modifier.padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp)
+        ) {
+            items(RecentSearches.items, key = { it }) { text ->
+                Row(
+                    Modifier.clip(CircleShape).background(p.fill).clickable { onPick(text) }.padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(text, color = p.fg, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(vertical = 8.dp))
+                    Box(
+                        Modifier.padding(start = 4.dp).size(24.dp).clip(CircleShape).clickable { RecentSearches.remove(text) },
+                        Alignment.Center
+                    ) { Icon(Lucide.X, "Remove", tint = p.muted, modifier = Modifier.size(13.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FontPicker() {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.surface).padding(14.dp)) {
+        Text("Font", color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        AppFont.entries.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { font ->
+                    val on = FontSettings.current == font
+                    Row(
+                        Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(14.dp))
+                            .background(if (on) p.fg else p.fill)
+                            .clickable { FontSettings.set(font) }.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Aa", color = if (on) p.bg else p.fg, fontFamily = font.family, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            font.label, color = if (on) p.bg else p.fg, fontFamily = font.family, fontSize = 12.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp)
+                        )
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -818,8 +898,7 @@ private fun NavPill(
     val padPx = with(density) { 5.dp.toPx() }
 
     val position = remember { Animatable(selected.toFloat()) } // in tab units
-    val stretch = remember { Animatable(1f) }
-    var origin by remember { mutableFloatStateOf(0f) }
+    var finger by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var following by remember { mutableStateOf(false) } // icons track the selector until it has landed
 
@@ -833,24 +912,22 @@ private fun NavPill(
         following = false
     }
 
-    /* A very light stretch when the selector reaches either corner */
-    fun nudge(index: Int) = scope.launch {
-        origin = if (index == 0) 1f else 0f
-        stretch.animateTo(1.014f, tween(130))
-        stretch.animateTo(1f, snappy())
-    }
+    fun select(index: Int) = tabCallback(index)
 
-    fun select(index: Int) {
-        if (index != current && (index == 0 || index == 2)) nudge(index)
-        tabCallback(index)
+    /* one step per frame towards the finger: no restarts, so no jumps */
+    LaunchedEffect(dragging) {
+        if (!dragging) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (dragging) {
+            val now = withFrameNanos { it }
+            val step = 1f - exp(-(now - last) / 1e9f * 22f)
+            last = now
+            if (dragging) position.snapTo(position.value + (finger - position.value) * step)
+        }
     }
 
     Box(
         modifier
-            .graphicsLayer {
-                scaleX = stretch.value
-                transformOrigin = TransformOrigin(origin, 0.5f)
-            }
             .then(surface)
             .pointerInput(tabPx) {
                 detectTapGestures { tap ->
@@ -859,28 +936,24 @@ private fun NavPill(
                 }
             }
             .pointerInput(tabPx) {
-                var target = 0f
+                fun follow(x: Float) { finger = ((x - padPx) / tabPx - .5f).coerceIn(0f, 2f) }
                 fun release() {
                     if (!dragging) return
                     dragging = false
-                    val index = target.roundToInt()
+                    val index = finger.roundToInt()
                     scope.launch {
-                        position.animateTo(index.toFloat(), snappy())
+                        position.animateTo(index.toFloat(), spring(dampingRatio = .86f, stiffness = 420f))
                         following = false
                     }
-                    tabCallback(index)
-                }
-                /* the selector sits under the finger, whichever tab the drag started on */
-                fun follow(x: Float) {
-                    target = ((x - padPx) / tabPx - .5f).coerceIn(0f, 2f)
-                    scope.launch { position.animateTo(target, spring(dampingRatio = 1f, stiffness = 1400f)) }
+                    /* the new page is built once the selector is nearly home */
+                    scope.launch { delay(110); tabCallback(index) }
                 }
                 detectHorizontalDragGestures(
                     onDragStart = {
                         if (!isFolded) {
+                            follow(it.x)
                             dragging = true
                             following = true
-                            follow(it.x)
                         }
                     },
                     onDragEnd = { release() },
@@ -1033,6 +1106,8 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     SideEffect {
         NowPlayingSheet.titleColor = p.fg
         NowPlayingSheet.artistColor = p.muted
+        NowPlayingSheet.glass = p.glass
+        NowPlayingSheet.backdrop = p.bg
         NowPlayingSheet.surface = if (p.dark) Color(0xFF232323) else Color(0xFFF7F7F7)
         if (compact) NowPlayingSheet.nextRect = Rect.Zero
     }
@@ -1106,13 +1181,13 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                 modifier = Modifier.fillMaxWidth().onGloballyPositioned { NowPlayingSheet.artist = it.boundsInRoot() }.then(own)
             )
         }
-        Box(Modifier.onGloballyPositioned { NowPlayingSheet.playRect = it.boundsInRoot() }) {
+        Box(Modifier.onGloballyPositioned { NowPlayingSheet.playRect = it.boundsInRoot() }.then(own)) {
             RoundButton(if (state.playing) Lucide.Pause else Lucide.Play, if (state.playing) "Pause" else "Play") {
                 if (track != null) PlayerController.toggle()
             }
         }
         if (!compact) {
-            Box(Modifier.onGloballyPositioned { NowPlayingSheet.nextRect = it.boundsInRoot() }) {
+            Box(Modifier.onGloballyPositioned { NowPlayingSheet.nextRect = it.boundsInRoot() }.then(own)) {
                 RoundButton(Lucide.SkipForward, "Next") { PlayerController.next() }
             }
         }

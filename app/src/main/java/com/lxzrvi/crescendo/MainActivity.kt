@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo
 
+import com.lxzrvi.crescendo.data.RecentSearches
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
         Favorites.init(this)
         Saved.init(this)
         CustomCovers.init(this)
+        RecentSearches.init(this)
         PlayerController.connect(this)
         askNotificationPermission()
 

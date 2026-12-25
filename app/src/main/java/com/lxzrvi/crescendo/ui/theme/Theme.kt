@@ -1,5 +1,12 @@
 package com.lxzrvi.crescendo.ui.theme
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import android.content.SharedPreferences
+import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -14,23 +21,61 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.R
 
-/**
- * Inter, bundled as a single variable font (wght 100–900, opsz 14–32).
- * One Font per weight so FontWeight.* picks the right axis value.
- */
 @OptIn(ExperimentalTextApi::class)
-val Inter: FontFamily = FontFamily(
+private fun variable(res: Int): FontFamily = FontFamily(
     listOf(
         FontWeight.Light, FontWeight.Normal, FontWeight.Medium,
         FontWeight.SemiBold, FontWeight.Bold, FontWeight.ExtraBold,
     ).map { w ->
-        Font(
-            resId = R.font.inter_variable,
-            weight = w,
-            variationSettings = FontVariation.Settings(FontVariation.weight(w.weight)),
-        )
+        Font(resId = res, weight = w, variationSettings = FontVariation.Settings(FontVariation.weight(w.weight)))
     },
 )
+
+/** The typefaces offered in Settings. */
+enum class AppFont(val label: String, private val build: () -> FontFamily) {
+    INTER("Inter", { variable(R.font.inter_variable) }),
+    SYSTEM("System", { FontFamily.Default }),
+    POPPINS("Poppins", {
+        FontFamily(
+            Font(R.font.poppins_regular, FontWeight.Normal),
+            Font(R.font.poppins_medium, FontWeight.Medium),
+            Font(R.font.poppins_semibold, FontWeight.SemiBold),
+            Font(R.font.poppins_bold, FontWeight.Bold),
+            Font(R.font.poppins_extrabold, FontWeight.ExtraBold),
+        )
+    }),
+    OUTFIT("Outfit", { variable(R.font.outfit) }),
+    MANROPE("Manrope", { variable(R.font.manrope) }),
+    JAKARTA("Jakarta Sans", { variable(R.font.plus_jakarta) }),
+    DM_SANS("DM Sans", { variable(R.font.dm_sans) }),
+    FIGTREE("Figtree", { variable(R.font.figtree) }),
+    MONTSERRAT("Montserrat", { variable(R.font.montserrat) }),
+    NUNITO("Nunito", { variable(R.font.nunito) }),
+    SORA("Sora", { variable(R.font.sora) });
+
+    val family: FontFamily by lazy { build() }
+}
+
+object FontSettings {
+    private var prefs: SharedPreferences? = null
+    var current by mutableStateOf(AppFont.INTER)
+        private set
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        val store = context.applicationContext.getSharedPreferences("font", Context.MODE_PRIVATE)
+        prefs = store
+        current = AppFont.entries.firstOrNull { it.name == store.getString("font", null) } ?: AppFont.INTER
+    }
+
+    fun set(font: AppFont) {
+        current = font
+        prefs?.edit()?.putString("font", font.name)?.apply()
+    }
+}
+
+/** The app's typeface: whatever was picked in Settings. */
+val Inter: FontFamily get() = FontSettings.current.family
 
 private fun Typography.withFamily(f: FontFamily) = Typography(
     displayLarge = displayLarge.copy(fontFamily = f, letterSpacing = (-1.5).sp),
@@ -50,8 +95,6 @@ private fun Typography.withFamily(f: FontFamily) = Typography(
     labelSmall = labelSmall.copy(fontFamily = f),
 )
 
-val CrescendoTypography: Typography = Typography().withFamily(Inter)
-
 private val Scheme = darkColorScheme(
     primary = Color(0xFFDF2531),
     onPrimary = Color.White,
@@ -67,12 +110,16 @@ private val Scheme = darkColorScheme(
 /** App-wide theme: Inter everywhere (every material3 Text inherits it) + pitch-black surfaces. */
 @Composable
 fun CrescendoTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    remember { FontSettings.init(context) }
+    val family = Inter
+    val typography = remember(family) { Typography().withFamily(family) }
     MaterialTheme(
         colorScheme = Scheme,
-        typography = CrescendoTypography,
+        typography = typography,
         content = content,
     )
 }
 
 /** Base text style for non-material text (BasicTextField etc.). */
-val InterText: TextStyle = TextStyle(fontFamily = Inter)
+val InterText: TextStyle get() = TextStyle(fontFamily = Inter)

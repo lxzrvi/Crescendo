@@ -106,7 +106,7 @@ private val ErrorText = Color(0xFFFF6B74)
 private val SuccessText = Color(0xFF6EE7B7)
 
 // Inter, bundled in res/font (see ui/theme/Theme.kt)
-private val InterFontFamily = Inter
+private val InterFontFamily get() = Inter
 
 private const val GITHUB_URL = "https://github.com/lxzrvi/Crescendo"
 // Opened via the mail app only; the address itself is never rendered on screen.

@@ -1,5 +1,10 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeState
+import androidx.compose.foundation.interaction.PressInteraction
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -93,11 +98,27 @@ internal val MORE = Glyph(fill = "M10 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0zM10 12a2 2 0
 internal val PageEnd = Color(0xFF0C0C0E)
 
 /** Page colours taken from its cover. */
-data class Tint(val dominant: Color, val deep: Color)
+data class Tint(val dominant: Color, val deep: Color, val top: Color = deep)
 
 private val DefaultTint = Tint(Color(200, 123, 45), Color(38, 23, 9))
 
 /** Saturation-weighted average of the lower middle of the picture. */
+/** The colour along the top of the cover, exact unless it is too pale for white text. */
+private fun topOf(src: Bitmap): Color {
+    val small = Bitmap.createScaledBitmap(src, 32, 32, true)
+    var r = 0
+    var g = 0
+    var b = 0
+    for (y in 0 until 4) for (x in 0 until 32) {
+        val c = small.getPixel(x, y)
+        r += android.graphics.Color.red(c); g += android.graphics.Color.green(c); b += android.graphics.Color.blue(c)
+    }
+    val colour = Color(r / 128, g / 128, b / 128)
+    val light = android.graphics.Color.luminance(android.graphics.Color.rgb(r / 128, g / 128, b / 128))
+    val k = if (light > .2f) kotlin.math.sqrt(.2f / light) else 1f
+    return Color(colour.red * k, colour.green * k, colour.blue * k)
+}
+
 private fun tintOf(src: Bitmap): Tint {
     val size = 64
     val small = Bitmap.createScaledBitmap(src, size, size, true)
@@ -140,13 +161,14 @@ internal fun rememberTint(model: Any?): Tint {
     }
     val dominant by animateColorAsState(tint.dominant, tween(400), label = "dominant")
     val deep by animateColorAsState(tint.deep, tween(400), label = "deep")
-    return Tint(dominant, deep)
+    val top by animateColorAsState(tint.top, tween(400), label = "top")
+    return Tint(dominant, deep, top)
 }
 
 private suspend fun load(context: Context, model: Any): Tint? = withContext(Dispatchers.IO) {
     runCatching {
         val request = ImageRequest.Builder(context).data(large(model)).allowHardware(false).size(128).build()
-        (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap()?.let(::tintOf)
+        (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap()?.let { tintOf(it).copy(top = topOf(it)) }
     }.getOrNull()
 }
 
@@ -168,12 +190,46 @@ internal fun Modifier.bounce(shape: Shape, to: Float = .9f, onClick: () -> Unit)
     return graphicsLayer { scaleX = s; scaleY = s }.clip(shape).clickable(source, indication = null, onClick = onClick)
 }
 
+/** Blurs whatever [haze] holds behind this shape, with [fill] over it. */
+internal fun Modifier.frost(haze: HazeState?, shape: Shape, fill: Color): Modifier {
+    val clipped = clip(shape)
+    return if (haze == null) clipped.background(fill) else clipped.hazeEffect(
+        haze,
+        HazeStyle(
+            backgroundColor = Color.Black,
+            tints = listOf(HazeTint(fill)),
+            blurRadius = 24.dp,
+            noiseFactor = 0f,
+            fallbackTint = HazeTint(Color.Black.copy(alpha = .35f)),
+        ),
+    )
+}
+
+/** A button that rises while pressed and settles back into its place when let go. */
 @Composable
-internal fun GlassButton(glyph: Glyph, size: Dp = 38.dp, fill: Color = Color.White.copy(.14f), onClick: () -> Unit) {
+internal fun Modifier.lift(onClick: () -> Unit): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val up = remember { Animatable(0f) }
+    LaunchedEffect(source) {
+        source.interactions.collect {
+            if (it is PressInteraction.Press) up.animateTo(1f, spring(.75f, 900f))
+            else up.animateTo(0f, spring(.5f, 380f))
+        }
+    }
+    return graphicsLayer {
+        val v = up.value
+        translationY = -7.dp.toPx() * v
+        scaleX = 1f + .1f * v
+        scaleY = scaleX
+    }.clickable(source, indication = null, onClick = onClick)
+}
+
+@Composable
+internal fun GlassButton(glyph: Glyph, size: Dp = 46.dp, fill: Color = Color.White.copy(.14f), haze: HazeState? = null, onClick: () -> Unit) {
     Box(
-        Modifier.size(size).bounce(CircleShape, onClick = onClick).background(fill).border(.5.dp, Color.White.copy(.14f), CircleShape),
+        Modifier.size(size).lift(onClick).frost(haze, CircleShape, fill),
         Alignment.Center,
-    ) { Ico(glyph, Color.White, Modifier.size(20.dp)) }
+    ) { Ico(glyph, Color.White, Modifier.size(size * .48f)) }
 }
 
 /** Fades and lifts in when [generation] changes, rows one after another; [dx] slides from a side. */
@@ -197,21 +253,20 @@ internal fun Modifier.rise(generation: Int, index: Int, since: Long, dx: Int = 0
 
 /** Shuffle circle, PLAY / PAUSE pill and the add circle. */
 @Composable
-internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: Boolean, onShuffle: () -> Unit, onPlay: () -> Unit, onAdd: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlassButton(SHUFFLE, 46.dp, if (shuffled) tint.dominant.copy(.44f) else Color.White.copy(.14f), onShuffle)
+internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: Boolean, onShuffle: () -> Unit, onPlay: () -> Unit, onAdd: () -> Unit, haze: HazeState? = null) {
+    Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlassButton(SHUFFLE, 54.dp, if (shuffled) tint.dominant.copy(.5f) else Color.White.copy(.14f), haze, onShuffle)
         Row(
-            Modifier.height(46.dp).bounce(CircleShape, onClick = onPlay).background(tint.dominant.copy(.44f))
-                .border(.5.dp, Color.White.copy(.2f), CircleShape).padding(horizontal = 30.dp),
+            Modifier.height(54.dp).lift(onPlay).frost(haze, CircleShape, tint.dominant.copy(.5f)).padding(horizontal = 34.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Ico(if (playing) PAUSE else PLAY, Color.White, Modifier.size(16.dp))
+            Ico(if (playing) PAUSE else PLAY, Color.White, Modifier.size(18.dp))
             Text(
-                if (playing) "PAUSE" else "PLAY", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.1.sp, modifier = Modifier.padding(start = 9.dp),
+                if (playing) "PAUSE" else "PLAY", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.1.sp, modifier = Modifier.padding(start = 10.dp),
             )
         }
-        GlassButton(if (added) CHECK else PLUS, 46.dp, if (added) tint.dominant.copy(.44f) else Color.White.copy(.14f), onAdd)
+        GlassButton(if (added) CHECK else PLUS, 54.dp, if (added) tint.dominant.copy(.5f) else Color.White.copy(.14f), haze, onAdd)
     }
 }
 
@@ -244,7 +299,7 @@ internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifi
         SmallCover(track, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
-                track.title, color = if (active) tint.dominant else Color.White, fontSize = 14.sp,
+                track.title, color = if (active) androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .6f) else Color.White, fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(

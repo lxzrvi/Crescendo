@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import dev.chrisbanes.haze.HazeState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.derivedStateOf
@@ -39,6 +40,10 @@ object NowPlayingSheet {
 
     /** The pill's own fill and button places, so the growing shape can start as an exact copy of it. */
     var surface by mutableStateOf(Color(0xFF232323))
+    /** What the pill's glass is made of; the growing shape keeps blurring with it. */
+    val haze = HazeState()
+    var glass by mutableStateOf(Color(0x99232323))
+    var backdrop by mutableStateOf(Color.Black)
     var playRect by mutableStateOf(Rect.Zero)
     var nextRect by mutableStateOf(Rect.Zero)
 

@@ -102,3 +102,34 @@ object CustomCovers {
         }.isSuccess
     }
 }
+
+/** The last few searches, newest first. */
+object RecentSearches {
+    private var prefs: SharedPreferences? = null
+    var items by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        val store = context.applicationContext.getSharedPreferences("searches", Context.MODE_PRIVATE)
+        prefs = store
+        items = runCatching {
+            val array = JSONArray(store.getString("items", "[]"))
+            (0 until array.length()).map { array.getString(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun add(query: String) {
+        val q = query.trim()
+        if (q.length < 2) return
+        save((listOf(q) + items.filterNot { it.equals(q, ignoreCase = true) }).take(8))
+    }
+
+    fun remove(query: String) = save(items - query)
+    fun clear() = save(emptyList())
+
+    private fun save(next: List<String>) {
+        items = next
+        prefs?.edit()?.putString("items", JSONArray(next).toString())?.apply()
+    }
+}

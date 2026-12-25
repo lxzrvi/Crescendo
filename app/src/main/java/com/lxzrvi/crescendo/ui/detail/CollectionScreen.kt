@@ -2,6 +2,8 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.HazeState
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.DisposableEffect
@@ -144,12 +146,9 @@ internal fun CollectionScreen(
     DisposableEffect(card.id) { onDispose { CoverMenu.dismiss(card.id) } }
 
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Box(
-        Modifier.fillMaxSize().drawBehind {
-            drawRect(Brush.verticalGradient(0f to tint.dominant.times(.7f), .55f to tint.deep, 1f to PageEnd))
-        }
-    ) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = status + 62.dp, bottom = 190.dp)) {
+    val haze = remember { HazeState() }
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(tint.top) }) {
+        LazyColumn(Modifier.fillMaxSize().hazeSource(haze).drawBehind { drawRect(tint.top) }, contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
             item(key = "hero") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Picture(
@@ -216,13 +215,12 @@ internal fun CollectionScreen(
 
         /* back button and the search / sort / more pill */
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp)) {
-            GlassButton(BACK) { close() }
-            val width by animateDpAsState(if (searching) maxWidth - 46.dp else 118.dp, tween(420, easing = Ease), label = "pill")
-            val extra by animateDpAsState(if (searching) 0.dp else 38.dp, tween(420, easing = Ease), label = "extra")
+            GlassButton(BACK, haze = haze) { close() }
+            val width by animateDpAsState(if (searching) maxWidth - 56.dp else 142.dp, tween(420, easing = Ease), label = "pill")
+            val extra by animateDpAsState(if (searching) 0.dp else 46.dp, tween(420, easing = Ease), label = "extra")
             Row(
-                Modifier.align(Alignment.TopEnd).width(width).height(38.dp).clip(CircleShape)
-                    .background(if (searching) Color(0xE0140E0A) else Color.White.copy(.14f))
-                    .border(.5.dp, Color.White.copy(.14f), CircleShape),
+                Modifier.align(Alignment.TopEnd).width(width).height(46.dp)
+                    .frost(haze, CircleShape, if (searching) Color.Black.copy(.45f) else Color.White.copy(.14f)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {
@@ -240,19 +238,19 @@ internal fun CollectionScreen(
                         },
                     )
                 }
-                Box(Modifier.size(38.dp).bounce(CircleShape, .82f) { searching = !searching; if (!searching) query = "" }, Alignment.Center) {
-                    Ico(if (searching) CLOSE else FIND, Color.White, Modifier.size(17.dp))
+                Box(Modifier.size(46.dp).lift { searching = !searching; if (!searching) query = "" }, Alignment.Center) {
+                    Ico(if (searching) CLOSE else FIND, Color.White, Modifier.size(20.dp))
                 }
                 Box(
-                    Modifier.width(extra).height(38.dp).bounce(CircleShape, .82f) {
+                    Modifier.width(extra).height(46.dp).lift {
                         order = (order + 1) % Orders.size
                         toaster.say(Orders[order])
                     }.background(Color.White.copy(if (order > 0) .16f else 0f)),
                     Alignment.Center,
-                ) { if (extra > 8.dp) Ico(SORT, Color.White, Modifier.size(16.dp)) }
+                ) { if (extra > 8.dp) Ico(SORT, Color.White, Modifier.size(19.dp)) }
                 var menu by remember { mutableStateOf(false) }
-                Box(Modifier.width(extra).height(38.dp).bounce(CircleShape, .82f) { menu = true }, Alignment.Center) {
-                    if (extra > 8.dp) Ico(MORE, Color.White, Modifier.size(17.dp))
+                Box(Modifier.width(extra).height(46.dp).lift { menu = true }, Alignment.Center) {
+                    if (extra > 8.dp) Ico(MORE, Color.White, Modifier.size(20.dp))
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("Share") }, onClick = {
                             menu = false
@@ -272,5 +270,3 @@ internal fun CollectionScreen(
         ToastView(toaster, Modifier.align(Alignment.TopCenter))
     }
 }
-
-private fun Color.times(k: Float) = Color(red * k, green * k, blue * k)

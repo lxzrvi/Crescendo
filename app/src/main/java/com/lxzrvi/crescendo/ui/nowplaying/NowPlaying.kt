@@ -1,5 +1,8 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.HazeStyle
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import android.content.Context
 import android.content.Intent
@@ -299,6 +302,15 @@ fun NowPlaying(onClose: () -> Unit) {
         }
     }
 
+    val frosted by remember { derivedStateOf { NowPlayingSheet.progress.value in .001f.. .6f } }
+    val frost = HazeStyle(
+        backgroundColor = NowPlayingSheet.backdrop,
+        tints = listOf(HazeTint(NowPlayingSheet.glass)),
+        blurRadius = 32.dp,
+        noiseFactor = 0f,
+        fallbackTint = HazeTint(NowPlayingSheet.surface.copy(alpha = .94f)),
+    )
+
     BoxWithConstraints(
         Modifier.fillMaxSize()
             .graphicsLayer {
@@ -308,9 +320,14 @@ fun NowPlaying(onClose: () -> Unit) {
                 clip = e < 1f
                 alpha = if (e <= 0f) 0f else 1f
             }
+            .then(if (frosted) Modifier.hazeEffect(NowPlayingSheet.haze, frost) else Modifier)
             .drawWithContent {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
-                if (e > 0f) drawRect(lerpColor(NowPlayingSheet.surface, Color(0xFF15121F), (e / .4f).coerceIn(0f, 1f)))
+                /* the fill comes in with the swipe instead of snapping solid under the finger */
+                if (e > 0f) drawRect(
+                    lerpColor(NowPlayingSheet.surface, Color(0xFF15121F), (e / .4f).coerceIn(0f, 1f)),
+                    alpha = (e / .55f).coerceIn(0f, 1f),
+                )
                 drawContent()
                 if (e > 0f && e < 1f) {
                     /* the pill's hairline border travels with the growing shape */
@@ -789,99 +806,85 @@ private fun soften(src: Bitmap): ImageBitmap {
 }
 
 /*
- * Backdrop after the CRI gradient engine: a 6x6 grid of the cover's colours, blurred into a soft mesh,
- * four wide glows taken from its corners and a gentle scrim. Baked into one bitmap per song.
+ * Backdrop = the cover itself carrying on downwards: below the cover's bottom edge it is mirrored, so
+ * every colour stays in its own column, and it gets softer the further down it goes. Above the edge it is
+ * the cover as shown, so nothing changes where the cover melts away. One bitmap per song.
  */
-private const val MESH_SAMPLE = 128
-private const val MESH_GRID = 6
-private const val MESH_VIBRANCE = 1.12f
-private const val MESH_FLOOR = .045f
-private const val MESH_TEX = 32
-private const val MESH_BLUR_PASSES = 3
+private const val SEAM = .545f   // where the cover ends, as a share of the screen height
 
 private fun ambient(src: Bitmap): ImageBitmap {
-    val sample = Bitmap.createScaledBitmap(shrink(src, MESH_SAMPLE), MESH_SAMPLE, MESH_SAMPLE, true)
-    val pixels = IntArray(MESH_SAMPLE * MESH_SAMPLE)
-    sample.getPixels(pixels, 0, MESH_SAMPLE, 0, 0, MESH_SAMPLE, MESH_SAMPLE)
+    val w = 72
+    val h = 156
+    val seam = (h * SEAM).roundToInt()
 
-    val grid = IntArray(MESH_GRID * MESH_GRID) { i ->
-        val gx = i % MESH_GRID
-        val gy = i / MESH_GRID
-        var r = 0L
-        var g = 0L
-        var b = 0L
-        var n = 0
-        for (y in gy * MESH_SAMPLE / MESH_GRID until (gy + 1) * MESH_SAMPLE / MESH_GRID) {
-            for (x in gx * MESH_SAMPLE / MESH_GRID until (gx + 1) * MESH_SAMPLE / MESH_GRID) {
-                val c = pixels[y * MESH_SAMPLE + x]
-                r += android.graphics.Color.red(c)
-                g += android.graphics.Color.green(c)
-                b += android.graphics.Color.blue(c)
-                n++
+    /* the part of the artwork the cover actually shows: top aligned, cropped from the sides */
+    val aspect = w / seam.toFloat()
+    val cw = min(src.width, max(1, (src.height * aspect).roundToInt()))
+    val ch = min(src.height, max(1, (cw / aspect).roundToInt()))
+    val cropped = Bitmap.createBitmap(src, (src.width - cw) / 2, 0, cw, ch)
+    val top = IntArray(w * seam)
+    Bitmap.createScaledBitmap(shrink(cropped, w), w, seam, true).getPixels(top, 0, w, 0, 0, w, seam)
+
+    val full = IntArray(w * h) { i ->
+        val x = i % w
+        val y = i / w
+        val from = if (y < seam) y else (2 * seam - 1 - y).coerceAtLeast(0)
+        top[from * w + x]
+    }
+
+    fun blurred(radius: Int): IntArray {
+        var a = full.copyOf()
+        var b = IntArray(a.size)
+        fun pass(horizontal: Boolean) {
+            val lines = if (horizontal) h else w
+            val length = if (horizontal) w else h
+            for (line in 0 until lines) {
+                fun index(i: Int) = i.coerceIn(0, length - 1).let { if (horizontal) line * w + it else it * w + line }
+                var r = 0
+                var g = 0
+                var bl = 0
+                for (o in -radius..radius) {
+                    val c = a[index(o)]
+                    r += c shr 16 and 255; g += c shr 8 and 255; bl += c and 255
+                }
+                val n = radius * 2 + 1
+                for (i in 0 until length) {
+                    b[index(i)] = android.graphics.Color.rgb(r / n, g / n, bl / n)
+                    val add = a[index(i + radius + 1)]
+                    val drop = a[index(i - radius)]
+                    r += (add shr 16 and 255) - (drop shr 16 and 255)
+                    g += (add shr 8 and 255) - (drop shr 8 and 255)
+                    bl += (add and 255) - (drop and 255)
+                }
             }
+            val swap = a; a = b; b = swap
         }
-        val red = r / (255f * n)
-        val green = g / (255f * n)
-        val blue = b / (255f * n)
-        val average = (red + green + blue) / 3f
-        fun vivid(c: Float) = ((average + (c - average) * MESH_VIBRANCE).coerceIn(MESH_FLOOR, 1f) * 255).roundToInt()
-        android.graphics.Color.rgb(vivid(red), vivid(green), vivid(blue))
+        repeat(3) { pass(true); pass(false) }
+        return a
     }
 
-    /* grid -> 32px texture, then three box blurs */
-    val cells = Bitmap.createBitmap(grid, MESH_GRID, MESH_GRID, Bitmap.Config.ARGB_8888)
-    var tex = IntArray(MESH_TEX * MESH_TEX)
-    Bitmap.createScaledBitmap(cells, MESH_TEX, MESH_TEX, true).getPixels(tex, 0, MESH_TEX, 0, 0, MESH_TEX, MESH_TEX)
-    fun blur(from: IntArray, horizontal: Boolean): IntArray = IntArray(from.size) { i ->
-        val x = i % MESH_TEX
-        val y = i / MESH_TEX
-        var r = 0
-        var g = 0
-        var b = 0
-        for (o in -2..2) {
-            val c = if (horizontal) from[y * MESH_TEX + (x + o).coerceIn(0, MESH_TEX - 1)]
-            else from[(y + o).coerceIn(0, MESH_TEX - 1) * MESH_TEX + x]
-            r += android.graphics.Color.red(c)
-            g += android.graphics.Color.green(c)
-            b += android.graphics.Color.blue(c)
-        }
-        android.graphics.Color.rgb(r / 5, g / 5, b / 5)
-    }
-    repeat(MESH_BLUR_PASSES) { tex = blur(blur(tex, true), false) }
-    val mesh = Bitmap.createBitmap(tex, MESH_TEX, MESH_TEX, Bitmap.Config.ARGB_8888)
-
-    val w = 180
-    val h = 390
-    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val canvas = android.graphics.Canvas(out)
-    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
-    /* centre crop of the square mesh */
-    canvas.drawBitmap(mesh, null, android.graphics.RectF((w - h) / 2f, 0f, (w + h) / 2f, h.toFloat()), paint)
-
-    /* glows: the whole group at 14%, each fading from 45% of its colour */
-    val last = MESH_GRID - 1
-    val corners = listOf(grid[0], grid[last], grid[last * MESH_GRID], grid[grid.size - 1])
-    val places = listOf(.25f to .44f, .75f to .48f, .34f to .72f, .70f to .74f)
-    corners.zip(places).forEach { (c, at) ->
-        fun a(alpha: Float) = android.graphics.Color.argb(
-            (alpha * 255).roundToInt(), android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c)
-        )
-        paint.shader = android.graphics.RadialGradient(
-            at.first * w, at.second * h, h * .47f, a(.45f * .14f), a(0f), android.graphics.Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-    }
-    paint.shader = android.graphics.LinearGradient(
-        0f, 0f, 0f, h.toFloat(),
-        intArrayOf(0x24080A0F, 0x00080A0F, 0x47080A0F, 0x85080A0F.toInt()),
-        floatArrayOf(0f, .42f, .66f, 1f), android.graphics.Shader.TileMode.CLAMP,
-    )
-    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    val near = blurred(3)
+    val far = blurred(12)
 
     /* very pale covers only: keep the white text readable */
-    val light = grid.map { android.graphics.Color.luminance(it) }.average().toFloat()
-    if (light > .35f) canvas.drawColor(android.graphics.Color.argb(((1f - .35f / light) * 255).roundToInt(), 0, 0, 0))
-    return out.asImageBitmap()
+    var light = 0f
+    for (i in seam * w until w * h) light += android.graphics.Color.luminance(far[i])
+    light /= (h - seam) * w
+    val dim = if (light > .25f) .25f / light else 1f
+
+    val out = IntArray(w * h) { i ->
+        val t = ((i / w - seam) / (h - seam).toFloat()).coerceIn(0f, 1f)
+        val soft = (t * 1.7f).coerceAtMost(1f).let { it * it * (3f - 2f * it) }
+        val shade = (1f - .42f * t) * (1f - (1f - dim) * (t * 4f).coerceAtMost(1f))
+        fun mix(shift: Int): Int {
+            val a = near[i] shr shift and 255
+            val b = far[i] shr shift and 255
+            return ((a + (b - a) * soft) * shade).roundToInt().coerceIn(0, 255)
+        }
+        android.graphics.Color.rgb(mix(16), mix(8), mix(0))
+    }
+    val small = Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    return Bitmap.createScaledBitmap(small, w * 5, h * 5, true).asImageBitmap()
 }
 
 /**
