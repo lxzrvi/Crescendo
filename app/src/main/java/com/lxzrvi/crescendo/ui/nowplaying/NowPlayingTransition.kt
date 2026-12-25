@@ -37,6 +37,11 @@ object NowPlayingSheet {
     var titleColor by mutableStateOf(Color.White)
     var artistColor by mutableStateOf(Color.White)
 
+    /** The pill's own fill and button places, so the growing shape can start as an exact copy of it. */
+    var surface by mutableStateOf(Color(0xFF232323))
+    var playRect by mutableStateOf(Rect.Zero)
+    var nextRect by mutableStateOf(Rect.Zero)
+
     /** A finger is on the pill: compose the player now so the first drag frame is already smooth. */
     var armed by mutableStateOf(false)
 

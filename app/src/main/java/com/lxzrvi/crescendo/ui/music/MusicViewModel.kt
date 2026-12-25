@@ -2,7 +2,11 @@ package com.lxzrvi.crescendo.ui.music
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lxzrvi.crescendo.data.ArtistDetail
+import com.lxzrvi.crescendo.data.CollectionDetail
 import com.lxzrvi.crescendo.data.MediaCard
+import com.lxzrvi.crescendo.ui.detail.DetailEntry
+import com.lxzrvi.crescendo.ui.detail.FlyOrigin
 import com.lxzrvi.crescendo.data.MusicSource
 import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.data.Favorites
@@ -68,9 +72,10 @@ class MusicViewModel(
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
 
-    /** True while an album / playlist / artist is being fetched. */
-    private val _opening = MutableStateFlow(false)
-    val opening: StateFlow<Boolean> = _opening.asStateFlow()
+    /** Open artist / album / playlist pages, oldest first. */
+    private val _pages = MutableStateFlow<List<DetailEntry>>(emptyList())
+    val pages: StateFlow<List<DetailEntry>> = _pages.asStateFlow()
+    private var pageKey = 0
 
     val account = YouTubeMusic.account
     val connected = YouTubeMusic.connected
@@ -173,17 +178,34 @@ class MusicViewModel(
             .onFailure { _search.value = _search.value.copy(loading = false, error = it.message ?: "Search failed") }
     }
 
-    /** Tap on any card: songs start radio, collections play from the top. */
+    /** Tap on any card: songs start radio, everything else opens its page (growing out of the tapped cover). */
     fun open(card: MediaCard) {
-        when (card) {
-            is MediaCard.Song -> playSong(card.track)
-            is MediaCard.Album -> playCollection("Album") { source.albumTracks(card.id) }
-            is MediaCard.Playlist -> playCollection("Playlist") { source.playlistTracks(card.id) }
-            is MediaCard.Artist -> playCollection(card.title) {
-                source.search(card.title).flatMap { it.items }.filterIsInstance<MediaCard.Song>().map { it.track }.distinctBy { it.id }
-            }
+        if (card is MediaCard.Song) {
+            playSong(card.track)
+            return
         }
+        val top = _pages.value.lastOrNull()
+        if (top != null && top.card.id == card.id) return
+        _pages.value = (_pages.value + DetailEntry(pageKey++, card, FlyOrigin.take())).takeLast(MAX_PAGES)
     }
+
+    fun closePage(key: Int) {
+        _pages.value = _pages.value.filterNot { it.key == key }
+    }
+
+    fun closePages() {
+        _pages.value = emptyList()
+    }
+
+    suspend fun artistDetail(card: MediaCard): ArtistDetail? = source.artist(card.id)
+
+    suspend fun collectionDetail(card: MediaCard): CollectionDetail? =
+        if (card is MediaCard.Album) source.album(card.id) else source.playlist(card.id)
+
+    suspend fun songsOf(playlistId: String): List<Track> = source.playlistTracks(playlistId)
+
+    suspend fun searchSongs(query: String): List<Track> =
+        source.search(query).flatMap { it.items }.filterIsInstance<MediaCard.Song>().map { it.track }.distinctBy { it.id }
 
     fun playSong(track: Track, context: List<Track> = emptyList()) {
         val idx = context.indexOfFirst { it.id == track.id }
@@ -210,20 +232,6 @@ class MusicViewModel(
         PlayerController.play(if (shuffle) tracks.shuffled() else tracks, 0)
     }
 
-    private fun playCollection(label: String, load: suspend () -> List<Track>) {
-        if (_opening.value) return
-        _opening.value = true
-        viewModelScope.launch {
-            runCatching { load() }
-                .onSuccess { tracks ->
-                    if (tracks.isEmpty()) _toast.value = "$label has no playable songs"
-                    else PlayerController.play(tracks, 0)
-                }
-                .onFailure { _toast.value = it.message ?: "Couldn't open $label" }
-            _opening.value = false
-        }
-    }
-
     fun disconnectYouTube() {
         YouTubeMusic.disconnect()
         _toast.value = "YouTube Music disconnected"
@@ -235,5 +243,6 @@ class MusicViewModel(
 
     private companion object {
         const val MAX_HOME_PAGES = 6
+        const val MAX_PAGES = 6
     }
 }

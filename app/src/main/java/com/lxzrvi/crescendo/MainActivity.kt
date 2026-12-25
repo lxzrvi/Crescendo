@@ -30,6 +30,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkResolver
 import com.lxzrvi.crescendo.data.Favorites
+import com.lxzrvi.crescendo.data.Saved
+import com.lxzrvi.crescendo.data.CustomCovers
 import com.lxzrvi.crescendo.data.YouTubeMusic
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
 import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingHost
@@ -55,6 +57,8 @@ class MainActivity : ComponentActivity() {
         YouTubeMusic.init(this)
         CRIArtworkResolver.init(this)
         Favorites.init(this)
+        Saved.init(this)
+        CustomCovers.init(this)
         PlayerController.connect(this)
         askNotificationPermission()
 

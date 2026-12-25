@@ -82,6 +82,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.material3.Icon
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.Density
+import androidx.compose.animation.core.VisibilityThreshold
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Pause
+import com.composables.icons.lucide.Play
+import com.composables.icons.lucide.SkipForward
+import kotlin.math.sign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -168,12 +182,25 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Sheet { None, Lyrics, Queue }
 
+/** The growing surface at [e]: from the mini player pill (round ends) to the full screen. */
+private fun Density.container(e: Float, size: Size): Pair<Rect, Float> {
+    val pill = NowPlayingSheet.pill.takeUnless { it.isEmpty } ?: Rect(0f, size.height, size.width, size.height * 2)
+    val rect = lerp(pill, Rect(0f, 0f, size.width, size.height), e)
+    val card = 36.dp.toPx()
+    val radius = if (e < .85f) lerp(pill.height / 2f, card, e / .85f) else lerp(card, 0f, (e - .85f) / .15f)
+    return rect to radius
+}
+
 /** Composed only while the surface is open or moving; see [NowPlayingSheet]. */
 @Composable
 fun NowPlayingHost() {
     val scope = rememberCoroutineScope()
     val close: () -> Unit = remember(scope) { { scope.launch { NowPlayingSheet.collapse() }; Unit } }
     ArtPreloader()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val showing by remember { derivedStateOf { NowPlayingSheet.target || NowPlayingSheet.progress.value > .02f } }
+    LaunchedEffect(showing) { if (showing) { focus.clearFocus(); keyboard?.hide() } }
     if (NowPlayingSheet.open) NowPlaying(close)
 }
 
@@ -263,10 +290,9 @@ fun NowPlaying(onClose: () -> Unit) {
         Modifier.fillMaxSize()
             .graphicsLayer {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
-                val pill = NowPlayingSheet.pill.takeUnless { it.isEmpty } ?: Rect(0f, size.height, size.width, size.height * 2)
-                val rect = lerp(pill, Rect(0f, 0f, size.width, size.height), e)
+                val (rect, round) = container(e, size)
                 val b = back.value
-                val radius = max(lerp(pill.height / 2f, 0f, e), 32.dp.toPx() * (b * 3f).coerceAtMost(1f) * e)
+                val radius = max(round, 32.dp.toPx() * (b * 3f).coerceAtMost(1f) * e)
                 shape = RectShape(rect, radius)
                 clip = e < 1f || b > 0f
                 alpha = if (e <= 0f) 0f else 1f
@@ -274,8 +300,25 @@ fun NowPlaying(onClose: () -> Unit) {
                 scaleY = scaleX
                 translationX = (if (backFromLeft) 1 else -1) * b * 14.dp.toPx()
             }
-            .drawBehind { drawRect(Color(0xFF15121F), alpha = (NowPlayingSheet.progress.value / .2f).coerceIn(0f, 1f)) }
-            .pointerInput(Unit) { detectTapGestures { } }
+            .drawWithContent {
+                val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
+                if (e > 0f) drawRect(lerpColor(NowPlayingSheet.surface, Color(0xFF15121F), (e / .4f).coerceIn(0f, 1f)))
+                drawContent()
+                if (e > 0f && e < 1f) {
+                    /* the pill's hairline border travels with the growing shape */
+                    val (rect, radius) = container(e, size)
+                    val stroke = 1.dp.toPx()
+                    drawRoundRect(
+                        NowPlayingSheet.titleColor.copy(alpha = .16f * (1f - e * e)),
+                        rect.topLeft + Offset(stroke / 2, stroke / 2),
+                        Size(rect.width - stroke, rect.height - stroke),
+                        CornerRadius((radius - stroke / 2).coerceAtLeast(0f)),
+                        style = Stroke(stroke),
+                    )
+                }
+            }
+            /* nothing reaches the pages underneath */
+            .pointerInput(Unit) {}
     ) {
         val d = LocalDensity.current
         fun Dp.f() = with(d) { toPx() }
@@ -303,13 +346,16 @@ fun NowPlaying(onClose: () -> Unit) {
         fun at(x: Float, y: Float, wd: Float, ht: Float) =
             Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.size(wd.dp_(), ht.dp_())
 
-        /* ambient backdrop derived from the artwork, cross-faded when the resolver finds a sharper cover */
-        Crossfade(art.ambient, animationSpec = tween(500), label = "bg") { image ->
-            Image(
-                image, null, Modifier.fillMaxSize().graphicsLayer { alpha = (NowPlayingSheet.progress.value / .2f).coerceIn(0f, 1f) },
-                contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.High
-            )
-        }
+        /* ambient backdrop from the artwork; follows the finger towards the next song's colours */
+        val swipeDir by remember { derivedStateOf { dragX.value.sign.toInt() } }
+        val other = if (swipeDir == 0) null else swipeTo ?: model.queue.getOrNull(model.index + if (swipeDir < 0) 1 else -1)
+        val otherArt = other?.takeIf { it.id != track.id }?.let { rememberArt(it) }
+        Backdrop(
+            art.ambient,
+            otherArt?.takeUnless { it.isDefault }?.ambient,
+            amount = { (abs(dragX.value) / bw.coerceAtLeast(1f)).coerceIn(0f, 1f) },
+            visible = { (NowPlayingSheet.progress.value / .45f).coerceIn(0f, 1f) },
+        )
 
         /* container transform: how far out of the pill we are, and how far the content still has to rise */
         val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
@@ -413,15 +459,32 @@ fun NowPlaying(onClose: () -> Unit) {
                     alpha = 1f - slide.value
                 }
             ) { key(track.id) { Cover(art, Modifier.fillMaxSize()) { if (wide) 0f else (1f - q) * e } } }
-            if (dragX.value != 0f) {
-                val left = dragX.value < 0
-                (swipeTo ?: model.queue.getOrNull(model.index + if (left) 1 else -1))?.let { other ->
-                    Cover(
-                        rememberArt(other),
-                        Modifier.fillMaxSize().graphicsLayer { translationX = dragX.value + if (left) size.width else -size.width }
-                    ) { if (wide) 0f else (1f - q) * e }
-                }
+            if (otherArt != null) {
+                Cover(
+                    otherArt,
+                    Modifier.fillMaxSize().graphicsLayer { translationX = dragX.value + if (dragX.value < 0) size.width else -size.width }
+                ) { if (wide) 0f else (1f - q) * e }
             }
+        }
+
+        /* the pill's buttons ride along with the shape for the first part of the way, then fade */
+        if (e < .3f && !pill.isEmpty) {
+            @Composable
+            fun rider(r: Rect, icon: ImageVector) {
+                if (r.isEmpty) return
+                Box(
+                    at(r.left, r.top, r.width, r.height).graphicsLayer {
+                        val now = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
+                        val (rect, _) = container(now, Size(w, h))
+                        translationX = rect.right - pill.right
+                        translationY = rect.top - pill.top
+                        alpha = if (now <= 0f) 0f else 1f - now / .3f
+                    },
+                    Alignment.Center
+                ) { Icon(icon, null, tint = NowPlayingSheet.titleColor) }
+            }
+            rider(NowPlayingSheet.playRect, if (model.playing) Lucide.Pause else Lucide.Play)
+            rider(NowPlayingSheet.nextRect, Lucide.SkipForward)
         }
 
         /* title and artist travel out of the mini player; star and three dots fade in beside them */
@@ -436,7 +499,7 @@ fun NowPlaying(onClose: () -> Unit) {
             track.title,
             fontSize = lerp(13f, lerp(20f, 16f, q), e).sp, lineHeight = lerp(24f, titleLine, e).sp,
             fontWeight = if (e < .5f) FontWeight.SemiBold else FontWeight.Bold,
-            color = lerpColor(NowPlayingSheet.titleColor, Color.White, e), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = lerpColor(NowPlayingSheet.titleColor, Color.White, (e / .4f).coerceAtMost(1f)), maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = at(fly(miniTitle.left, textX), fly(miniTitle.top, textY), fly(miniTitle.width, textW), fly(miniTitle.height, titleLine.dp.f()))
                 .playerGestures(false)
         )
@@ -447,7 +510,7 @@ fun NowPlaying(onClose: () -> Unit) {
                 else -> track.artist
             },
             fontSize = lerp(11f, lerp(16f, 13f, q), e).sp, lineHeight = lerp(24f, lerp(22f, 18f, q), e).sp,
-            color = lerpColor(NowPlayingSheet.artistColor, Color.White.copy(.62f), e),
+            color = lerpColor(NowPlayingSheet.artistColor, Color.White.copy(.62f), (e / .4f).coerceAtMost(1f)),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = at(
                 fly(miniArtist.left, textX), fly(miniArtist.top, textY + titleLine.dp.f()),
@@ -677,26 +740,94 @@ private fun soften(src: Bitmap): ImageBitmap {
 }
 
 /*
- * Backdrop = the colours along the cover's bottom edge, kept in their left→right places and carried
- * down the screen, so the cover seems to run into it. Darkened only as much as white text needs.
+ * Backdrop = soft round patches of the cover's own colours. The band where the cover ends gets the
+ * colours of its bottom edge in their left→right places, so the picture seems to run into it; the rest
+ * is scattered with colours from elsewhere in the cover. Darkened only as much as white text needs.
  */
 private fun ambient(src: Bitmap): ImageBitmap {
-    val side = (src.width * .08f).toInt()
-    val tall = (src.height * .16f).toInt().coerceAtLeast(1)
-    val strip = Bitmap.createBitmap(src, side, src.height - tall, src.width - side * 2, tall)
-    val columns = Bitmap.createScaledBitmap(shrink(strip, 6), 6, 1, true)
-    val brightest = (0 until 6).maxOf { android.graphics.Color.luminance(columns.getPixel(it, 0)) }
-    val base = if (brightest > .2f) (.2f / brightest).coerceAtLeast(.4f) else 1f
-    val tiny = Bitmap.createBitmap(6, 8, Bitmap.Config.ARGB_8888)
-    val canvas = android.graphics.Canvas(tiny)
-    val paint = android.graphics.Paint()
-    listOf(1f, 1f, 1f, 1f, .92f, .76f, .6f, .48f).forEachIndexed { row, shade ->
-        val m = (255 * shade * base).toInt()
-        paint.colorFilter = android.graphics.LightingColorFilter(android.graphics.Color.rgb(m, m, m), 0)
-        canvas.drawBitmap(columns, null, android.graphics.Rect(0, row, 6, row + 1), paint)
+    val n = 6
+    val grid = Bitmap.createScaledBitmap(shrink(src, n), n, n, true)
+    fun at(x: Int, y: Int) = grid.getPixel(x, y)
+    val edge = listOf(at(0, n - 1), at(2, n - 1), at(3, n - 1), at(5, n - 1))
+    val others = listOf(at(1, 3), at(4, 4), at(2, 2), at(5, 2), at(0, 3), at(3, 1), at(1, 1))
+    val brightest = (edge + others).maxOf { android.graphics.Color.luminance(it) }
+    val dim = if (brightest > .22f) (.22f / brightest).coerceAtLeast(.42f) else 1f
+    fun shade(c: Int, alpha: Int) = android.graphics.Color.argb(
+        alpha,
+        (android.graphics.Color.red(c) * dim).toInt(),
+        (android.graphics.Color.green(c) * dim).toInt(),
+        (android.graphics.Color.blue(c) * dim).toInt(),
+    )
+
+    val w = 180
+    val h = 360
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(out)
+    canvas.drawColor(
+        shade(
+            android.graphics.Color.rgb(
+                edge.sumOf { android.graphics.Color.red(it) } / edge.size,
+                edge.sumOf { android.graphics.Color.green(it) } / edge.size,
+                edge.sumOf { android.graphics.Color.blue(it) } / edge.size,
+            ), 255,
+        )
+    )
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    fun patch(c: Int, x: Float, y: Float, r: Float, alpha: Int) {
+        paint.shader = android.graphics.RadialGradient(
+            x * w, y * h, r * w,
+            intArrayOf(shade(c, alpha), shade(c, alpha * 3 / 5), shade(c, 0)),
+            floatArrayOf(0f, .5f, 1f), android.graphics.Shader.TileMode.CLAMP,
+        )
+        canvas.drawCircle(x * w, y * h, r * w, paint)
     }
-    val mid = Bitmap.createScaledBitmap(tiny, 48, 64, true)
-    return Bitmap.createScaledBitmap(mid, 320, 480, true).asImageBitmap()
+    // lower patches first, the edge band last so it stays truest where the cover ends
+    patch(others[0], .1f, .73f, .7f, 235)
+    patch(others[1], .92f, .7f, .62f, 230)
+    patch(others[2], .55f, .86f, .72f, 225)
+    patch(others[3], .08f, .97f, .6f, 215)
+    patch(others[4], .97f, .93f, .66f, 215)
+    patch(others[5], .72f, .2f, .8f, 200)
+    patch(others[6], .2f, .1f, .7f, 200)
+    patch(edge[0], .06f, .53f, .52f, 255)
+    patch(edge[1], .4f, .6f, .42f, 240)
+    patch(edge[2], .66f, .5f, .44f, 245)
+    patch(edge[3], .98f, .58f, .5f, 255)
+    paint.shader = android.graphics.LinearGradient(
+        0f, h * .6f, 0f, h.toFloat(),
+        android.graphics.Color.TRANSPARENT, android.graphics.Color.argb(125, 0, 0, 0),
+        android.graphics.Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    return Bitmap.createScaledBitmap(out, 360, 720, true).asImageBitmap()
+}
+
+/**
+ * The backdrop layers. A change of song cross-fades; while the cover is being swiped, [incoming] is
+ * laid over at [amount] (how far the finger got), and if the swipe commits there is nothing left to fade.
+ */
+@Composable
+private fun Backdrop(current: ImageBitmap, incoming: ImageBitmap?, amount: () -> Float, visible: () -> Float) {
+    val last = remember { arrayOf(current) }
+    val previewed = remember { arrayOfNulls<ImageBitmap>(1) }
+    val layer = remember(current) {
+        val from = last[0]
+        last[0] = current
+        Triple(from, current, Animatable(if (previewed[0] === current) 1f else 0f))
+    }
+    if (incoming != null) previewed[0] = incoming
+    LaunchedEffect(layer) { layer.third.animateTo(1f, tween(500)) }
+
+    @Composable
+    fun sheet(image: ImageBitmap, own: () -> Float) = Image(
+        image, null, Modifier.fillMaxSize().graphicsLayer { this.alpha = own() },
+        contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.High,
+    )
+    Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = visible(); compositingStrategy = CompositingStrategy.Offscreen }) {
+        sheet(layer.first) { 1f }
+        sheet(layer.second) { layer.third.value }
+        if (incoming != null) sheet(incoming, amount)
+    }
 }
 
 /**
@@ -708,12 +839,12 @@ private fun DrawScope.meltBottom(m: Float) {
     fun black(a: Float) = Color.Black.copy(alpha = a.coerceIn(0f, 1f))
     drawRect(
         Brush.verticalGradient(
-            .55f to Color.Black, .72f to black(1f - .1f * m), .84f to black(1f - .42f * m),
-            .93f to black(1f - .8f * m), 1f to black(1f - m)
+            .74f to Color.Black, .83f to black(1f - .1f * m), .9f to black(1f - .34f * m),
+            .96f to black(1f - .72f * m), 1f to black(1f - m)
         ),
         blendMode = BlendMode.DstIn
     )
-    listOf(Triple(.04f, .46f, .85f), Triple(.38f, .24f, .5f), Triple(.66f, .36f, .75f), Triple(1f, .52f, .9f)).forEach { (x, r, a) ->
+    listOf(Triple(.04f, .25f, .8f), Triple(.38f, .13f, .45f), Triple(.66f, .2f, .7f), Triple(1f, .28f, .85f)).forEach { (x, r, a) ->
         val centre = Offset(size.width * x, size.height)
         val radius = size.width * r
         drawCircle(
@@ -738,7 +869,7 @@ fun Cover(art: Art, modifier: Modifier, blend: () -> Float = { 0f }) {
                     .graphicsLayer { alpha = blend(); compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
-                        drawRect(Brush.verticalGradient(.52f to Color.Transparent, .86f to Color.Black), blendMode = BlendMode.DstIn)
+                        drawRect(Brush.verticalGradient(.74f to Color.Transparent, .98f to Color.Black), blendMode = BlendMode.DstIn)
                     },
                 alignment = Alignment.TopCenter, contentScale = ContentScale.Crop, filterQuality = FilterQuality.High
             )
@@ -945,6 +1076,15 @@ fun QueueList(model: NowPlayingModel, say: (String) -> Unit) {
         }
     }
 
+    /* a reorder (shuffle) must not drag the scroll position along with the old first row */
+    val order = items.map { it.first }
+    remember(order) {
+        Snapshot.withoutReadObservation {
+            state.requestScrollToItem(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+        }
+        order
+    }
+
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.spacedBy(10.dp)) {
             Pill(SHUFFLE, model.shuffle) {
@@ -1023,7 +1163,7 @@ fun QueueList(model: NowPlayingModel, say: (String) -> Unit) {
                 val lift by animateFloatAsState(if (drag && !settling) 1f else 0f, spring(.7f, 500f), label = "lift")
                 val card = RoundedCornerShape(18.dp)
                 Row(
-                    (if (drag) Modifier.zIndex(1f) else Modifier.animateItem())
+                    (if (drag) Modifier.zIndex(1f) else Modifier.animateItem(placementSpec = spring(.82f, 260f, IntOffset.VisibilityThreshold)))
                         .fillMaxWidth().height(64.dp)
                         .graphicsLayer {
                             if (drag) {

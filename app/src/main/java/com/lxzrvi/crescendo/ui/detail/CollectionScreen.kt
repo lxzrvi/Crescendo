@@ -1,0 +1,254 @@
+package com.lxzrvi.crescendo.ui.detail
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
+import com.lxzrvi.crescendo.data.CollectionDetail
+import com.lxzrvi.crescendo.data.CustomCovers
+import com.lxzrvi.crescendo.data.MediaCard
+import com.lxzrvi.crescendo.data.Saved
+import com.lxzrvi.crescendo.ui.SpinningLoader
+import com.lxzrvi.crescendo.ui.music.MusicViewModel
+import com.lxzrvi.crescendo.ui.nowplaying.Ico
+import com.lxzrvi.crescendo.ui.theme.Inter
+import kotlinx.coroutines.delay
+
+private val Orders = listOf("Default order", "Title A to Z", "Shortest first", "Longest first")
+
+/** Album / playlist page. */
+@Composable
+internal fun CollectionScreen(
+    vm: MusicViewModel,
+    card: MediaCard,
+    close: () -> Unit,
+    hideCover: () -> Boolean,
+    report: (Rect, Any?) -> Unit,
+) {
+    val context = LocalContext.current
+    var detail by remember { mutableStateOf<CollectionDetail?>(null) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var loadedAt by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(attempt) {
+        failed = null
+        runCatching { vm.collectionDetail(card) }
+            .onSuccess { detail = it; loadedAt = System.currentTimeMillis(); if (it == null) failed = "Couldn't open this" }
+            .onFailure { failed = it.message ?: "Couldn't open this" }
+    }
+
+    val isList = card is MediaCard.Playlist
+    val custom = if (isList) CustomCovers.get(card.id) else null
+    val cover: Any? = custom ?: detail?.thumbnail ?: card.thumbnail
+    val tint = rememberTint(cover)
+    val now = rememberNow()
+    val toaster = remember { Toaster() }
+    var order by remember { mutableIntStateOf(0) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val all = detail?.tracks.orEmpty()
+    val sorted = remember(all, order) {
+        when (order) {
+            1 -> all.sortedBy { it.title.lowercase() }
+            2 -> all.sortedBy { it.durationSeconds ?: Int.MAX_VALUE }
+            3 -> all.sortedByDescending { it.durationSeconds ?: 0 }
+            else -> all
+        }
+    }
+    val tracks = if (query.isBlank()) sorted else sorted.filter { it.title.contains(query.trim(), ignoreCase = true) }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) toaster.say(if (CustomCovers.set(context, card.id, uri)) "Cover updated" else "Couldn't use that picture")
+    }
+    BackHandler(searching) { searching = false; query = "" }
+
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            drawRect(Brush.verticalGradient(0f to tint.dominant.times(.7f), .55f to tint.deep, 1f to PageEnd))
+        }
+    ) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = status + 62.dp, bottom = 190.dp)) {
+            item(key = "hero") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Picture(
+                        cover,
+                        Modifier.padding(top = 6.dp).size(184.dp)
+                            .onGloballyPositioned { report(it.boundsInRoot(), large(cover)) }
+                            .graphicsLayer { alpha = if (hideCover()) 0f else 1f }
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable(enabled = isList) {
+                                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                    )
+                    Text(
+                        detail?.title ?: card.title, color = Color.White, fontSize = 24.sp, lineHeight = 29.sp,
+                        fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 16.dp).rise(0, 1, loadedAt),
+                    )
+                    Text(
+                        detail?.meta?.ifBlank { null } ?: card.subtitle, color = Color.White.copy(.65f), fontSize = 12.5.sp,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
+                    )
+                    detail?.by?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 5.dp))
+                    }
+                    Box(Modifier.padding(top = 20.dp, bottom = 14.dp)) {
+                        ActionRow(
+                            tint,
+                            playing = now.playing && all.any { it.id == now.id },
+                            shuffled = now.shuffled,
+                            added = Saved.has(card.id),
+                            onShuffle = {
+                                CRIPlayerManager.toggleShuffle()
+                                toaster.say(if (now.shuffled) "Shuffle off" else "Shuffle enabled")
+                            },
+                            onPlay = { playOrPause(sorted, now) },
+                            onAdd = { toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library") },
+                        )
+                    }
+                }
+            }
+            when {
+                failed != null -> item(key = "failed") {
+                    Text(
+                        "$failed. Tap to retry", color = Color.White.copy(.65f), fontSize = 13.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().clickable { attempt++ }.padding(24.dp),
+                    )
+                }
+                detail == null -> item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(top = 24.dp), Alignment.Center) { SpinningLoader(Color.White) }
+                }
+                tracks.isEmpty() -> item(key = "none") {
+                    Text(
+                        if (query.isBlank()) "No playable songs" else "No match", color = Color.White.copy(.6f), fontSize = 13.sp,
+                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    )
+                }
+                else -> itemsIndexed(tracks, key = { _, t -> t.id }) { i, track ->
+                    SongRow(
+                        track, tint, track.id == now.id,
+                        Modifier.animateItem(placementSpec = spring(.82f, 260f)).rise(0, i + 3, loadedAt),
+                        toaster::say,
+                    ) { vm.playSong(track, sorted) }
+                }
+            }
+        }
+
+        /* back button and the search / sort / more pill */
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp)) {
+            GlassButton(BACK) { close() }
+            val width by animateDpAsState(if (searching) maxWidth - 46.dp else 118.dp, tween(420, easing = Ease), label = "pill")
+            val extra by animateDpAsState(if (searching) 0.dp else 38.dp, tween(420, easing = Ease), label = "extra")
+            Row(
+                Modifier.align(Alignment.TopEnd).width(width).height(38.dp).clip(CircleShape)
+                    .background(if (searching) Color(0xE0140E0A) else Color.White.copy(.14f))
+                    .border(.5.dp, Color.White.copy(.14f), CircleShape),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (searching) {
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { delay(120); focus.requestFocus() }
+                    BasicTextField(
+                        query, { query = it }, singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontFamily = Inter),
+                        cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier.weight(1f).padding(start = 16.dp).focusRequester(focus),
+                        decorationBox = { field ->
+                            if (query.isEmpty()) Text("Search tracks...", color = Color.White.copy(.5f), fontSize = 14.sp)
+                            field()
+                        },
+                    )
+                }
+                Box(Modifier.size(38.dp).bounce(CircleShape, .82f) { searching = !searching; if (!searching) query = "" }, Alignment.Center) {
+                    Ico(if (searching) CLOSE else FIND, Color.White, Modifier.size(17.dp))
+                }
+                Box(
+                    Modifier.width(extra).height(38.dp).bounce(CircleShape, .82f) {
+                        order = (order + 1) % Orders.size
+                        toaster.say(Orders[order])
+                    }.background(Color.White.copy(if (order > 0) .16f else 0f)),
+                    Alignment.Center,
+                ) { if (extra > 8.dp) Ico(SORT, Color.White, Modifier.size(16.dp)) }
+                var menu by remember { mutableStateOf(false) }
+                Box(Modifier.width(extra).height(38.dp).bounce(CircleShape, .82f) { menu = true }, Alignment.Center) {
+                    if (extra > 8.dp) Ico(MORE, Color.White, Modifier.size(17.dp))
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text("Share") }, onClick = {
+                            menu = false
+                            val url = if (isList) "https://music.youtube.com/playlist?list=${card.id.removePrefix("VL")}"
+                            else "https://music.youtube.com/browse/${card.id}"
+                            share(context, detail?.title ?: card.title, url)
+                        })
+                        DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
+                            menu = false
+                            CRIPlayerManager.enqueue(sorted)
+                            toaster.say("Added ${sorted.size} songs")
+                        })
+                    }
+                }
+            }
+        }
+        ToastView(toaster, Modifier.align(Alignment.TopCenter))
+    }
+}
+
+private fun Color.times(k: Float) = Color(red * k, green * k, blue * k)

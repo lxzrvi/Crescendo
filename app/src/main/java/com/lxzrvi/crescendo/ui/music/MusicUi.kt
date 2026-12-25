@@ -47,6 +47,8 @@ import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.ui.SpinningLoader
+import com.lxzrvi.crescendo.ui.detail.CoverSpot
+import androidx.compose.runtime.remember
 
 /** Minimal colour contract so these components work inside the dock's monochrome palette. */
 data class MusicColors(
@@ -129,11 +131,12 @@ fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, mod
             contentPadding = PaddingValues(end = 4.dp),
         ) {
             items(shelf.items, key = { it::class.simpleName + it.id }) { card ->
+                val cover = remember { CoverSpot() }
                 Column(
                     Modifier
                         .width(132.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable { onOpen(card) }
+                        .clickable { cover.remember(if (card is MediaCard.Artist) 62f else 18f); onOpen(card) }
                         .padding(4.dp),
                 ) {
                     Artwork(
@@ -142,6 +145,7 @@ fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, mod
                         colors = colors,
                         shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(18.dp),
                         fallback = card.fallbackIcon(),
+                        modifier = cover.track(),
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -176,12 +180,13 @@ fun MediaRow(
     trailing: String? = null,
     onClick: () -> Unit,
 ) {
+    val cover = remember { CoverSpot() }
     Row(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(colors.surface)
-            .clickable(onClick = onClick)
+            .clickable { cover.remember(if (card is MediaCard.Artist) 24f else 14f); onClick() }
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -191,6 +196,7 @@ fun MediaRow(
             colors = colors,
             shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(14.dp),
             fallback = card.fallbackIcon(),
+            modifier = cover.track(),
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

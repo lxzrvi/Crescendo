@@ -28,6 +28,8 @@ import com.metrolist.innertubex.pages.moreQueue
 import com.metrolist.innertubex.pages.syncedLyricsForVideo
 import com.metrolist.innertubex.pages.Section
 import com.metrolist.innertubex.pages.albumPage
+import com.metrolist.innertubex.pages.artistPage
+import com.metrolist.innertubex.pages.PlaylistPage
 import com.metrolist.innertubex.pages.browsePage
 import com.metrolist.innertubex.pages.charts
 import com.metrolist.innertubex.pages.home
@@ -134,11 +136,27 @@ object YouTubeMusic : MusicSource {
     }
 
     private fun applySession(cookie: String?, visitorData: String?, dataSyncId: String?) {
-        innerTube.cookie = cookie
-        if (!visitorData.isNullOrBlank()) innerTube.visitorData = visitorData
-        innerTube.dataSyncId = dataSyncId
-        innerTube.useLoginForBrowse = !cookie.isNullOrBlank()
+        /* brand accounts arrive as "pageId||gaiaId" and must also name the page in a header */
+        val pageId = dataSyncId?.takeIf { it.contains("||") && !it.endsWith("||") }?.substringBefore("||")
+        innerTube.replaceSession(
+            cookie = cookie,
+            visitorData = visitorData?.takeIf { it.isNotBlank() } ?: innerTube.visitorData,
+            dataSyncId = cleanDataSyncId(dataSyncId),
+            authUser = "0",
+            useLoginForBrowse = !cookie.isNullOrBlank(),
+            delegatedSessionId = pageId,
+        )
         _connected.value = !cookie.isNullOrBlank() && innerTube.hasSapCookieAuth()
+    }
+
+    /**
+     * The page config gives DATASYNC_ID as "gaiaId||" (personal) or "pageId||gaiaId" (brand account).
+     * The API only accepts one id; sending the raw value makes every signed-in request come back empty.
+     */
+    private fun cleanDataSyncId(raw: String?): String? {
+        val id = raw?.takeIf { it.isNotBlank() && it != "null" } ?: return null
+        if (!id.contains("||")) return id
+        return if (id.endsWith("||")) id.substringBefore("||") else id.substringAfter("||")
     }
 
     /** Store + activate a cookie session captured from the WebView login. Returns the account, or null if invalid. */
@@ -158,9 +176,7 @@ object YouTubeMusic : MusicSource {
     }
 
     fun disconnect() {
-        innerTube.cookie = null
-        innerTube.dataSyncId = null
-        innerTube.useLoginForBrowse = false
+        innerTube.replaceSession(null, innerTube.visitorData, null, "0", false)
         _connected.value = false
         _account.value = null
         if (::prefs.isInitialized) prefs.edit().clear().apply()
@@ -239,7 +255,13 @@ object YouTubeMusic : MusicSource {
         }
     }
 
-    override suspend fun likedSongs(): List<Track> = libraryTracks("FEmusic_liked_videos")
+    override suspend fun likedSongs(): List<Track> {
+        val browsed = runCatching { libraryTracks("FEmusic_liked_videos") }
+        browsed.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        // "LM" is the Liked Music playlist – a second way in when the library tab comes back empty.
+        val liked = if (isConnected) runCatching { playlistTracks("LM") }.getOrDefault(emptyList()) else emptyList()
+        return liked.ifEmpty { browsed.getOrThrow() }
+    }
 
     override suspend fun history(): List<Track> = libraryTracks("FEmusic_history", pages = 2)
 
@@ -278,6 +300,10 @@ object YouTubeMusic : MusicSource {
 
     override suspend fun playlistTracks(playlistId: String): List<Track> = withContext(Dispatchers.IO) {
         val page = innerTube.playlistPage(playlistId, setLogin = isConnected) ?: return@withContext emptyList()
+        allTracks(page)
+    }
+
+    private suspend fun allTracks(page: PlaylistPage): List<Track> {
         val out = ArrayList<Track>()
         page.items.items.filterIsInstance<SongItem>().mapTo(out) { it.toTrack() }
         var cont = page.items.continuation
@@ -289,7 +315,50 @@ object YouTubeMusic : MusicSource {
             cont = more.continuation
             n++
         }
-        out.distinctBy { it.id }
+        return out.distinctBy { it.id }
+    }
+
+    override suspend fun artist(browseId: String): ArtistDetail? = withContext(Dispatchers.IO) {
+        val page = innerTube.artistPage(browseId) ?: return@withContext null
+        val songs = page.sections.firstOrNull { s -> s.items.any { it is SongItem } }
+        val items = page.sections.flatMap { it.items }
+        val releases = items.filterIsInstance<AlbumItem>().distinctBy { it.id }
+        ArtistDetail(
+            name = page.artist.title,
+            thumbnail = page.artist.thumbnail,
+            audience = page.subscriberCountText,
+            bio = page.description,
+            songs = songs?.items.orEmpty().filterIsInstance<SongItem>().map { it.toTrack() }.distinctBy { it.id },
+            allSongsId = songs?.more?.id,
+            latest = releases.filter { it.year != null }.maxByOrNull { it.year ?: 0 }?.toCard() as? MediaCard.Album,
+            albums = releases.mapNotNull { it.toCard() },
+            playlists = items.filterIsInstance<PlaylistItem>().distinctBy { it.id }.mapNotNull { it.toCard() },
+        )
+    }
+
+    override suspend fun album(browseId: String): CollectionDetail? = withContext(Dispatchers.IO) {
+        val page = innerTube.albumPage(browseId) ?: return@withContext null
+        val cover = page.album.thumbnail
+        CollectionDetail(
+            title = page.album.title,
+            thumbnail = cover,
+            by = page.album.artists.joinToString(", ") { it.name },
+            meta = listOfNotNull(page.type, page.album.year?.toString()).joinToString(" • "),
+            about = page.description,
+            tracks = page.songs.map { s -> s.toTrack().let { if (it.thumbnail == null) it.copy(thumbnail = cover) else it } }.distinctBy { it.id },
+        )
+    }
+
+    override suspend fun playlist(playlistId: String): CollectionDetail? = withContext(Dispatchers.IO) {
+        val page = innerTube.playlistPage(playlistId, setLogin = isConnected) ?: return@withContext null
+        CollectionDetail(
+            title = page.playlist.title,
+            thumbnail = page.playlist.thumbnail,
+            by = page.playlist.author?.name.orEmpty(),
+            meta = page.countText ?: page.playlist.subtitle.orEmpty(),
+            about = page.description,
+            tracks = allTracks(page),
+        )
     }
 
     override suspend fun albumTracks(browseId: String): List<Track> = withContext(Dispatchers.IO) {

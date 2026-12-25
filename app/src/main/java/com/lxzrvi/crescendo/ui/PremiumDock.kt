@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -124,6 +125,9 @@ import com.lxzrvi.crescendo.ui.music.ShelfHeader
 import com.lxzrvi.crescendo.ui.music.ShelfRow
 import com.lxzrvi.crescendo.ui.music.StatusRow
 import com.lxzrvi.crescendo.ui.music.TrackRow
+import com.lxzrvi.crescendo.ui.detail.DetailHost
+import com.lxzrvi.crescendo.data.Saved
+import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
 import com.lxzrvi.crescendo.ui.nowplaying.isDefault
 import com.lxzrvi.crescendo.ui.nowplaying.rememberArt
@@ -279,11 +283,9 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             ) {
                 SearchPage(query, vm)
             }
-        }
 
-        val opening by vm.opening.collectAsStateWithLifecycle()
-        AnimatedVisibility(opening, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
-            Box(Modifier.fillMaxSize().background(p.bg).pointerInput(Unit) {}, Alignment.Center) { SpinningLoader(p.fg) }
+            /* artist / album / playlist pages sit over the tabs, under the dock */
+            DetailHost(vm)
         }
 
         Dock(
@@ -293,14 +295,22 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             compact = compact && !searching,
             query = query,
             onQuery = { query = it; vm.onQuery(it) },
-            onTab = { tab = it; compact = false },
+            onTab = { tab = it; compact = false; vm.closePages() },
             onExpand = { compact = false },
-            onSearch = { searching = true; compact = false },
+            onSearch = { searching = true; compact = false; vm.closePages() },
             onCloseSearch = { closeSearch() },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(start = 12.dp, end = 12.dp, bottom = 18.dp)
+        )
+
+        /* with the player fully open, a touch must never reach the pages or the dock behind it */
+        val covered by remember { derivedStateOf { NowPlayingSheet.target && NowPlayingSheet.progress.value > .99f } }
+        if (covered) Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+            }
         )
     }
 }
@@ -413,6 +423,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(vm: Musi
         val connected by vm.connected.collectAsStateWithLifecycle()
         LaunchedEffect(connected) { vm.refreshLibrary() }
         Title("Library", if (connected) "Liked songs, playlists and history" else "Connect to see your library")
+    }
+    item(key = "saved") {
+        val saved = Saved.cards
+        if (saved.isNotEmpty()) {
+            ShelfRow(Shelf("Saved in Crescendo", saved), LocalPalette.current.music(), onOpen = { vm.open(it) })
+        }
     }
     item(key = "connect") {
         val connected by vm.connected.collectAsStateWithLifecycle()
@@ -1005,7 +1021,12 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
 
     /* the player draws cover, title and artist itself once it is moving; hide ours so there is only one */
     val own = Modifier.graphicsLayer { alpha = if (NowPlayingSheet.progress.value > .001f) 0f else 1f }
-    SideEffect { NowPlayingSheet.titleColor = p.fg; NowPlayingSheet.artistColor = p.muted }
+    SideEffect {
+        NowPlayingSheet.titleColor = p.fg
+        NowPlayingSheet.artistColor = p.muted
+        NowPlayingSheet.surface = if (p.dark) Color(0xFF232323) else Color(0xFFF7F7F7)
+        if (compact) NowPlayingSheet.nextRect = Rect.Zero
+    }
 
     Row(
         modifier
@@ -1076,11 +1097,15 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                 modifier = Modifier.fillMaxWidth().onGloballyPositioned { NowPlayingSheet.artist = it.boundsInRoot() }.then(own)
             )
         }
-        RoundButton(if (state.playing) Lucide.Pause else Lucide.Play, if (state.playing) "Pause" else "Play") {
-            if (track != null) PlayerController.toggle()
+        Box(Modifier.onGloballyPositioned { NowPlayingSheet.playRect = it.boundsInRoot() }) {
+            RoundButton(if (state.playing) Lucide.Pause else Lucide.Play, if (state.playing) "Pause" else "Play") {
+                if (track != null) PlayerController.toggle()
+            }
         }
         if (!compact) {
-            RoundButton(Lucide.SkipForward, "Next") { PlayerController.next() }
+            Box(Modifier.onGloballyPositioned { NowPlayingSheet.nextRect = it.boundsInRoot() }) {
+                RoundButton(Lucide.SkipForward, "Next") { PlayerController.next() }
+            }
         }
     }
 }

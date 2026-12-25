@@ -79,6 +79,30 @@ data class HomeFeed(
     val next: Any? = null,
 )
 
+/** Everything the artist page shows. Anything YouTube does not send stays null / empty and is hidden. */
+data class ArtistDetail(
+    val name: String,
+    val thumbnail: String?,
+    val audience: String?,
+    val bio: String?,
+    val songs: List<Track>,
+    /** Playlist holding all songs, behind the "All" button. */
+    val allSongsId: String?,
+    val latest: MediaCard.Album?,
+    val albums: List<MediaCard>,
+    val playlists: List<MediaCard>,
+)
+
+/** An album or playlist page. */
+data class CollectionDetail(
+    val title: String,
+    val thumbnail: String?,
+    val by: String,
+    val meta: String,
+    val about: String?,
+    val tracks: List<Track>,
+)
+
 /** Abstraction over the music backend so the UI never talks to InnerTube directly. */
 interface MusicSource {
     suspend fun home(): HomeFeed
@@ -94,6 +118,9 @@ interface MusicSource {
     suspend fun libraryArtists(): List<MediaCard>
     suspend fun playlistTracks(playlistId: String): List<Track>
     suspend fun albumTracks(browseId: String): List<Track>
+    suspend fun artist(browseId: String): ArtistDetail?
+    suspend fun album(browseId: String): CollectionDetail?
+    suspend fun playlist(playlistId: String): CollectionDetail?
     suspend fun radio(videoId: String): List<Track>
     suspend fun resolveStream(videoId: String): ResolvedStream
     /** Lyrics for a song (timed when YouTube has them). Null when none exist. */

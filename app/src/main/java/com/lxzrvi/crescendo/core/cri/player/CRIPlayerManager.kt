@@ -204,8 +204,7 @@ object CRIPlayerManager {
             val count = c.mediaItemCount - start
             if (count > 1) {
                 val rest = List(count) { c.getMediaItemAt(start + it) }.shuffled()
-                c.removeMediaItems(start, c.mediaItemCount)
-                c.addMediaItems(rest)
+                c.replaceMediaItems(start, c.mediaItemCount, rest)
             }
         }
     }
