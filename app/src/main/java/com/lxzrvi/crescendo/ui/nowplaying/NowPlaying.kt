@@ -2,9 +2,6 @@ package com.lxzrvi.crescendo.ui.nowplaying
 
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.layout.layout
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.HazeStyle
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import android.content.Context
 import android.content.Intent
@@ -19,6 +16,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import com.styropyr0.prismal.effects.vibrancy
+import com.styropyr0.prismal.effects.prismalLens
+import com.styropyr0.prismal.effects.prismalBlur
+import com.styropyr0.prismal.drawPrismalGlass
+import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.Job
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
@@ -98,9 +101,12 @@ import androidx.compose.animation.core.VisibilityThreshold
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ImagePlus
-import com.composables.icons.lucide.Sparkles
-import com.lxzrvi.crescendo.ui.detail.HeldMenu
-import com.lxzrvi.crescendo.ui.detail.MenuRow
+import com.lxzrvi.crescendo.ui.detail.SongMenuPopover
+import com.lxzrvi.crescendo.ui.detail.MenuExtra
+import com.lxzrvi.crescendo.ui.music.MusicViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.SkipForward
@@ -250,8 +256,9 @@ fun NowPlaying(onClose: () -> Unit) {
 
     /* lyrics follow the current song */
     val provider = LyricsHub.provider
-    LaunchedEffect(track.id, visible, provider) {
-        val wanted = "${track.id}|${provider.name}"
+    val ownFiles = LyricsHub.customVersion
+    LaunchedEffect(track.id, visible, provider, ownFiles) {
+        val wanted = "${track.id}|${provider.name}|$ownFiles"
         if (!visible || track.id.isBlank() || model.lyricsFor == wanted) return@LaunchedEffect
         model.lyrics = null
         model.lyricsSource = null
@@ -273,17 +280,33 @@ fun NowPlaying(onClose: () -> Unit) {
     var hidden by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var customArt by remember { mutableStateOf(false) }
+    val menuHaze = remember { HazeState() }
+    val vm: MusicViewModel = viewModel()
     var toast by remember { mutableStateOf<String?>(null) }
     var toastId by remember { mutableIntStateOf(0) }
     val spec = spring<Float>(dampingRatio = .93f, stiffness = 260f)
     fun say(s: String) { toast = s; toastId++ }
+    val travelling = remember { arrayOfNulls<Job>(1) }
+    val ease = remember { CubicBezierEasing(.3f, .5f, .2f, 1f) }
     fun open(s: Sheet) {
         mode = s; hidden = false
         if (s != Sheet.None) shown = s
         /* travel from wherever the finger left it, at a pace the eye can follow: a fling must not teleport the cover */
         val to = if (s == Sheet.None) 0f else 1f
-        val millis = (260 + 340 * abs(to - p.value).coerceAtMost(1f)).roundToInt()
-        scope.launch { p.animateTo(to, tween(millis, easing = CubicBezierEasing(.3f, .55f, .2f, 1f))) }
+        travelling[0]?.cancel()
+        travelling[0] = scope.launch {
+            val from = p.value
+            val seconds = .28f + .3f * abs(to - from).coerceAtMost(1f)
+            var done = 0f
+            var last = withFrameNanos { it }
+            while (done < 1f) {
+                val now = withFrameNanos { it }
+                /* a slow frame advances one ordinary step: the cover is seen all the way, never jumping ahead */
+                done = (done + ((now - last) / 1e9f).coerceAtMost(.02f) / seconds).coerceAtMost(1f)
+                last = now
+                p.snapTo(from + (to - from) * ease.transform(done))
+            }
+        }
     }
     var lastToast by remember { mutableStateOf("") }
     LaunchedEffect(toastId) {
@@ -345,13 +368,35 @@ fun NowPlaying(onClose: () -> Unit) {
         }
     }
 
-    val frosted by remember { derivedStateOf { NowPlayingSheet.progress.value in .001f.. .6f } }
-    val frost = HazeStyle(
-        backgroundColor = NowPlayingSheet.backdrop,
-        tints = listOf(HazeTint(NowPlayingSheet.glass)),
-        blurRadius = 32.dp,
-        noiseFactor = 0f,
-        fallbackTint = HazeTint(NowPlayingSheet.surface.copy(alpha = .94f)),
+    /* the pill's live glass grows with it and thins out in step with the finger: no switch to a frosted sheet */
+    val growing by remember { derivedStateOf { NowPlayingSheet.progress.value in .001f.. .995f } }
+    val liquid = NowPlayingSheet.liquid
+    if (growing && liquid != null) Box(
+        Modifier.layout { measurable, constraints ->
+            val full = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+            val (rect, _) = container(NowPlayingSheet.progress.value.coerceIn(0f, 1f), full)
+            val placeable = measurable.measure(
+                Constraints.fixed(rect.width.roundToInt().coerceAtLeast(1), rect.height.roundToInt().coerceAtLeast(1))
+            )
+            layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(rect.left.roundToInt(), rect.top.roundToInt()) }
+        }.drawPrismalGlass(
+            backdrop = liquid,
+            shape = {
+                val (_, round) = container(NowPlayingSheet.progress.value.coerceIn(0f, 1f), Size(1f, 1f))
+                RoundedCornerShape(round.coerceAtLeast(0f))
+            },
+            effects = {
+                val left = 1f - NowPlayingSheet.progress.value.coerceIn(0f, 1f)
+                vibrancy()
+                prismalBlur(4.dp.toPx() * left)
+                prismalLens(16.dp.toPx() * left, 28.dp.toPx() * left)
+            },
+            depthShadow = null,
+            onDrawSurface = {
+                val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
+                drawRect(lerpColor(NowPlayingSheet.glass, Color(0xFF15121F), e * e * (3f - 2f * e)))
+            },
+        )
     )
 
     BoxWithConstraints(
@@ -363,21 +408,17 @@ fun NowPlaying(onClose: () -> Unit) {
                 clip = e < 1f
                 alpha = if (e <= 0f) 0f else 1f
             }
-            .then(if (frosted) Modifier.hazeEffect(NowPlayingSheet.haze, frost) else Modifier)
             .drawWithContent {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
-                /* the fill comes in with the swipe instead of snapping solid under the finger */
-                if (e > 0f) drawRect(
-                    lerpColor(NowPlayingSheet.surface, Color(0xFF15121F), (e / .4f).coerceIn(0f, 1f)),
-                    alpha = (e / .55f).coerceIn(0f, 1f),
-                )
+                /* fully open (or before the glass is ready) the screen stands on its own colour */
+                if (e >= .995f || (e > 0f && NowPlayingSheet.liquid == null)) drawRect(Color(0xFF15121F))
                 drawContent()
                 if (e > 0f && e < 1f) {
                     /* the pill's hairline border travels with the growing shape */
                     val (rect, radius) = container(e, size)
                     val stroke = 1.dp.toPx()
                     drawRoundRect(
-                        NowPlayingSheet.accent.copy(alpha = .85f * (1f - e * e)),
+                        Color.White.copy(alpha = .35f * (1f - e * e)),
                         rect.topLeft + Offset(stroke / 2, stroke / 2),
                         Size(rect.width - stroke, rect.height - stroke),
                         CornerRadius((radius - stroke / 2).coerceAtLeast(0f)),
@@ -432,21 +473,25 @@ fun NowPlaying(onClose: () -> Unit) {
         val swipeDir by remember { derivedStateOf { dragX.value.sign.toInt() } }
         val other = if (swipeDir == 0) null else swipeTo ?: model.queue.getOrNull(model.index + if (swipeDir < 0) 1 else -1)
         val otherArt = other?.takeIf { it.id != track.id }?.let { rememberArt(it) }
+        /* what the menu blurs: recorded only while it is open */
+        val blurred = if (menu) Modifier.hazeSource(menuHaze) else Modifier
+        Box(Modifier.fillMaxSize().then(blurred)) {
         Backdrop(
             art.ambient,
             otherArt?.takeUnless { it.isDefault }?.ambient,
             amount = { (abs(dragX.value) / bw.coerceAtLeast(1f)).coerceIn(0f, 1f) },
-            visible = { (NowPlayingSheet.progress.value / .45f).coerceIn(0f, 1f) },
+            visible = { ((NowPlayingSheet.progress.value - .06f) / .9f).coerceIn(0f, 1f) },
         )
         /* behind the queue or lyrics the upper part is a spread of soft colour patches, not columns */
         Crossfade(art.mesh, Modifier.fillMaxSize().graphicsLayer {
-            alpha = p.value.coerceIn(0f, 1f) * (NowPlayingSheet.progress.value / .45f).coerceIn(0f, 1f)
+            alpha = p.value.coerceIn(0f, 1f) * ((NowPlayingSheet.progress.value - .06f) / .9f).coerceIn(0f, 1f)
             compositingStrategy = CompositingStrategy.Offscreen
         }.drawWithContent {
             drawContent()
             drawRect(Brush.verticalGradient(.45f to Color.Black, .8f to Color.Transparent), blendMode = BlendMode.DstIn)
         }, tween(500), label = "mesh") { mesh ->
             Image(mesh, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.High)
+        }
         }
 
         /* container transform: how far out of the pill we are, and how far the content still has to rise */
@@ -506,7 +551,7 @@ fun NowPlaying(onClose: () -> Unit) {
                         }
                     }
                     detectDragGestures(
-                        onDragStart = { start = root(it); dx = 0f; dy = 0f; axis = 0; tracker.resetTracking() },
+                        onDragStart = { travelling[0]?.cancel(); start = root(it); dx = 0f; dy = 0f; axis = 0; tracker.resetTracking() },
                         onDragEnd = { end() }, onDragCancel = { cancel() }
                     ) { change, amount ->
                         change.consume()
@@ -552,6 +597,7 @@ fun NowPlaying(onClose: () -> Unit) {
                     drawContent()
                     if (!wide) meltBottom((1f - q) * e)
                 }
+                .then(blurred)
                 .playerGestures(true)
         ) {
             Box(
@@ -626,7 +672,7 @@ fun NowPlaying(onClose: () -> Unit) {
                     var dy = 0f
                     val tracker = VelocityTracker()
                     detectVerticalDragGestures(
-                        onDragStart = { dy = 0f; tracker.resetTracking() },
+                        onDragStart = { travelling[0]?.cancel(); dy = 0f; tracker.resetTracking() },
                         onDragEnd = {
                             open(if (dy > 56.dp.toPx() || tracker.calculateVelocity().y > 700f) Sheet.None else mode)
                         },
@@ -662,14 +708,14 @@ fun NowPlaying(onClose: () -> Unit) {
         }
         if (menu && track.id.isNotBlank()) Box(Modifier.zIndex(20f).fillMaxSize()) {
             val side = 36.dp.f()
-            HeldMenu(
-                track = track, from = Rect(dotsX, dotsY, dotsX + side, dotsY + side), corner = 10f, haze = null, lift = false,
+            SongMenuPopover(
+                track = track, anchor = Rect(dotsX, dotsY, dotsX + side, dotsY + side), haze = menuHaze,
+                onStartRadio = { model.addSimilar { n -> say(if (n > 0) "Added $n songs" else "Nothing more to add") } },
+                onOpenArtist = { onClose(); vm.openArtist(it) },
+                onLyricsOffset = { model.wantTiming = true; open(Sheet.Lyrics) },
                 extras = listOfNotNull(
-                    MenuRow(Lucide.Sparkles, "Add similar songs") {
-                        model.addSimilar { n -> say(if (n > 0) "Added $n songs" else "Nothing more to add") }
-                    },
-                    if (CRIArtworkSettings.manualReplacement) MenuRow(Lucide.ImagePlus, "Custom artwork…") { customArt = true } else null,
-                    MenuRow(Lucide.ChevronDown, "Close player") { onClose() },
+                    if (CRIArtworkSettings.manualReplacement) MenuExtra(Lucide.ImagePlus, "Custom artwork…") { customArt = true } else null,
+                    MenuExtra(Lucide.ChevronDown, "Close player") { onClose() },
                 ),
                 onGone = { menu = false },
             )
@@ -866,6 +912,16 @@ private fun soften(src: Bitmap): ImageBitmap {
  */
 private const val SEAM = .545f   // where the cover ends, as a share of the screen height
 
+/** A push of saturation, so the backdrop keeps the cover's life after blurring. */
+private fun vivid(src: Bitmap): Bitmap {
+    val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint().apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(1.55f) })
+    }
+    android.graphics.Canvas(out).drawBitmap(src, 0f, 0f, paint)
+    return out
+}
+
 private fun ambient(src: Bitmap): Pair<ImageBitmap, ImageBitmap> {
     val w = 72
     val h = 156
@@ -964,8 +1020,8 @@ private fun ambient(src: Bitmap): Pair<ImageBitmap, ImageBitmap> {
     }
     val small = Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
     val meshSmall = Bitmap.createBitmap(spreadOut, w, h, Bitmap.Config.ARGB_8888)
-    return Bitmap.createScaledBitmap(small, w * 5, h * 5, true).asImageBitmap() to
-        Bitmap.createScaledBitmap(meshSmall, w * 5, h * 5, true).asImageBitmap()
+    return Bitmap.createScaledBitmap(vivid(small), w * 5, h * 5, true).asImageBitmap() to
+        Bitmap.createScaledBitmap(vivid(meshSmall), w * 5, h * 5, true).asImageBitmap()
 }
 
 /**

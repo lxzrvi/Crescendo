@@ -66,6 +66,11 @@ object LocalStore {
         prefs?.edit()?.putString("history", history.toJsonArray().toString())?.apply()
     }
 
+    fun forget(trackId: String) {
+        history = history.filterNot { it.id == trackId }
+        prefs?.edit()?.putString("history", history.toJsonArray().toString())?.apply()
+    }
+
     fun playlist(id: String): LocalPlaylist? = playlists.firstOrNull { it.id == id }
 
     fun create(name: String = "My Playlist ${playlists.size + 1}"): LocalPlaylist {

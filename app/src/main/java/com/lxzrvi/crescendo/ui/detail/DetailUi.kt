@@ -293,13 +293,14 @@ internal fun playOrPause(tracks: List<Track>, now: Now) {
 @Composable
 internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifier, say: (String) -> Unit, onClick: () -> Unit) {
     val spot = remember { CoverSpot() }
-    val zoom = rememberSongZoom()
+    val hold = rememberHold(true)
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp).bounce(RoundedCornerShape(14.dp), .97f, { zoom(track, spot, 10f) }, onClick)
-            .background(Color.White.copy(if (active) .08f else 0f)).padding(horizontal = 8.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().padding(horizontal = 12.dp).bounce(RoundedCornerShape(14.dp), .97f, { hold.open(track) }, onClick)
+            .then(hold.modifier)
+            .background(Color.White.copy(if (active) .08f else 0f)).padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SmallCover(track, spot.track().size(54.dp).clip(RoundedCornerShape(10.dp)))
+        SmallCover(track, spot.track().size(44.dp).clip(RoundedCornerShape(8.dp)))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
                 track.title, color = if (active) androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .6f) else Color.White, fontSize = 14.sp,
@@ -310,7 +311,7 @@ internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifi
                 fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Box(Modifier.size(34.dp).bounce(CircleShape, .82f) { zoom(track, spot, 10f) }, Alignment.Center) {
+        Box(Modifier.size(34.dp).bounce(CircleShape, .82f) { hold.open(track) }, Alignment.Center) {
             Ico(MORE, Color.White.copy(.7f), Modifier.size(17.dp))
         }
     }

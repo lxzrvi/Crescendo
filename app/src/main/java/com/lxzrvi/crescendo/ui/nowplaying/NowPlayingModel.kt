@@ -30,6 +30,8 @@ class NowPlayingModel {
     var lyricsSource by mutableStateOf<LyricsProvider?>(null)
     var lyricsLoading by mutableStateOf(false)
     var lyricsFor by mutableStateOf<String?>(null)
+    /* set by the menu's "Lyrics offset": the lyrics page opens with its timing strip */
+    var wantTiming by mutableStateOf(false)
 
     val queue: List<Track> get() = s.queue
     val index: Int get() = s.index.coerceAtLeast(0)

@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import com.styropyr0.prismal.PrismalBackdrop
 import dev.chrisbanes.haze.HazeState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -44,6 +45,8 @@ object NowPlayingSheet {
     var accent by mutableStateOf(Color.White)
     /** What the pill's glass is made of; the growing shape keeps blurring with it. */
     val haze = HazeState()
+    /** The live layer the pill's glass samples; the growing shape keeps sampling it. */
+    var liquid by mutableStateOf<PrismalBackdrop?>(null)
     var glass by mutableStateOf(Color(0x99232323))
     var backdrop by mutableStateOf(Color.Black)
     var playRect by mutableStateOf(Rect.Zero)

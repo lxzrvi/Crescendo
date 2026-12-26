@@ -51,7 +51,8 @@ import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.ui.SpinningLoader
 import com.lxzrvi.crescendo.ui.detail.CoverSpot
-import com.lxzrvi.crescendo.ui.detail.rememberSongZoom
+import com.lxzrvi.crescendo.ui.detail.rememberHold
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.remember
 
 /** Minimal colour contract so these components work inside the dock's monochrome palette. */
@@ -138,14 +139,15 @@ fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, mod
         ) {
             items(shelf.items, key = { it::class.simpleName + it.id }) { card ->
                 val cover = remember { CoverSpot() }
-                val zoom = rememberSongZoom()
+                val hold = rememberHold(colors.fg.luminance() > .5f)
                 Column(
                     Modifier
                         .width(156.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .combinedClickable(
-                            onLongClick = if (card is MediaCard.Song) ({ zoom(card.track, cover, 14f) }) else null,
-                        ) { cover.remember(if (card is MediaCard.Artist) 78f else 14f); onOpen(card) },
+                            onLongClick = if (card is MediaCard.Song) ({ hold.open(card.track) }) else null,
+                        ) { cover.remember(if (card is MediaCard.Artist) 78f else 14f); onOpen(card) }
+                        .then(hold.modifier),
                 ) {
                     Artwork(
                         url = card.thumbnail,
@@ -190,23 +192,24 @@ fun MediaRow(
     onClick: () -> Unit,
 ) {
     val cover = remember { CoverSpot() }
-    val zoom = rememberSongZoom()
+    val hold = rememberHold(colors.fg.luminance() > .5f)
     Row(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(colors.surface)
             .combinedClickable(
-                onLongClick = if (card is MediaCard.Song) ({ zoom(card.track, cover, 11f) }) else null,
-            ) { cover.remember(if (card is MediaCard.Artist) 29f else 11f); onClick() }
-            .padding(6.dp),
+                onLongClick = if (card is MediaCard.Song) ({ hold.open(card.track) }) else null,
+            ) { cover.remember(if (card is MediaCard.Artist) 24f else 10f); onClick() }
+            .then(hold.modifier)
+            .background(colors.surface)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(
             url = card.thumbnail,
-            size = 58.dp,
+            size = 46.dp,
             colors = colors,
-            shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(11.dp),
+            shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(9.dp),
             fallback = card.fallbackIcon(),
             modifier = cover.track(),
         )

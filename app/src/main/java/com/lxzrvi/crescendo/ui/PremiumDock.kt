@@ -24,6 +24,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import com.lxzrvi.crescendo.R
+import com.styropyr0.prismal.components.PrismalGlassBottomTabs
+import com.styropyr0.prismal.components.PrismalGlassBottomTab
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.requiredWidth
 import com.styropyr0.prismal.sources.PrismalGlassLayer
 import com.styropyr0.prismal.sources.prismalGlassLayer
 import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
@@ -370,7 +374,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
 // ---------------------------------------------------------------- pages
 
-private val pagePadding = PaddingValues(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 190.dp)
+private val pagePadding = PaddingValues(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 204.dp)
 
 private val Wordmark = FontFamily(Font(R.font.crescendo_mark))
 
@@ -389,16 +393,7 @@ private fun AppHeader(vm: MusicViewModel, onProfile: () -> Unit) {
     }
     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(Color.Black), Alignment.Center) {
-                    /* the launcher art keeps a wide safe margin, so it is drawn larger than its tile */
-                    Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(60.dp))
-                }
-                Text(
-                    "Crescendo", color = p.fg, fontSize = 34.sp, lineHeight = 42.sp, fontFamily = Wordmark,
-                    maxLines = 1, modifier = Modifier.padding(start = 10.dp),
-                )
-            }
+            Text("Crescendo", color = p.fg, fontSize = 36.sp, lineHeight = 44.sp, fontFamily = Wordmark, maxLines = 1)
             Text(
                 account?.name?.let { "$greeting, ${it.substringBefore(' ')}" } ?: greeting,
                 color = p.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -875,7 +870,7 @@ private fun ThemeSegment(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 /* Reads the animated values in the layout phase, so moving never recomposes */
 private fun Modifier.place(x: State<Dp>, y: State<Dp>, width: State<Dp>) = layout { measurable, _ ->
     val w = width.value.roundToPx().coerceAtLeast(0)
-    val h = 56.dp.roundToPx()
+    val h = 64.dp.roundToPx()
     val placeable = measurable.measure(Constraints.fixed(w, h))
     layout(w, h) { placeable.place(x.value.roundToPx(), y.value.roundToPx()) }
 }
@@ -895,18 +890,6 @@ private fun rememberAccent(): Color {
 
 /* One material and one shadow for every floating surface */
 @Composable
-private fun Modifier.glass(backdrop: PrismalGlassLayer): Modifier {
-    val p = LocalPalette.current
-    val accent = rememberAccent()
-    SideEffect { NowPlayingSheet.accent = accent }
-    /* mostly clear: just enough of the page colour to keep the labels readable */
-    return this
-        .liquid(backdrop, CircleShape, p.glass.copy(alpha = p.glass.alpha * .55f), 9.dp)
-        .border(1.dp, Brush.linearGradient(listOf(accent.copy(.8f), accent.copy(.12f), accent.copy(.55f))), CircleShape) // Now Playing opens with the same
-        .pointerInput(Unit) {} // touches must not fall through to the list underneath
-}
-
-@Composable
 private fun Dock(
     glass: PrismalGlassLayer,
     tab: Int,
@@ -920,29 +903,37 @@ private fun Dock(
     onCloseSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BoxWithConstraints(modifier.widthIn(max = 420.dp).fillMaxWidth().height(122.dp)) {
+    BoxWithConstraints(modifier.widthIn(max = 420.dp).fillMaxWidth().height(136.dp)) {
         val full = maxWidth
-        val row = minOf(336.dp, full)
+        val row = minOf(352.dp, full)
         val side = (full - row) / 2
-        val top = 66.dp
+        val top = 72.dp
 
         @Composable
         fun anim(target: Dp) = animateDpAsState(target, snappy(), label = "dock")
 
         val navX = anim(if (searching || compact) 0.dp else side)
-        val navW = anim(if (searching || compact) 56.dp else row - 64.dp)
+        val navW = anim(if (searching || compact) 64.dp else row - 72.dp)
         val searchX = anim(
             when {
-                searching -> 64.dp
-                compact -> full - 56.dp
-                else -> side + row - 56.dp
+                searching -> 72.dp
+                compact -> full - 64.dp
+                else -> side + row - 64.dp
             }
         )
-        val searchW = anim(if (searching) full - 64.dp else 56.dp)
-        val miniX = anim(if (compact) 64.dp else 0.dp)
+        val searchW = anim(if (searching) full - 72.dp else 64.dp)
+        val miniX = anim(if (compact) 72.dp else 0.dp)
         val miniY = anim(if (compact) top else 0.dp)
-        val miniW = anim(if (compact) full - 128.dp else full)
+        val miniW = anim(if (compact) full - 144.dp else full)
         val rowY = rememberUpdatedState(top)
+        val p = LocalPalette.current
+        val accent = rememberAccent()
+        val tint = barTint(p.dark)
+        SideEffect {
+            NowPlayingSheet.accent = accent
+            NowPlayingSheet.liquid = glass
+            NowPlayingSheet.glass = tint
+        }
 
         /* The pill is the closed end of the Now Playing container transform. It stays composed so a
            swipe that started on it keeps tracking the finger. */
@@ -950,22 +941,23 @@ private fun Dock(
             Modifier.place(miniX, miniY, miniW)
                 .onGloballyPositioned { NowPlayingSheet.pill = it.boundsInRoot() }
         ) {
-            MiniPlayer(compact, Modifier.fillMaxSize().glass(glass))
+            MiniPlayer(compact, Modifier.fillMaxSize().liquidPill(glass, tint))
         }
 
         NavPill(
             selected = tab,
             folded = searching || compact,
-            tabWidth = (row - 74.dp) / 3,
+            width = row - 72.dp,
+            glass = glass,
+            accent = accent,
             onTab = onTab,
             onFoldedClick = if (searching) onCloseSearch else onExpand,
             modifier = Modifier.place(navX, rowY, navW),
-            surface = Modifier.glass(glass)
         )
 
         SearchShell(
             searching, query, onQuery, onSearch, onCloseSearch,
-            Modifier.place(searchX, rowY, searchW).glass(glass)
+            Modifier.place(searchX, rowY, searchW).liquidPill(glass, tint)
         )
     }
 }
@@ -973,149 +965,54 @@ private fun Dock(
 private val outlineIcons = listOf(Lucide.House, Lucide.Library, Lucide.Settings)
 private val filledIcons = outlineIcons
 
+/** Prismal's tab bar, with its big travelling droplet; folds into one glass circle. */
 @Composable
 private fun NavPill(
     selected: Int,
     folded: Boolean,
-    tabWidth: Dp,
+    width: Dp,
+    glass: PrismalGlassLayer,
+    accent: Color,
     onTab: (Int) -> Unit,
     onFoldedClick: () -> Unit,
     modifier: Modifier,
-    surface: Modifier
 ) {
     val p = LocalPalette.current
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val tabPx = with(density) { tabWidth.toPx() }
-    val padPx = with(density) { 5.dp.toPx() }
-
-    val position = remember { Animatable(selected.toFloat()) } // in tab units
-    var finger by remember { mutableFloatStateOf(0f) }
-    var dragging by remember { mutableStateOf(false) }
-    var following by remember { mutableStateOf(false) } // icons track the selector until it has landed
-
-    val current by rememberUpdatedState(selected)
-    val isFolded by rememberUpdatedState(folded)
-    val tabCallback by rememberUpdatedState(onTab)
-    val foldedCallback by rememberUpdatedState(onFoldedClick)
-
-    LaunchedEffect(selected) {
-        position.animateTo(selected.toFloat(), snappy())
-        following = false
-    }
-
-    fun select(index: Int) = tabCallback(index)
-
-    /* one step per frame towards the finger: no restarts, so no jumps */
-    LaunchedEffect(dragging) {
-        if (!dragging) return@LaunchedEffect
-        var last = withFrameNanos { it }
-        while (dragging) {
-            val now = withFrameNanos { it }
-            val step = 1f - exp(-(now - last) / 1e9f * 22f)
-            last = now
-            if (dragging) position.snapTo(position.value + (finger - position.value) * step)
-        }
-    }
-
-    Box(
-        modifier
-            .then(surface)
-            .pointerInput(tabPx) {
-                detectTapGestures { tap ->
-                    if (isFolded) foldedCallback()
-                    else select(((tap.x - padPx) / tabPx).toInt().coerceIn(0, 2))
-                }
-            }
-            .pointerInput(tabPx) {
-                fun follow(x: Float) { finger = ((x - padPx) / tabPx - .5f).coerceIn(0f, 2f) }
-                fun release() {
-                    if (!dragging) return
-                    dragging = false
-                    val index = finger.roundToInt()
-                    /* the page switches at once; the selector settles on its own */
-                    if (index != current) tabCallback(index)
-                    else scope.launch {
-                        position.animateTo(index.toFloat(), spring(dampingRatio = .86f, stiffness = 420f))
-                        following = false
-                    }
-                }
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        if (!isFolded) {
-                            follow(it.x)
-                            dragging = true
-                            following = true
-                        }
-                    },
-                    onDragEnd = { release() },
-                    onDragCancel = { release() }
-                ) { change, _ ->
-                    if (!dragging) return@detectHorizontalDragGestures
-                    change.consume()
-                    follow(change.position.x)
-                }
-            }
-    ) {
-        /* Selector: same 5dp gap on all four sides */
-        val pillAlpha by animateFloatAsState(if (folded) 0f else 1f, tween(120), label = "pillAlpha")
-        Box(
-            Modifier
-                .padding(top = 5.dp)
-                .requiredSize(tabWidth, 46.dp)
-                .align(Alignment.TopStart)
-                .graphicsLayer {
-                    translationX = padPx + position.value * tabPx
-                    alpha = pillAlpha
-                }
-                .clip(CircleShape)
-                .background(p.fill)
-        )
-
-        repeat(3) { i ->
-            val active = selected == i
-            val x by animateDpAsState(if (folded && active) 5.dp else 5.dp + tabWidth * i, snappy(), label = "tabX")
-            val width by animateDpAsState(if (folded && active) 46.dp else tabWidth, snappy(), label = "tabW")
-            val visible by animateFloatAsState(if (folded && !active) 0f else 1f, tween(120), label = "tabAlpha")
-            val chosen by animateFloatAsState(if (active) 1f else 0f, tween(180), label = "chosen")
-
-            /* While dragging, icons follow the finger; on tap only the two tabs involved change */
-            val ratio = {
-                if (following) (1f - abs(position.value - i)).coerceIn(0f, 1f) else chosen
-            }
-
-            Box(
-                Modifier
-                    .padding(top = 5.dp)
-                    .align(Alignment.TopStart)
-                    .graphicsLayer {
-                        translationX = x.toPx()
-                        alpha = visible
-                    }
-                    .requiredSize(width, 46.dp)
-                    .clip(CircleShape)
-                    .background(if (folded && active) p.fill else Color.Transparent)
-                    .semantics {
-                        role = Role.Tab
-                        this.selected = active
-                        onClick(label = tabTitles[i]) {
-                            if (folded) onFoldedClick() else select(i)
-                            true
-                        }
-                    },
-                contentAlignment = Alignment.Center
+    val current = rememberUpdatedState(selected)
+    val select = remember { { current.value } }
+    val pick by rememberUpdatedState(onTab)
+    val open by animateFloatAsState(if (folded) 0f else 1f, tween(220), label = "navOpen")
+    Box(modifier) {
+        if (open > 0f) Box(
+            Modifier.wrapContentWidth(Alignment.Start, unbounded = true).requiredWidth(width)
+                .graphicsLayer { alpha = open }
+        ) {
+            PrismalGlassBottomTabs(
+                selectedTabIndex = select,
+                onTabSelected = { if (it != current.value) pick(it) },
+                backdrop = glass,
+                tabsCount = 3,
+                dropletContentTint = accent,
+                pressGlow = if (p.dark) .25f else .7f,
+                renderWithLowOverhead = true,
+                isLightTheme = !p.dark,
             ) {
-                Icon(outlineIcons[i], tabTitles[i], tint = p.muted, modifier = Modifier.graphicsLayer { alpha = 1f - ratio() })
-                Icon(
-                    filledIcons[i], null, tint = p.fg,
-                    modifier = Modifier.graphicsLayer {
-                        val r = ratio()
-                        alpha = r
-                        scaleX = 0.85f + 0.15f * r
-                        scaleY = scaleX
+                repeat(3) { i ->
+                    PrismalGlassBottomTab(onClick = { pick(i) }) {
+                        Icon(outlineIcons[i], tabTitles[i], tint = p.fg, modifier = Modifier.size(24.dp))
+                        Text(tabTitles[i], color = p.fg, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
-                )
+                }
             }
+        }
+        if (open < 1f) Box(
+            Modifier.size(64.dp)
+                .graphicsLayer { alpha = 1f - open }
+                .liquidPill(glass, barTint(p.dark))
+                .clickable(remember { MutableInteractionSource() }, null, onClick = onFoldedClick),
+            Alignment.Center
+        ) {
+            Icon(outlineIcons[selected], tabTitles[selected], tint = accent)
         }
     }
 }
@@ -1159,7 +1056,7 @@ private fun SearchShell(
                 }
             }
         }
-        Box(Modifier.align(Alignment.CenterEnd).size(56.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.align(Alignment.CenterEnd).size(64.dp), contentAlignment = Alignment.Center) {
             RoundButton(Lucide.Search, "Search") { onSearch() }
         }
     }
@@ -1198,8 +1095,7 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     SideEffect {
         NowPlayingSheet.titleColor = p.fg
         NowPlayingSheet.artistColor = p.muted
-        NowPlayingSheet.glass = p.glass
-        NowPlayingSheet.backdrop = p.bg
+                NowPlayingSheet.backdrop = p.bg
         NowPlayingSheet.surface = if (p.dark) Color(0xFF232323) else Color(0xFFF7F7F7)
         if (compact) NowPlayingSheet.nextRect = Rect.Zero
     }

@@ -1,5 +1,9 @@
 package com.lxzrvi.crescendo.ui.music
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.luminance
+import com.lxzrvi.crescendo.ui.detail.rememberHold
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +52,7 @@ fun quickPicks(shelves: List<Shelf>, mine: List<Track>): List<Track> {
     return (songs + mine).distinctBy { it.id }.take(20)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TopPicks(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
@@ -55,10 +60,14 @@ fun TopPicks(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) ->
         LazyRow(Modifier.bleed(), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
             items(cards, key = { it.id }) { card ->
                 val spot = remember { CoverSpot() }
+                val hold = rememberHold(colors.fg.luminance() > .5f)
                 Box(
                     Modifier.size(width = 232.dp, height = 320.dp).clip(RoundedCornerShape(14.dp))
+                        .combinedClickable(
+                            onLongClick = if (card is MediaCard.Song) ({ hold.open(card.track) }) else null,
+                        ) { spot.remember(14f); onOpen(card) }
+                        .then(hold.modifier)
                         .background(colors.surface)
-                        .clickable { spot.remember(14f); onOpen(card) }
                 ) {
                     AsyncImage(large(card.thumbnail), null, spot.track().fillMaxSize(), contentScale = ContentScale.Crop)
                     Column(

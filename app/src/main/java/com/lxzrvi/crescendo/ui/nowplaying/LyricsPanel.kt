@@ -1,5 +1,17 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -72,6 +84,9 @@ private enum class Tool { None, Timing, Settings }
 @Composable
 fun Lyrics(model: NowPlayingModel, height: Dp) {
     var tool by remember { mutableStateOf(Tool.None) }
+    LaunchedEffect(model.wantTiming) {
+        if (model.wantTiming) { tool = Tool.Timing; model.wantTiming = false }
+    }
     BackHandler(tool != Tool.None) { tool = Tool.None }
     val trackId = model.current?.id.orEmpty()
 
@@ -88,26 +103,42 @@ fun Lyrics(model: NowPlayingModel, height: Dp) {
             Round(Lucide.Timer, tool == Tool.Timing) { tool = if (tool == Tool.Timing) Tool.None else Tool.Timing }
             Round(Lucide.Settings, tool == Tool.Settings) { tool = if (tool == Tool.Settings) Tool.None else Tool.Settings }
         }
-        if (tool == Tool.Timing) Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val offset = LyricsHub.offset(trackId)
-            Chip("− 0.5s") { LyricsHub.setOffset(trackId, offset - 500) }
-            Text(
-                (if (offset > 0) "+" else "") + "${offset / 1000f}s", color = Color.White, fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Chip("+ 0.5s") { LyricsHub.setOffset(trackId, offset + 500) }
-            Chip("Reset") { LyricsHub.setOffset(trackId, 0) }
-        }
+        /* the panels float over the lines, so nothing underneath ever moves or reloads */
+        val dim by animateFloatAsState(if (tool == Tool.Settings) 0f else 1f, tween(260), label = "dim")
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            when {
-                tool == Tool.Settings -> LyricsSettings()
-                model.lyricsLoading -> Box(Modifier.fillMaxSize(), Alignment.Center) { SpinningLoader(Color.White, Modifier.size(46.dp)) }
-                else -> LyricLines(model, height, trackId)
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }) {
+                if (model.lyricsLoading) Box(Modifier.fillMaxSize(), Alignment.Center) { SpinningLoader(Color.White, Modifier.size(46.dp)) }
+                else LyricLines(model, height, trackId)
             }
+            androidx.compose.animation.AnimatedVisibility(
+                tool == Tool.Timing, Modifier.align(Alignment.TopCenter),
+                enter = fadeIn(tween(220)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { -it / 2 },
+                exit = fadeOut(tween(160)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 2 },
+            ) { Timing(trackId) }
+            androidx.compose.animation.AnimatedVisibility(
+                tool == Tool.Settings, Modifier.fillMaxSize(),
+                enter = fadeIn(tween(240)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 10 },
+                exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 10 },
+            ) { LyricsSettings(trackId) }
         }
+    }
+}
+
+@Composable
+private fun Timing(trackId: String) {
+    val offset = LyricsHub.offset(trackId)
+    Row(
+        Modifier.padding(top = 6.dp).clip(CircleShape).background(Color.Black.copy(.55f))
+            .pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 8.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Chip("− 0.5s") { LyricsHub.setOffset(trackId, offset - 500) }
+        Text(
+            (if (offset > 0) "+" else "") + "${offset / 1000f}s", color = Color.White, fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Chip("+ 0.5s") { LyricsHub.setOffset(trackId, offset + 500) }
+        Chip("Reset") { LyricsHub.setOffset(trackId, 0) }
     }
 }
 
@@ -162,10 +193,17 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
             val blur by animateDpAsState(if (on || free) 0.dp else 2.4.dp, tween(400), label = "blur")
             val alpha by animateFloatAsState(if (on) 1f else if (free) .6f else .34f, tween(400), label = "alpha")
             val scale by animateFloatAsState(if (on) 1f else rest, spring(.7f, 260f), label = "scale")
-            val rise = remember { Animatable(0f) }
+            /* 1 → 0 as this line takes over */
+            val enter = remember { Animatable(0f) }
             LaunchedEffect(on, effect) {
-                if (on && effect == LyricsEffect.SLIDE) { rise.snapTo(1f); rise.animateTo(0f, tween(460, easing = FastOutSlowInEasing)) }
-                else rise.snapTo(0f)
+                val motion: AnimationSpec<Float>? = when (effect) {
+                    LyricsEffect.SLIDE, LyricsEffect.FLIP -> tween(460, easing = FastOutSlowInEasing)
+                    LyricsEffect.FOCUS -> tween(520, easing = FastOutSlowInEasing)
+                    LyricsEffect.BOUNCE -> spring(.34f, 320f)
+                    else -> null
+                }
+                if (on && motion != null) { enter.snapTo(1f); enter.animateTo(0f, motion) }
+                else enter.snapTo(0f)
             }
             val other = translated?.getOrNull(i)?.takeIf { it.isNotBlank() && !it.equals(item.text, true) }
             val first = if (other != null && !LyricsHub.both) other else item.text
@@ -174,14 +212,17 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
                     .clickable(null, null) { free = false; model.seekLine(i) }
                     .padding(vertical = 10.dp)
                     .graphicsLayer {
-                        this.alpha = alpha * (1f - .5f * rise.value)
-                        translationY = rise.value * 22.dp.toPx()
-                        scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f)
+                        val v = enter.value
+                        this.alpha = alpha * (1f - .5f * v.coerceIn(0f, 1f))
+                        if (effect == LyricsEffect.SLIDE) translationY = v * 22.dp.toPx()
+                        if (effect == LyricsEffect.FLIP) { rotationX = -75f * v; cameraDistance = 14f * density }
+                        val grow = if (effect == LyricsEffect.BOUNCE) scale * (1f - .16f * v) else scale
+                        scaleX = grow; scaleY = grow; transformOrigin = TransformOrigin(0f, .5f)
                     }
-                    .blur(blur, BlurredEdgeTreatment.Unbounded)
+                    .blur(if (effect == LyricsEffect.FOCUS) blur + 9.dp * enter.value.coerceIn(0f, 1f) else blur, BlurredEdgeTreatment.Unbounded)
             ) {
-                if (effect == LyricsEffect.WORDS && model.synced && first == item.text) {
-                    Words(item, lines.getOrNull(i + 1)?.startMs, on, main) { model.lyricTime() }
+                if ((effect == LyricsEffect.WORDS || effect == LyricsEffect.SWEEP) && model.synced && first == item.text) {
+                    Words(item, lines.getOrNull(i + 1)?.startMs, on, main, effect == LyricsEffect.SWEEP) { model.lyricTime() }
                 } else {
                     Text(first, fontSize = main.sp, lineHeight = (main * 1.28f).sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
@@ -209,37 +250,91 @@ private fun timing(line: LyricLine, nextStart: Long?): List<LyricWord> {
     }
 }
 
-/** Each word brightens and lifts a little as it is sung. */
+/** Each word lifts as it is sung; with [sweep] clear white also flows across its letters. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Words(line: LyricLine, nextStart: Long?, on: Boolean, size: Float, now: () -> Long) {
+private fun Words(line: LyricLine, nextStart: Long?, on: Boolean, size: Float, sweep: Boolean, now: () -> Long) {
     val words = remember(line, nextStart) { timing(line, nextStart) }
     FlowRow(Modifier.fillMaxWidth()) {
         words.forEach { word ->
-            Text(
-                word.text, fontSize = size.sp, lineHeight = (size * 1.28f).sp, fontWeight = FontWeight.Bold, color = Color.White,
-                modifier = Modifier.graphicsLayer {
+            fun progress() = ((now() - word.startMs) / (word.endMs - word.startMs).coerceAtLeast(180).toFloat()).coerceIn(0f, 1f)
+            val style = @Composable { modifier: Modifier ->
+                Text(
+                    word.text, fontSize = size.sp, lineHeight = (size * 1.28f).sp, fontWeight = FontWeight.Bold,
+                    color = Color.White, modifier = modifier,
+                )
+            }
+            if (!sweep) style(Modifier.graphicsLayer {
+                if (!on) return@graphicsLayer
+                val t = progress()
+                val eased = t * t * (3f - 2f * t)
+                alpha = .4f + .6f * eased
+                translationY = -3.5.dp.toPx() * eased
+            }) else Box(
+                Modifier.graphicsLayer {
                     if (!on) return@graphicsLayer
-                    val t = ((now() - word.startMs) / (word.endMs - word.startMs).coerceAtLeast(180).toFloat()).coerceIn(0f, 1f)
+                    val t = progress()
                     val eased = t * t * (3f - 2f * t)
-                    alpha = .4f + .6f * eased
-                    translationY = -3.5.dp.toPx() * eased
-                },
-            )
+                    translationY = -3.dp.toPx() * eased
+                    scaleX = 1f + .035f * eased; scaleY = scaleX
+                    transformOrigin = TransformOrigin(0f, 1f)
+                }
+            ) {
+                style(Modifier.graphicsLayer { alpha = if (on) .36f else 1f })
+                if (on) style(
+                    Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+                        drawContent()
+                        /* a soft front, a little wider than a letter, running left to right */
+                        val soft = 18.dp.toPx()
+                        val front = progress() * (this.size.width + soft)
+                        drawRect(
+                            Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = front - soft, endX = front),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun LyricsSettings() {
+private fun LyricsSettings(trackId: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var failed by remember(trackId) { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { failed = !LyricsHub.importCustom(context, trackId, uri) }
+    }
+    fun browse() = pick.launch(arrayOf("*/*"))
+
     Column(
         Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(.34f))
-            .verticalScroll(rememberScrollState()).padding(16.dp),
+            .pointerInput(Unit) { detectTapGestures { } }
+            .verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Title("Lyrics provider")
-        Choices(LyricsProvider.entries, LyricsHub.provider, { it.label }) { LyricsHub.chooseProvider(it) }
+        Choices(LyricsProvider.entries, LyricsHub.provider, { it.label }) {
+            LyricsHub.chooseProvider(it)
+            if (it == LyricsProvider.CUSTOM && !LyricsHub.hasCustom(trackId)) browse()
+        }
+        if (LyricsHub.provider == LyricsProvider.CUSTOM) {
+            val own = LyricsHub.hasCustom(trackId)
+            Text(
+                when {
+                    failed -> "That file could not be read as lyrics"
+                    own -> "Using your file for this song"
+                    else -> "No file for this song yet (.lrc, .ttml, .txt)"
+                },
+                fontSize = 11.sp, color = Color.White.copy(.65f), modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip(if (own) "Change file" else "Choose file") { browse() }
+                if (own) Chip("Remove") { LyricsHub.removeCustom(trackId) }
+            }
+        }
         Title("Translate")
         Choices(LyricsHub.languages, LyricsHub.languages.firstOrNull { it.first == LyricsHub.language }, { it.second }) {
             LyricsHub.chooseLanguage(it.first)
@@ -254,18 +349,27 @@ private fun LyricsSettings() {
 }
 
 @Composable
-private fun Title(text: String) = Text(text, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+private fun Title(text: String) = Text(
+    text, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp),
+)
 
+/* the row itself spans the card, so chips come and go at its edges */
 @Composable
 private fun <T> Choices(all: List<T>, picked: T?, label: (T) -> String, pick: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         all.forEach { item -> Chip(label(item), item == picked) { pick(item) } }
     }
 }
 
 @Composable
 private fun Stepper(title: String, value: Float, set: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(
+        Modifier.padding(end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Box(Modifier.weight(1f)) { Title(title) }
         Chip("−") { set(value - 1) }
         Text("${value.roundToInt()}", color = Color.White, fontSize = 14.sp)

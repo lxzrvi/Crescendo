@@ -2,6 +2,7 @@ package com.lxzrvi.crescendo.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -15,6 +16,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -25,10 +28,12 @@ enum class LyricsProvider(val label: String) {
     BETTER("BetterLyrics"),
     PLUS("LyricsPlus"),
     KUGOU("KuGou"),
-    SIMPMUSIC("SimpMusic"),
+    CUSTOM("Custom"),
 }
 
-enum class LyricsEffect(val label: String) { SCALE("Zoom"), SLIDE("Slide up"), WORDS("Word lift") }
+enum class LyricsEffect(val label: String) {
+    SCALE("Zoom"), SLIDE("Slide up"), WORDS("Word lift"), SWEEP("Apple karaoke"), FOCUS("Focus"), FLIP("Flip"), BOUNCE("Bounce")
+}
 
 data class FoundLyrics(val lyrics: Lyrics, val source: LyricsProvider)
 
@@ -51,6 +56,11 @@ object LyricsHub {
     var mainSize by mutableFloatStateOf(27f)
         private set
     private var offsetVersion by mutableIntStateOf(0)
+    private var folder: File? = null
+
+    /** Goes up when a lyrics file is added or removed, so the player reads again. */
+    var customVersion by mutableIntStateOf(0)
+        private set
 
     val languages = listOf(
         "" to "Off", "en" to "English", "hi" to "Hindi", "ur" to "Urdu", "pa" to "Punjabi", "bn" to "Bangla",
@@ -61,6 +71,7 @@ object LyricsHub {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences("lyrics", Context.MODE_PRIVATE)
         prefs = p
+        folder = File(context.applicationContext.filesDir, "lyrics")
         provider = LyricsProvider.entries.firstOrNull { it.name == p.getString("provider", null) } ?: LyricsProvider.AUTO
         effect = LyricsEffect.entries.firstOrNull { it.name == p.getString("effect", null) } ?: LyricsEffect.SCALE
         language = p.getString("language", "").orEmpty()
@@ -87,6 +98,51 @@ object LyricsHub {
         offsetVersion++
     }
 
+    private fun customFile(trackId: String): File? =
+        folder?.let { File(it, trackId.replace(Regex("[^A-Za-z0-9_-]"), "_")) }
+
+    fun hasCustom(trackId: String): Boolean {
+        customVersion
+        return customFile(trackId)?.isFile == true
+    }
+
+    /** Keeps a copy of the user's .lrc / .ttml / .txt file for this song. False if it cannot be read. */
+    suspend fun importCustom(context: Context, trackId: String, uri: Uri): Boolean {
+        val saved = withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    while (out.size() <= MAX_FILE) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        out.write(chunk, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: return@runCatching false
+                if (bytes.size > MAX_FILE || parse(String(bytes, Charsets.UTF_8)) == null) return@runCatching false
+                val file = customFile(trackId) ?: return@runCatching false
+                file.parentFile?.mkdirs()
+                file.writeBytes(bytes)
+                true
+            }.getOrDefault(false)
+        }
+        if (saved) customVersion++
+        return saved
+    }
+
+    fun removeCustom(trackId: String) {
+        customFile(trackId)?.delete()
+        customVersion++
+    }
+
+    private fun parse(body: String): Lyrics? {
+        val text = body.removePrefix("\uFEFF")
+        return if (text.trimStart().startsWith("<")) ttml(text) else lrc(text) ?: plainText(text)
+    }
+
+    private const val MAX_FILE = 512 * 1024
+
     private val http by lazy { OkHttpClient.Builder().callTimeout(9, TimeUnit.SECONDS).build() }
 
     private fun get(url: String): String? = runCatching {
@@ -102,9 +158,15 @@ object LyricsHub {
     suspend fun find(track: Track, seconds: Int): FoundLyrics? = withContext(Dispatchers.IO) {
         val auto = listOf(
             LyricsProvider.BETTER, LyricsProvider.LRCLIB, LyricsProvider.PLUS,
-            LyricsProvider.YOUTUBE, LyricsProvider.SIMPMUSIC, LyricsProvider.KUGOU,
+            LyricsProvider.YOUTUBE, LyricsProvider.KUGOU,
         )
-        val order = if (provider == LyricsProvider.AUTO) auto else listOf(provider) + auto.filterNot { it == provider }
+        if (provider == LyricsProvider.CUSTOM) {
+            /* without a file for this song, search as usual */
+            val own = runCatching { customFile(track.id)?.takeIf { it.isFile }?.readText()?.let(::parse) }.getOrNull()
+            if (own != null) return@withContext FoundLyrics(own, LyricsProvider.CUSTOM)
+        }
+        val order = if (provider == LyricsProvider.AUTO || provider == LyricsProvider.CUSTOM) auto
+        else listOf(provider) + auto.filterNot { it == provider }
         var plain: FoundLyrics? = null
         for (source in order) {
             val found = runCatching { from(source, track, seconds) }.getOrNull()?.takeIf { it.lines.isNotEmpty() } ?: continue
@@ -119,13 +181,12 @@ object LyricsHub {
         val title = track.title.replace(Regex("""\s*[(\[][^)\]]*(official|video|audio|lyric|from|feat)[^)\]]*[)\]]""", RegexOption.IGNORE_CASE), "").trim()
         val artist = track.artist.split(",", "&", "•").first().trim()
         return when (source) {
-            LyricsProvider.AUTO -> null
+            LyricsProvider.AUTO, LyricsProvider.CUSTOM -> null
             LyricsProvider.YOUTUBE -> YouTubeMusic.lyrics(track.id)
             LyricsProvider.LRCLIB -> lrclib(title, artist, seconds)
             LyricsProvider.BETTER -> better(title, artist, seconds)
             LyricsProvider.PLUS -> plus(title, artist, seconds)
             LyricsProvider.KUGOU -> kugou(title, artist, seconds)
-            LyricsProvider.SIMPMUSIC -> simp(track.id, seconds)
         }
     }
 
@@ -174,7 +235,10 @@ object LyricsHub {
     private fun better(title: String, artist: String, seconds: Int): Lyrics? {
         val extra = if (seconds > 0) arrayOf("d" to seconds.toString()) else emptyArray()
         val body = get(url("https://lyrics-api.boidu.dev/getLyrics", "s" to title, "a" to artist, *extra)) ?: return null
-        val ttml = JSONObject(body).text("ttml").ifBlank { return null }
+        return ttml(JSONObject(body).text("ttml").ifBlank { return null })
+    }
+
+    private fun ttml(ttml: String): Lyrics? {
         val attr = { tag: String, name: String -> Regex("""\b$name="([^"]*)"""").find(tag)?.groupValues?.get(1)?.let(::clock) }
         val lines = Regex("""(<p\b[^>]*>)(.*?)</p>""", RegexOption.DOT_MATCHES_ALL).findAll(ttml).mapNotNull { p ->
             val start = attr(p.groupValues[1], "begin") ?: return@mapNotNull null
@@ -232,15 +296,6 @@ object LyricsHub {
         ) ?: return null
         val content = JSONObject(file).text("content").ifBlank { return null }
         return lrc(String(Base64.decode(content, Base64.DEFAULT), Charsets.UTF_8))
-    }
-
-    private fun simp(videoId: String, seconds: Int): Lyrics? {
-        val body = get("https://api-lyrics.simpmusic.org/v1/$videoId") ?: return null
-        val pick = JSONObject(body).optJSONArray("data")?.objects().orEmpty()
-            .filter { seconds <= 0 || abs(it.optInt("duration") - seconds) <= 10 }
-            .minByOrNull { abs(it.optInt("duration") - seconds) } ?: return null
-        pick.text("syncedLyrics").takeIf { it.isNotBlank() }?.let(::lrc)?.let { return it }
-        return plainText(pick.text("plainLyrics"))
     }
 
     private val translations = HashMap<String, List<String>>()
