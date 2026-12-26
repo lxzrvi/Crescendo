@@ -58,14 +58,14 @@ enum class AppFont(val label: String, private val build: () -> FontFamily) {
 
 object FontSettings {
     private var prefs: SharedPreferences? = null
-    var current by mutableStateOf(AppFont.INTER)
+    var current by mutableStateOf(AppFont.POPPINS)
         private set
 
     fun init(context: Context) {
         if (prefs != null) return
         val store = context.applicationContext.getSharedPreferences("font", Context.MODE_PRIVATE)
         prefs = store
-        current = AppFont.entries.firstOrNull { it.name == store.getString("font", null) } ?: AppFont.INTER
+        current = AppFont.entries.firstOrNull { it.name == store.getString("font", null) } ?: AppFont.POPPINS
     }
 
     fun set(font: AppFont) {

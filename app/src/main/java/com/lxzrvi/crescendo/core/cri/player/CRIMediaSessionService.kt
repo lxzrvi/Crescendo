@@ -18,6 +18,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.lxzrvi.crescendo.MainActivity
 import com.lxzrvi.crescendo.core.cri.CRI
+import com.lxzrvi.crescendo.data.Downloads
 import com.lxzrvi.crescendo.data.YouTubeMusic
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -35,6 +36,7 @@ class CRIMediaSessionService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         YouTubeMusic.init(this)
+        Downloads.init(this)
 
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

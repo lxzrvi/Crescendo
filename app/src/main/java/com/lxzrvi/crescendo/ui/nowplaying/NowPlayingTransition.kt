@@ -40,6 +40,8 @@ object NowPlayingSheet {
 
     /** The pill's own fill and button places, so the growing shape can start as an exact copy of it. */
     var surface by mutableStateOf(Color(0xFF232323))
+    /** Hairline colour taken from the playing cover. */
+    var accent by mutableStateOf(Color.White)
     /** What the pill's glass is made of; the growing shape keeps blurring with it. */
     val haze = HazeState()
     var glass by mutableStateOf(Color(0x99232323))

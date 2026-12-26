@@ -50,13 +50,13 @@ fun quickPicks(shelves: List<Shelf>, mine: List<Track>): List<Track> {
 fun TopPicks(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         ShelfHeader("Top picks", colors)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(cards, key = { it.id }) { card ->
                 val spot = remember { CoverSpot() }
                 Box(
-                    Modifier.size(width = 190.dp, height = 228.dp).clip(RoundedCornerShape(24.dp))
+                    Modifier.size(width = 232.dp, height = 320.dp).clip(RoundedCornerShape(14.dp))
                         .background(colors.surface)
-                        .clickable { spot.remember(24f); onOpen(card) }
+                        .clickable { spot.remember(14f); onOpen(card) }
                 ) {
                     AsyncImage(large(card.thumbnail), null, spot.track().fillMaxSize(), contentScale = ContentScale.Crop)
                     Column(
@@ -80,7 +80,7 @@ fun QuickPicks(tracks: List<Track>, colors: MusicColors, play: (Track) -> Unit) 
         ShelfHeader("Quick picks", colors)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(tracks.chunked(4), key = { it.first().id }) { group ->
-                Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.width(310.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     group.forEach { track -> TrackRow(track, colors) { play(track) } }
                 }
             }

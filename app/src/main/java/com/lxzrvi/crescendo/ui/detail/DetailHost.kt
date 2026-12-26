@@ -22,7 +22,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,6 +68,7 @@ class CoverSpot {
     fun track(): Modifier = Modifier
         .onGloballyPositioned { coords = it }
         .graphicsLayer { alpha = if (this@CoverSpot in FlyOrigin.hidden) 0f else 1f }
+    fun bounds(): Rect? = coords?.takeIf { it.isAttached }?.fullBounds()
     fun remember(cornerDp: Float) {
         FlyOrigin.set(coords?.takeIf { it.isAttached }?.let { Origin(it.fullBounds(), cornerDp, this) })
     }
@@ -106,12 +110,17 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
     LaunchedEffect(Unit) { fade.animateTo(1f, tween(320)) }
     LaunchedEffect(target.isEmpty) { if (!target.isEmpty && !closing) flight.animateTo(1f, tween(440, easing = Ease)) }
 
+    var from by remember { mutableStateOf(entry.origin) }
+
     fun close() {
         if (closing) return
         closing = true
-        /* fly back from where the cover is now; if it was scrolled away there is nothing to fly */
-        val visible = !live.isEmpty && live.bottom > host.top + live.height * .25f
-        if (visible) target = live else target = Rect.Zero
+        /* fly back from where the cover is now (from just above the screen if it was scrolled away),
+           to where the tapped cover is now */
+        val visible = from != null && !live.isEmpty
+        if (visible) target = if (live.bottom < host.top) live.translate(0f, host.top - live.bottom) else live
+        else target = Rect.Zero
+        from = from?.let { old -> old.copy(rect = old.spot.bounds()?.takeIf { it.overlaps(host) } ?: old.rect) }
         scope.launch {
             coroutineScope {
                 if (visible) launch { flight.animateTo(0f, tween(400, easing = FlyBack)) }
@@ -130,13 +139,14 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
         }
     }
 
-    val from = entry.origin
     val flying by remember {
-        derivedStateOf { from != null && picture != null && flight.value < 1f && !target.isEmpty }
+        derivedStateOf { entry.origin != null && picture != null && flight.value < 1f && !target.isEmpty }
     }
-    if (from != null) DisposableEffect(flying) {
-        if (flying) FlyOrigin.hidden.add(from.spot)
-        onDispose { FlyOrigin.hidden.remove(from.spot) }
+    entry.origin?.let { origin ->
+        DisposableEffect(flying) {
+            if (flying) FlyOrigin.hidden.add(origin.spot)
+            onDispose { FlyOrigin.hidden.remove(origin.spot) }
+        }
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { host = it.boundsInRoot() }) {
         Box(
@@ -163,13 +173,15 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
         }
 
         /* kept composed (just invisible) once landed, so flying back never waits for the picture */
-        if (from != null && picture != null) {
+        val origin = from
+        if (origin != null && picture != null) {
             val artist = entry.card is MediaCard.Artist
-            val endCorner = if (artist) 0f else 22f
+            val endCorner = if (artist) 0f else 14f
+            val tint = rememberTint(picture)
             Box(
                 Modifier
                     .layout { measurable, constraints ->
-                        val rect = lerp(from.rect, if (target.isEmpty) from.rect else target, flight.value)
+                        val rect = lerp(origin.rect, if (target.isEmpty) origin.rect else target, flight.value)
                             .translate(-host.left, -host.top)
                         val placeable = measurable.measure(
                             Constraints.fixed(rect.width.roundToInt().coerceAtLeast(0), rect.height.roundToInt().coerceAtLeast(0))
@@ -180,14 +192,18 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
                     }
                     .graphicsLayer {
                         val t = flight.value
-                        alpha = if (!flying) 0f else if (artist) 1f - t else 1f
-                        shape = RoundedCornerShape(lerp(from.corner, endCorner, t).dp)
+                        /* the artist photo lands on an identical one and lets the name show through */
+                        alpha = if (!flying) 0f else if (artist) ((1f - t) / .2f).coerceAtMost(1f) else 1f
+                        shape = RoundedCornerShape(lerp(origin.corner, endCorner, t).dp)
                         clip = true
                     }
             ) {
+                /* the header crops the photo higher than a square card does: travel between the two */
+                val at = if (artist) BiasAlignment(0f, HERO_BIAS * flight.value) else Alignment.Center
                 /* the list's own picture underneath, the sharp one over it */
-                AsyncImage(entry.card.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                AsyncImage(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                AsyncImage(entry.card.thumbnail, null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
+                AsyncImage(picture, null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
+                if (artist) Box(Modifier.fillMaxSize().graphicsLayer { alpha = flight.value }.background(heroShade(tint)))
             }
         }
     }

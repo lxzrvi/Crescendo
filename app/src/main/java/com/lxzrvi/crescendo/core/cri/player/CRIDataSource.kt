@@ -7,11 +7,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import com.lxzrvi.crescendo.core.cri.CRI
 import com.lxzrvi.crescendo.core.cri.model.CRIAudioStream
 import com.lxzrvi.crescendo.core.cri.model.CRIResolveException
 import com.lxzrvi.crescendo.core.cri.resolver.CRIResolver
+import com.lxzrvi.crescendo.data.Downloads
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import kotlin.math.min
@@ -49,6 +51,18 @@ class CRIDataSource(
         openedUri = dataSpec.uri
         position = dataSpec.position
         refreshed = false
+
+        /* a downloaded song plays from the phone */
+        Downloads.file(videoId)?.let { file ->
+            val local = FileDataSource()
+            val length = local.open(dataSpec.buildUpon().setUri(Uri.fromFile(file)).build())
+            upstream = local
+            chunked = false
+            remaining = length
+            chunkRemaining = length
+            transferStarted(dataSpec)
+            return length
+        }
 
         applyStream(resolve(forceRefresh = false), dataSpec)
         try {

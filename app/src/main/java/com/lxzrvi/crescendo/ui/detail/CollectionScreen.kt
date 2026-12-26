@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +73,7 @@ import com.lxzrvi.crescendo.data.CollectionDetail
 import com.lxzrvi.crescendo.data.CustomCovers
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Saved
+import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.ui.SpinningLoader
 import com.lxzrvi.crescendo.ui.music.MusicViewModel
 import com.lxzrvi.crescendo.ui.nowplaying.Ico
@@ -79,6 +81,23 @@ import com.lxzrvi.crescendo.ui.theme.Inter
 import kotlinx.coroutines.delay
 
 private val Orders = listOf("Default order", "Title A to Z", "Shortest first", "Longest first")
+
+/** "A, B, C & 4 more": who is on this list, the most frequent first. */
+private fun artistsIn(tracks: List<Track>): String {
+    val names = tracks.flatMap { it.artist.split(", ") }.filter { it.isNotBlank() }
+        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+    return names.take(3).joinToString(", ") + if (names.size > 3) " & ${names.size - 3} more" else ""
+}
+
+private fun lengthOf(tracks: List<Track>): String {
+    val count = if (tracks.size == 1) "1 track" else "${tracks.size} tracks"
+    val minutes = tracks.sumOf { it.durationSeconds ?: 0 } / 60
+    return when {
+        minutes <= 0 -> count
+        minutes < 60 -> "$count • $minutes min"
+        else -> "$count • ${minutes / 60} hr ${minutes % 60} min"
+    }
+}
 
 /** Album / playlist page. */
 @Composable
@@ -126,7 +145,9 @@ internal fun CollectionScreen(
     }
     BackHandler(searching) { searching = false; query = "" }
     val haptic = LocalHapticFeedback.current
+    val local = card.id.startsWith("local:")
     fun openMenu() {
+        if (local) return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         val name = detail?.title ?: card.title
         val url = if (isList) "https://music.youtube.com/playlist?list=${card.id.removePrefix("VL")}"
@@ -146,17 +167,18 @@ internal fun CollectionScreen(
     DisposableEffect(card.id) { onDispose { CoverMenu.dismiss(card.id) } }
 
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val coverSize = minOf(320, LocalConfiguration.current.screenWidthDp - 88).dp
     val haze = remember { HazeState() }
-    Box(Modifier.fillMaxSize().drawBehind { drawRect(tint.top) }) {
-        LazyColumn(Modifier.fillMaxSize().hazeSource(haze).drawBehind { drawRect(tint.top) }, contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(tint.page) }) {
+        LazyColumn(Modifier.fillMaxSize().hazeSource(haze).drawBehind { drawRect(tint.page) }, contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
             item(key = "hero") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Picture(
                         cover,
-                        Modifier.padding(top = 6.dp).size(184.dp)
+                        Modifier.padding(top = 6.dp).size(coverSize)
                             .onGloballyPositioned { report(it.fullBounds(), large(cover)) }
                             .graphicsLayer { alpha = if (hideCover()) 0f else 1f }
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .combinedClickable(null, null, onLongClick = ::openMenu) {},
                     )
                     Text(
@@ -164,25 +186,29 @@ internal fun CollectionScreen(
                         fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 16.dp).rise(0, 1, loadedAt),
                     )
-                    Text(
-                        detail?.meta?.ifBlank { null } ?: card.subtitle, color = Color.White.copy(.65f), fontSize = 12.5.sp,
-                        textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
+                    val who = remember(all, detail?.by) { artistsIn(all).ifBlank { detail?.by.orEmpty() } }
+                    if (who.isNotBlank()) Text(
+                        who, color = Color.White.copy(.88f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
                     )
-                    detail?.by?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 5.dp))
-                    }
+                    Text(
+                        if (detail == null) card.subtitle else lengthOf(all), color = Color.White.copy(.65f), fontSize = 12.sp,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
+                    )
                     Box(Modifier.padding(top = 20.dp, bottom = 14.dp)) {
                         ActionRow(
                             tint,
                             playing = now.playing && all.any { it.id == now.id },
                             shuffled = now.shuffled,
-                            added = Saved.has(card.id),
+                            added = local || Saved.has(card.id),
                             onShuffle = {
                                 CRIPlayerManager.toggleShuffle()
                                 toaster.say(if (now.shuffled) "Shuffle off" else "Shuffle enabled")
                             },
                             onPlay = { playOrPause(sorted, now) },
-                            onAdd = { toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library") },
+                            onAdd = {
+                                toaster.say(if (local) "Already in your library" else if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
+                            },
                         )
                     }
                 }
@@ -238,21 +264,21 @@ internal fun CollectionScreen(
                         },
                     )
                 }
-                Box(Modifier.size(46.dp).lift { searching = !searching; if (!searching) query = "" }, Alignment.Center) {
+                Box(Modifier.size(46.dp).press { searching = !searching; if (!searching) query = "" }, Alignment.Center) {
                     Ico(if (searching) CLOSE else FIND, Color.White, Modifier.size(20.dp))
                 }
                 Box(
-                    Modifier.width(extra).height(46.dp).lift {
+                    Modifier.width(extra).height(46.dp).press {
                         order = (order + 1) % Orders.size
                         toaster.say(Orders[order])
                     }.background(Color.White.copy(if (order > 0) .16f else 0f)),
                     Alignment.Center,
                 ) { if (extra > 8.dp) Ico(SORT, Color.White, Modifier.size(19.dp)) }
                 var menu by remember { mutableStateOf(false) }
-                Box(Modifier.width(extra).height(46.dp).lift { menu = true }, Alignment.Center) {
+                Box(Modifier.width(extra).height(46.dp).press { menu = true }, Alignment.Center) {
                     if (extra > 8.dp) Ico(MORE, Color.White, Modifier.size(20.dp))
                     DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(text = { Text("Share") }, onClick = {
+                        if (!local) DropdownMenuItem(text = { Text("Share") }, onClick = {
                             menu = false
                             val url = if (isList) "https://music.youtube.com/playlist?list=${card.id.removePrefix("VL")}"
                             else "https://music.youtube.com/browse/${card.id}"

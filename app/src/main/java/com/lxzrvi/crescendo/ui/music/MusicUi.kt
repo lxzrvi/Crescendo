@@ -1,7 +1,9 @@
 package com.lxzrvi.crescendo.ui.music
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.ui.SpinningLoader
 import com.lxzrvi.crescendo.ui.detail.CoverSpot
+import com.lxzrvi.crescendo.ui.detail.rememberSongZoom
 import androidx.compose.runtime.remember
 
 /** Minimal colour contract so these components work inside the dock's monochrome palette. */
@@ -122,28 +125,31 @@ fun ShelfHeader(title: String, colors: MusicColors, action: (@Composable () -> U
 }
 
 /** Horizontal shelf of square cards. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         if (shelf.title.isNotBlank()) ShelfHeader(shelf.title, colors)
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(end = 4.dp),
         ) {
             items(shelf.items, key = { it::class.simpleName + it.id }) { card ->
                 val cover = remember { CoverSpot() }
+                val zoom = rememberSongZoom()
                 Column(
                     Modifier
-                        .width(132.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { cover.remember(if (card is MediaCard.Artist) 62f else 18f); onOpen(card) }
-                        .padding(4.dp),
+                        .width(156.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .combinedClickable(
+                            onLongClick = if (card is MediaCard.Song) ({ zoom(card.track, cover, 14f) }) else null,
+                        ) { cover.remember(if (card is MediaCard.Artist) 78f else 14f); onOpen(card) },
                 ) {
                     Artwork(
                         url = card.thumbnail,
-                        size = 124.dp,
+                        size = 156.dp,
                         colors = colors,
-                        shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(18.dp),
+                        shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(14.dp),
                         fallback = card.fallbackIcon(),
                         modifier = cover.track(),
                     )
@@ -171,6 +177,7 @@ fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, mod
 }
 
 /** One song / result row – same proportions as the dock's list rows. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaRow(
     card: MediaCard,
@@ -181,20 +188,23 @@ fun MediaRow(
     onClick: () -> Unit,
 ) {
     val cover = remember { CoverSpot() }
+    val zoom = rememberSongZoom()
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(colors.surface)
-            .clickable { cover.remember(if (card is MediaCard.Artist) 24f else 14f); onClick() }
-            .padding(10.dp),
+            .combinedClickable(
+                onLongClick = if (card is MediaCard.Song) ({ zoom(card.track, cover, 11f) }) else null,
+            ) { cover.remember(if (card is MediaCard.Artist) 29f else 11f); onClick() }
+            .padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(
             url = card.thumbnail,
-            size = 48.dp,
+            size = 58.dp,
             colors = colors,
-            shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(14.dp),
+            shape = if (card is MediaCard.Artist) CircleShape else RoundedCornerShape(11.dp),
             fallback = card.fallbackIcon(),
             modifier = cover.track(),
         )

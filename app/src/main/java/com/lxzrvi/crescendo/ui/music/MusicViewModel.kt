@@ -10,6 +10,8 @@ import com.lxzrvi.crescendo.ui.detail.FlyOrigin
 import com.lxzrvi.crescendo.data.MusicSource
 import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.data.Favorites
+import com.lxzrvi.crescendo.data.Downloads
+import com.lxzrvi.crescendo.data.LocalStore
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.data.YouTubeMusic
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager as PlayerController
@@ -199,8 +201,34 @@ class MusicViewModel(
 
     suspend fun artistDetail(card: MediaCard): ArtistDetail? = source.artist(card.id)
 
-    suspend fun collectionDetail(card: MediaCard): CollectionDetail? =
-        if (card is MediaCard.Album) source.album(card.id) else source.playlist(card.id)
+    suspend fun collectionDetail(card: MediaCard): CollectionDetail? = when {
+        card.id.startsWith("local:") -> localDetail(card)
+        card is MediaCard.Album -> source.album(card.id)
+        else -> source.playlist(card.id)
+    }
+
+    /** Lists kept on this phone; liked and history also carry the account's. */
+    private fun localDetail(card: MediaCard): CollectionDetail {
+        val tracks = when (card.id) {
+            LocalStore.LIKED -> (LocalStore.liked + library.value.liked).distinctBy { it.id }
+            LocalStore.HISTORY -> (LocalStore.history + library.value.history).distinctBy { it.id }
+            LocalStore.DOWNLOADS -> Downloads.tracks
+            else -> LocalStore.playlist(card.id)?.tracks.orEmpty()
+        }
+        return CollectionDetail(card.title, tracks.firstOrNull()?.thumbnail, "", "", null, tracks)
+    }
+
+    fun openArtist(name: String) {
+        viewModelScope.launch {
+            val artist = runCatching { source.search(name) }.getOrNull()
+                ?.flatMap { it.items }?.filterIsInstance<MediaCard.Artist>()?.firstOrNull()
+            if (artist == null) _toast.value = "Couldn't find $name"
+            else {
+                FlyOrigin.set(null)
+                open(artist)
+            }
+        }
+    }
 
     suspend fun songsOf(playlistId: String): List<Track> = source.playlistTracks(playlistId)
 

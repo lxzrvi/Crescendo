@@ -230,12 +230,12 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                     val spot = remember { CoverSpot() }
                     Row(
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
-                            .bounce(RoundedCornerShape(24.dp), .97f) { spot.remember(18f); vm.open(latest) }
+                            .bounce(RoundedCornerShape(24.dp), .97f) { spot.remember(14f); vm.open(latest) }
                             .frost(heroHaze, RoundedCornerShape(24.dp), Color.White.copy(.08f))
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Picture(latest.thumbnail, spot.track().size(98.dp).clip(RoundedCornerShape(18.dp)))
+                        Picture(latest.thumbnail, spot.track().size(118.dp).clip(RoundedCornerShape(14.dp)))
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text("RECENT", color = androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .4f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                             Text(latest.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -317,11 +317,11 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                         val spot = remember { CoverSpot() }
                         Row(
                             Modifier.rise(generation, i, changedAt, direction).fillMaxWidth().padding(horizontal = 12.dp)
-                                .bounce(RoundedCornerShape(14.dp), .97f) { spot.remember(12f); vm.open(playlist) }
+                                .bounce(RoundedCornerShape(14.dp), .97f) { spot.remember(10f); vm.open(playlist) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Picture(playlist.thumbnail, spot.track().size(56.dp).clip(RoundedCornerShape(12.dp)))
+                            Picture(playlist.thumbnail, spot.track().size(62.dp).clip(RoundedCornerShape(10.dp)))
                             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                 Text(playlist.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(playlist.subtitle, color = Color.White.copy(.55f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -375,21 +375,21 @@ private fun Square(url: String?, modifier: Modifier) {
     }
 }
 
+internal const val HERO_BIAS = -.56f
+
+internal fun heroShade(tint: Tint) = Brush.verticalGradient(
+    0f to Color.Black.copy(.18f), .18f to Color.Transparent, .5f to Color.Transparent,
+    .68f to tint.deep.copy(.45f), .86f to tint.deep.copy(.82f), 1f to tint.deep,
+)
+
 /** The photo, sharp as far as the recent card, then fading into the page colour. */
 @Composable
 private fun Backdrop(photo: Any?, tint: Tint, modifier: Modifier) {
-    val at = BiasAlignment(0f, -.56f)
+    val at = BiasAlignment(0f, HERO_BIAS)
     Box(modifier) {
         Image(painterResource(R.drawable.cover_default_dark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (photo != null) AsyncImage(large(photo), null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(.18f), .18f to Color.Transparent, .5f to Color.Transparent,
-                    .68f to tint.deep.copy(.45f), .86f to tint.deep.copy(.82f), 1f to tint.deep,
-                )
-            )
-        )
+        Box(Modifier.fillMaxSize().background(heroShade(tint)))
     }
 }
 

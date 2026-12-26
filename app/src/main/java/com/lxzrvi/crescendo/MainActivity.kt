@@ -30,7 +30,9 @@ import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkResolver
+import com.lxzrvi.crescendo.data.Downloads
 import com.lxzrvi.crescendo.data.Favorites
+import com.lxzrvi.crescendo.data.LocalStore
 import com.lxzrvi.crescendo.data.Saved
 import com.lxzrvi.crescendo.data.CustomCovers
 import com.lxzrvi.crescendo.data.YouTubeMusic
@@ -61,6 +63,8 @@ class MainActivity : ComponentActivity() {
         Saved.init(this)
         CustomCovers.init(this)
         RecentSearches.init(this)
+        LocalStore.init(this)
+        Downloads.init(this)
         PlayerController.connect(this)
         askNotificationPermission()
 

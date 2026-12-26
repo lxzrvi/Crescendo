@@ -32,6 +32,7 @@ object Favorites {
         val on = !has(track.id)
         ids = if (on) ids + track.id else ids - track.id
         hidden = if (on) hidden - track.id else hidden + track.id
+        LocalStore.setLiked(track, on)
         prefs?.edit()?.putStringSet("ids", ids)?.putStringSet("hidden", hidden)?.apply()
         return on
     }

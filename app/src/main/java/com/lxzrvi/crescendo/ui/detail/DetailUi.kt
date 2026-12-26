@@ -19,7 +19,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -69,6 +72,7 @@ import coil3.toBitmap
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.core.cri.artwork.EmbeddedArtwork
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
+import com.lxzrvi.crescendo.data.Downloads
 import com.lxzrvi.crescendo.data.Favorites
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.ui.nowplaying.DOTS
@@ -150,6 +154,14 @@ private fun tintOf(src: Bitmap): Tint {
     )
 }
 
+/** The page colour of an album or playlist: the cover's dominant colour, deep enough for white text. */
+internal val Tint.page: Color
+    get() {
+        val light = dominant.luminance()
+        val k = if (light > .09f) kotlin.math.sqrt(.09f / light) else 1f
+        return Color(dominant.red * k, dominant.green * k, dominant.blue * k)
+    }
+
 /** A web address scaled up for a header; files the user picked are used as they are. */
 internal fun large(model: Any?): Any? = if (model is String) EmbeddedArtwork.upscale(model) else model
 
@@ -182,12 +194,14 @@ internal fun Picture(model: Any?, modifier: Modifier) {
 }
 
 /** Springs smaller while pressed. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun Modifier.bounce(shape: Shape, to: Float = .9f, onClick: () -> Unit): Modifier {
+internal fun Modifier.bounce(shape: Shape, to: Float = .9f, onLongClick: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val s by animateFloatAsState(if (down) to else 1f, spring(.45f, 600f), label = "bounce")
-    return graphicsLayer { scaleX = s; scaleY = s }.clip(shape).clickable(source, indication = null, onClick = onClick)
+    return graphicsLayer { scaleX = s; scaleY = s }.clip(shape)
+        .combinedClickable(source, indication = null, onLongClick = onLongClick, onClick = onClick)
 }
 
 /** Blurs whatever [haze] holds behind this shape, with [fill] over it. */
@@ -205,29 +219,15 @@ internal fun Modifier.frost(haze: HazeState?, shape: Shape, fill: Color): Modifi
     )
 }
 
-/** A button that rises while pressed and settles back into its place when let go. */
+/** A plain tap: the button stays where it is. */
 @Composable
-internal fun Modifier.lift(onClick: () -> Unit): Modifier {
-    val source = remember { MutableInteractionSource() }
-    val up = remember { Animatable(0f) }
-    LaunchedEffect(source) {
-        source.interactions.collect {
-            if (it is PressInteraction.Press) up.animateTo(1f, spring(.75f, 900f))
-            else up.animateTo(0f, spring(.5f, 380f))
-        }
-    }
-    return graphicsLayer {
-        val v = up.value
-        translationY = -7.dp.toPx() * v
-        scaleX = 1f + .1f * v
-        scaleY = scaleX
-    }.clickable(source, indication = null, onClick = onClick)
-}
+internal fun Modifier.press(onClick: () -> Unit): Modifier =
+    clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
 
 @Composable
 internal fun GlassButton(glyph: Glyph, size: Dp = 46.dp, fill: Color = Color.White.copy(.14f), haze: HazeState? = null, onClick: () -> Unit) {
     Box(
-        Modifier.size(size).lift(onClick).frost(haze, CircleShape, fill),
+        Modifier.size(size).press(onClick).frost(haze, CircleShape, fill),
         Alignment.Center,
     ) { Ico(glyph, Color.White, Modifier.size(size * .48f)) }
 }
@@ -257,7 +257,7 @@ internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: B
     Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
         GlassButton(SHUFFLE, 54.dp, if (shuffled) tint.dominant.copy(.5f) else Color.White.copy(.14f), haze, onShuffle)
         Row(
-            Modifier.height(54.dp).lift(onPlay).frost(haze, CircleShape, tint.dominant.copy(.5f)).padding(horizontal = 34.dp),
+            Modifier.height(54.dp).press(onPlay).frost(haze, CircleShape, tint.dominant.copy(.5f)).padding(horizontal = 34.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Ico(if (playing) PAUSE else PLAY, Color.White, Modifier.size(18.dp))
@@ -291,12 +291,14 @@ internal fun playOrPause(tracks: List<Track>, now: Now) {
 @Composable
 internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifier, say: (String) -> Unit, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val spot = remember { CoverSpot() }
+    val zoom = rememberSongZoom()
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp).bounce(RoundedCornerShape(14.dp), .97f, onClick)
+        modifier.fillMaxWidth().padding(horizontal = 12.dp).bounce(RoundedCornerShape(14.dp), .97f, { zoom(track, spot, 10f) }, onClick)
             .background(Color.White.copy(if (active) .08f else 0f)).padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SmallCover(track, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)))
+        SmallCover(track, spot.track().size(54.dp).clip(RoundedCornerShape(10.dp)))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
                 track.title, color = if (active) androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .6f) else Color.White, fontSize = 14.sp,
@@ -318,6 +320,9 @@ internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifi
                 })
                 DropdownMenuItem(text = { Text(if (Favorites.has(track.id)) "Remove from favourites" else "Add to favourites") }, onClick = {
                     menu = false; say(if (Favorites.toggle(track)) "Added to favourites" else "Removed from favourites")
+                })
+                if (Downloads.has(track.id)) DropdownMenuItem(text = { Text("Remove download") }, onClick = {
+                    menu = false; Downloads.remove(track.id); say("Download removed")
                 })
             }
         }

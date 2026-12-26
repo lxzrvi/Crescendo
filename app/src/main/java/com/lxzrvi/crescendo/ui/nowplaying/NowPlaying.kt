@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.layout.layout
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.HazeStyle
@@ -194,7 +196,10 @@ private fun Density.container(e: Float, size: Size): Pair<Rect, Float> {
     return rect to radius
 }
 
-/** Composed only while the surface is open or moving; see [NowPlayingSheet]. */
+/**
+ * Stays composed while there is a song, so a swipe never waits for the screen to be built; it is only
+ * placed (drawn and touchable) while the surface is open or moving; see [NowPlayingSheet].
+ */
 @Composable
 fun NowPlayingHost() {
     val scope = rememberCoroutineScope()
@@ -204,7 +209,15 @@ fun NowPlayingHost() {
     val keyboard = LocalSoftwareKeyboardController.current
     val showing by remember { derivedStateOf { NowPlayingSheet.target || NowPlayingSheet.progress.value > .02f } }
     LaunchedEffect(showing) { if (showing) { focus.clearFocus(); keyboard?.hide() } }
-    if (NowPlayingSheet.open) NowPlaying(close)
+    val hasTrack by produceState(CRIPlayerManager.state.value.track != null) {
+        CRIPlayerManager.state.collect { value = it.track != null }
+    }
+    if (hasTrack || NowPlayingSheet.open) Box(
+        Modifier.layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) { if (NowPlayingSheet.open) placeable.place(0, 0) }
+        }
+    ) { NowPlaying(close) }
 }
 
 /** Decodes the covers around the current song ahead of time, so a change never shows the default cover. */
@@ -224,14 +237,15 @@ fun NowPlaying(onClose: () -> Unit) {
     val ctx = LocalContext.current
     val model = remember { NowPlayingModel().apply { s = CRIPlayerManager.state.value; tick() } }
     LaunchedEffect(Unit) { CRIPlayerManager.state.collect { model.s = it } }
-    LaunchedEffect(Unit) { while (true) { withFrameNanos { }; model.tick() } }
+    val visible = NowPlayingSheet.open
+    LaunchedEffect(visible) { while (visible) { withFrameNanos { }; model.tick() } }
 
     val track = model.current ?: Track(id = "", title = "Nothing playing", artist = "Pick a song to start")
     val art = rememberArt(track)
 
     /* lyrics follow the current song */
-    LaunchedEffect(track.id) {
-        if (track.id.isBlank() || model.lyricsFor == track.id) return@LaunchedEffect
+    LaunchedEffect(track.id, visible) {
+        if (!visible || track.id.isBlank() || model.lyricsFor == track.id) return@LaunchedEffect
         model.lyrics = null
         model.lyricsLoading = true
         model.lyrics = runCatching { YouTubeMusic.lyrics(track.id) }.getOrNull()
@@ -252,14 +266,26 @@ fun NowPlaying(onClose: () -> Unit) {
     var toastId by remember { mutableIntStateOf(0) }
     val spec = spring<Float>(dampingRatio = .93f, stiffness = 260f)
     fun say(s: String) { toast = s; toastId++ }
-    fun open(s: Sheet) {
+    fun open(s: Sheet, velocity: Float = 0f) {
         mode = s; hidden = false
         if (s != Sheet.None) shown = s
-        scope.launch { p.animateTo(if (s == Sheet.None) 0f else 1f, spec) }
+        scope.launch { p.animateTo(if (s == Sheet.None) 0f else 1f, spec, velocity) }
     }
     var lastToast by remember { mutableStateOf("") }
     LaunchedEffect(toastId) {
         toast?.let { lastToast = it; delay(1400); toast = null }
+    }
+
+    /* closed: the next opening starts fresh */
+    LaunchedEffect(visible) {
+        if (!visible) {
+            mode = Sheet.None
+            hidden = false
+            menu = false
+            customArt = false
+            p.snapTo(0f)
+            dragX.snapTo(0f)
+        }
     }
 
     /* cover slides in from the side after next / previous */
@@ -274,18 +300,21 @@ fun NowPlaying(onClose: () -> Unit) {
     /* predictive back: a sheet peeks closed first; otherwise the player sinks back towards the pill */
     var backing by remember { mutableStateOf(false) }
     var touching by remember { mutableStateOf(false) }
-    PredictiveBackHandler(NowPlayingSheet.target) { events ->
-        val from = mode
-        backing = true
-        try {
-            events.collect { e ->
-                if (from == Sheet.None) NowPlayingSheet.drag(1f - .22f * e.progress) else p.snapTo(1f - .35f * e.progress)
+    /* registered anew at each opening, so it outranks pages opened while the player sat closed */
+    if (visible) {
+        PredictiveBackHandler(NowPlayingSheet.target) { events ->
+            val from = mode
+            backing = true
+            try {
+                events.collect { e ->
+                    if (from == Sheet.None) NowPlayingSheet.drag(1f - .22f * e.progress) else p.snapTo(1f - .35f * e.progress)
+                }
+                if (from != Sheet.None) open(Sheet.None) else onClose()
+            } catch (e: CancellationException) {
+                if (from == Sheet.None) scope.launch { NowPlayingSheet.expand() } else open(from)
+            } finally {
+                backing = false
             }
-            if (from != Sheet.None) open(Sheet.None) else onClose()
-        } catch (e: CancellationException) {
-            if (from == Sheet.None) scope.launch { NowPlayingSheet.expand() } else open(from)
-        } finally {
-            backing = false
         }
     }
 
@@ -334,7 +363,7 @@ fun NowPlaying(onClose: () -> Unit) {
                     val (rect, radius) = container(e, size)
                     val stroke = 1.dp.toPx()
                     drawRoundRect(
-                        NowPlayingSheet.titleColor.copy(alpha = .16f * (1f - e * e)),
+                        NowPlayingSheet.accent.copy(alpha = .85f * (1f - e * e)),
                         rect.topLeft + Offset(stroke / 2, stroke / 2),
                         Size(rect.width - stroke, rect.height - stroke),
                         CornerRadius((radius - stroke / 2).coerceAtLeast(0f)),
@@ -427,8 +456,9 @@ fun NowPlaying(onClose: () -> Unit) {
                                 return
                             }
                             open(
-                                if (mode == Sheet.None) { if (dy < -60.dp.toPx()) Sheet.Queue else Sheet.None }
-                                else if (dy > 70.dp.toPx()) Sheet.None else mode
+                                if (mode == Sheet.None) { if (dy < -40.dp.toPx() || v.y < -900f) Sheet.Queue else Sheet.None }
+                                else if (dy > 70.dp.toPx()) Sheet.None else mode,
+                                -v.y / 320.dp.toPx(),
                             )
                         } else if (axis == 1 && mode == Sheet.None) scope.launch {
                             val to = model.index + if (dx < 0) 1 else -1
@@ -463,6 +493,8 @@ fun NowPlaying(onClose: () -> Unit) {
                         if (axis == 0) {
                             axis = if (abs(dx) > abs(dy)) 1 else 2
                             if (axis == 2 && mode == Sheet.None) shown = Sheet.Queue
+                            /* up and down is measured from where the drag was recognised, or the cover jumps by the slop */
+                            if (axis == 2) { start = now; dx = 0f; dy = 0f }
                         }
                         if (axis == 1 && mode == Sheet.None) scope.launch {
                             val open = model.queue.getOrNull(model.index + if (dx < 0) 1 else -1) != null
@@ -825,21 +857,15 @@ private fun ambient(src: Bitmap): ImageBitmap {
     val top = IntArray(w * seam)
     Bitmap.createScaledBitmap(shrink(cropped, w), w, seam, true).getPixels(top, 0, w, 0, 0, w, seam)
 
-    val full = IntArray(w * h) { i ->
-        val x = i % w
-        val y = i / w
-        val from = if (y < seam) y else (2 * seam - 1 - y).coerceAtLeast(0)
-        top[from * w + x]
-    }
-
-    fun blurred(radius: Int): IntArray {
-        var a = full.copyOf()
+    fun blurred(source: IntArray, width: Int, height: Int, rx: Int, ry: Int): IntArray {
+        var a = source.copyOf()
         var b = IntArray(a.size)
         fun pass(horizontal: Boolean) {
-            val lines = if (horizontal) h else w
-            val length = if (horizontal) w else h
+            val radius = if (horizontal) rx else ry
+            val lines = if (horizontal) height else width
+            val length = if (horizontal) width else height
             for (line in 0 until lines) {
-                fun index(i: Int) = i.coerceIn(0, length - 1).let { if (horizontal) line * w + it else it * w + line }
+                fun index(i: Int) = i.coerceIn(0, length - 1).let { if (horizontal) line * width + it else it * width + line }
                 var r = 0
                 var g = 0
                 var bl = 0
@@ -859,27 +885,47 @@ private fun ambient(src: Bitmap): ImageBitmap {
             }
             val swap = a; a = b; b = swap
         }
-        repeat(3) { pass(true); pass(false) }
+        repeat(3) { if (rx > 0) pass(true); if (ry > 0) pass(false) }
         return a
     }
 
-    val near = blurred(3)
-    val far = blurred(12)
+    /* one colour per column from the foot of the cover: what the cover dissolves into */
+    val from = (seam * .8f).toInt()
+    val foot = IntArray(w) { x ->
+        var r = 0
+        var g = 0
+        var b = 0
+        for (y in from until seam) {
+            val c = top[y * w + x]
+            r += c shr 16 and 255; g += c shr 8 and 255; b += c and 255
+        }
+        val n = seam - from
+        android.graphics.Color.rgb(r / n, g / n, b / n)
+    }
+    val edge = blurred(foot, w, 1, 5, 0)
+
+    /* further down: the lower half of the cover turned over and melted into large patches of colour */
+    val rows = h - seam
+    val below = IntArray(w * rows) { i -> top[(seam - 1 - (i / w) * (seam / 2) / rows) * w + i % w] }
+    val wash = blurred(below, w, rows, 12, 12)
 
     /* very pale covers only: keep the white text readable */
     var light = 0f
-    for (i in seam * w until w * h) light += android.graphics.Color.luminance(far[i])
-    light /= (h - seam) * w
-    val dim = if (light > .25f) .25f / light else 1f
+    for (c in wash) light += android.graphics.Color.luminance(c)
+    light /= wash.size
+    val dim = if (light > .22f) .22f / light else 1f
 
     val out = IntArray(w * h) { i ->
-        val t = ((i / w - seam) / (h - seam).toFloat()).coerceIn(0f, 1f)
-        val soft = (t * 1.7f).coerceAtMost(1f).let { it * it * (3f - 2f * it) }
-        val shade = (1f - .42f * t) * (1f - (1f - dim) * (t * 4f).coerceAtMost(1f))
+        val x = i % w
+        val y = i / w
+        val t = ((y - seam) / rows.toFloat()).coerceIn(0f, 1f)
+        val spread = (t * 1.5f).coerceAtMost(1f).let { it * it * (3f - 2f * it) }
+        val shade = (1f - .4f * t * t) * (1f - (1f - dim) * (t * 3f).coerceAtMost(1f))
+        val far = wash[(y - seam).coerceIn(0, rows - 1) * w + x]
         fun mix(shift: Int): Int {
-            val a = near[i] shr shift and 255
-            val b = far[i] shr shift and 255
-            return ((a + (b - a) * soft) * shade).roundToInt().coerceIn(0, 255)
+            val a = edge[x] shr shift and 255
+            val b = far shr shift and 255
+            return ((a + (b - a) * spread) * shade).roundToInt().coerceIn(0, 255)
         }
         android.graphics.Color.rgb(mix(16), mix(8), mix(0))
     }
@@ -916,27 +962,19 @@ private fun Backdrop(current: ImageBitmap, incoming: ImageBitmap?, amount: () ->
 }
 
 /**
- * Fades the bottom of the cover away along an uneven edge: a long soft gradient with a few large
- * round bites of different sizes, so there is no straight seam. [m] = 0 leaves the cover whole.
+ * Fades the lower part of the cover into the backdrop on a long eased curve, so there is no line where
+ * one ends and the other begins. [m] = 0 leaves the cover whole.
  */
 private fun DrawScope.meltBottom(m: Float) {
     if (m <= 0f) return
-    fun black(a: Float) = Color.Black.copy(alpha = a.coerceIn(0f, 1f))
+    fun keep(a: Float) = Color.Black.copy(alpha = (1f - m * (1f - a)).coerceIn(0f, 1f))
     drawRect(
         Brush.verticalGradient(
-            .74f to Color.Black, .83f to black(1f - .1f * m), .9f to black(1f - .34f * m),
-            .96f to black(1f - .72f * m), 1f to black(1f - m)
+            .52f to Color.Black, .62f to keep(.93f), .71f to keep(.76f), .79f to keep(.53f),
+            .87f to keep(.29f), .94f to keep(.1f), 1f to keep(0f)
         ),
         blendMode = BlendMode.DstIn
     )
-    listOf(Triple(.04f, .25f, .8f), Triple(.38f, .13f, .45f), Triple(.66f, .2f, .7f), Triple(1f, .28f, .85f)).forEach { (x, r, a) ->
-        val centre = Offset(size.width * x, size.height)
-        val radius = size.width * r
-        drawCircle(
-            Brush.radialGradient(0f to black(a * m), .5f to black(a * m * .6f), 1f to Color.Transparent, center = centre, radius = radius),
-            radius, centre, blendMode = BlendMode.DstOut
-        )
-    }
 }
 
 /**
@@ -954,7 +992,7 @@ fun Cover(art: Art, modifier: Modifier, blend: () -> Float = { 0f }) {
                     .graphicsLayer { alpha = blend(); compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
-                        drawRect(Brush.verticalGradient(.74f to Color.Transparent, .98f to Color.Black), blendMode = BlendMode.DstIn)
+                        drawRect(Brush.verticalGradient(.56f to Color.Transparent, .92f to Color.Black), blendMode = BlendMode.DstIn)
                     },
                 alignment = Alignment.TopCenter, contentScale = ContentScale.Crop, filterQuality = FilterQuality.High
             )

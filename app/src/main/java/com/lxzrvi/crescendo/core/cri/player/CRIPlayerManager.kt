@@ -15,6 +15,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.lxzrvi.crescendo.core.cri.CRI
 import com.lxzrvi.crescendo.core.cri.fallback.CRIFallback
 import com.lxzrvi.crescendo.core.cri.health.CRIHealth
+import com.lxzrvi.crescendo.data.LocalStore
 import com.lxzrvi.crescendo.data.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -268,6 +269,7 @@ object CRIPlayerManager {
     private fun sync(p: Player, queueChanged: Boolean = false) {
         val item = p.currentMediaItem
         val prev = _state.value
+        if (p.isPlaying) item?.let { LocalStore.played(it.toTrack()) }
         val queue = if (queueChanged || prev.queue.size != p.mediaItemCount) List(p.mediaItemCount) { p.getMediaItemAt(it).toTrack() } else prev.queue
         _state.value = _state.value.copy(
             queue = queue,
