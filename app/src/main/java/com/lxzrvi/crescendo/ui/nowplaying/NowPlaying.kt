@@ -371,6 +371,8 @@ fun NowPlaying(onClose: () -> Unit) {
     /* the pill's live glass grows with it and thins out in step with the finger: no switch to a frosted sheet */
     val growing by remember { derivedStateOf { NowPlayingSheet.progress.value in .001f.. .995f } }
     val liquid = NowPlayingSheet.liquid
+    /* the glass asks for its shape outside any density scope */
+    val density = LocalDensity.current
     if (growing && liquid != null) Box(
         Modifier.layout { measurable, constraints ->
             val full = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
@@ -382,7 +384,7 @@ fun NowPlaying(onClose: () -> Unit) {
         }.drawPrismalGlass(
             backdrop = liquid,
             shape = {
-                val (_, round) = container(NowPlayingSheet.progress.value.coerceIn(0f, 1f), Size(1f, 1f))
+                val (_, round) = with(density) { container(NowPlayingSheet.progress.value.coerceIn(0f, 1f), Size(1f, 1f)) }
                 RoundedCornerShape(round.coerceAtLeast(0f))
             },
             effects = {
