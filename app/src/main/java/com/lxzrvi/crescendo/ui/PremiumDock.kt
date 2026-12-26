@@ -19,6 +19,14 @@ import com.lxzrvi.crescendo.ui.detail.SongZoomHost
 import com.lxzrvi.crescendo.ui.detail.rememberTint
 import java.util.Calendar
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import com.lxzrvi.crescendo.R
+import com.styropyr0.prismal.sources.PrismalGlassLayer
+import com.styropyr0.prismal.sources.prismalGlassLayer
+import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import kotlin.math.exp
 import androidx.compose.runtime.withFrameNanos
 import com.lxzrvi.crescendo.ui.music.quickPicks
@@ -232,6 +240,7 @@ fun PremiumDockApp() {
 private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     val p = LocalPalette.current
     val haze = NowPlayingSheet.haze
+    val glass = rememberPrismalGlassLayer()
     val vm: MusicViewModel = viewModel()
     val context = LocalContext.current
     val toast by vm.toast.collectAsStateWithLifecycle()
@@ -282,7 +291,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
     Box(Modifier.fillMaxSize().background(bg)) {
         /* Everything inside this box is what the glass blurs */
-        Box(Modifier.fillMaxSize().hazeSource(haze).background(bg)) {
+        Box(Modifier.fillMaxSize().hazeSource(haze).prismalGlassLayer(glass).background(bg)) {
             /* every tab stays composed once built, so a switch only has to place it */
             var built by remember { mutableStateOf(setOf(tab)) }
             LaunchedEffect(Unit) {
@@ -330,7 +339,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
         }
 
         Dock(
-            haze = haze,
+            glass = glass,
             tab = tab,
             searching = searching,
             compact = compact && !searching,
@@ -363,6 +372,8 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
 private val pagePadding = PaddingValues(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 190.dp)
 
+private val Wordmark = FontFamily(Font(R.font.crescendo_mark))
+
 /** "Crescendo" with a greeting under it, and the profile picture at the right. */
 @Composable
 private fun AppHeader(vm: MusicViewModel, onProfile: () -> Unit) {
@@ -378,7 +389,16 @@ private fun AppHeader(vm: MusicViewModel, onProfile: () -> Unit) {
     }
     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Crescendo", color = p.fg, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(Color.Black), Alignment.Center) {
+                    /* the launcher art keeps a wide safe margin, so it is drawn larger than its tile */
+                    Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(60.dp))
+                }
+                Text(
+                    "Crescendo", color = p.fg, fontSize = 34.sp, lineHeight = 42.sp, fontFamily = Wordmark,
+                    maxLines = 1, modifier = Modifier.padding(start = 10.dp),
+                )
+            }
             Text(
                 account?.name?.let { "$greeting, ${it.substringBefore(' ')}" } ?: greeting,
                 color = p.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -875,29 +895,20 @@ private fun rememberAccent(): Color {
 
 /* One material and one shadow for every floating surface */
 @Composable
-private fun Modifier.glass(haze: HazeState): Modifier {
+private fun Modifier.glass(backdrop: PrismalGlassLayer): Modifier {
     val p = LocalPalette.current
     val accent = rememberAccent()
     SideEffect { NowPlayingSheet.accent = accent }
-    val style = HazeStyle(
-        backgroundColor = p.bg,
-        tints = listOf(HazeTint(p.glass)),
-        blurRadius = 32.dp,
-        noiseFactor = 0f,
-        fallbackTint = HazeTint(p.surface.copy(alpha = 0.94f))
-    )
-    val shadow = Color.Black.copy(alpha = if (p.dark) 0.8f else 0.35f)
+    /* mostly clear: just enough of the page colour to keep the labels readable */
     return this
-        .shadow(12.dp, CircleShape, clip = false, ambientColor = shadow, spotColor = shadow)
-        .clip(CircleShape)
-        .hazeEffect(haze, style)
-        .border(1.dp, Brush.linearGradient(listOf(accent.copy(.95f), accent.copy(.3f), accent.copy(.75f))), CircleShape) // Now Playing opens with the same
+        .liquid(backdrop, CircleShape, p.glass.copy(alpha = p.glass.alpha * .55f), 9.dp)
+        .border(1.dp, Brush.linearGradient(listOf(accent.copy(.8f), accent.copy(.12f), accent.copy(.55f))), CircleShape) // Now Playing opens with the same
         .pointerInput(Unit) {} // touches must not fall through to the list underneath
 }
 
 @Composable
 private fun Dock(
-    haze: HazeState,
+    glass: PrismalGlassLayer,
     tab: Int,
     searching: Boolean,
     compact: Boolean,
@@ -939,7 +950,7 @@ private fun Dock(
             Modifier.place(miniX, miniY, miniW)
                 .onGloballyPositioned { NowPlayingSheet.pill = it.boundsInRoot() }
         ) {
-            MiniPlayer(compact, Modifier.fillMaxSize().glass(haze))
+            MiniPlayer(compact, Modifier.fillMaxSize().glass(glass))
         }
 
         NavPill(
@@ -949,12 +960,12 @@ private fun Dock(
             onTab = onTab,
             onFoldedClick = if (searching) onCloseSearch else onExpand,
             modifier = Modifier.place(navX, rowY, navW),
-            surface = Modifier.glass(haze)
+            surface = Modifier.glass(glass)
         )
 
         SearchShell(
             searching, query, onQuery, onSearch, onCloseSearch,
-            Modifier.place(searchX, rowY, searchW).glass(haze)
+            Modifier.place(searchX, rowY, searchW).glass(glass)
         )
     }
 }

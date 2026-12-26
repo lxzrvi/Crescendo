@@ -2,8 +2,10 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.HazeState
+import androidx.compose.ui.draw.blur
+import com.lxzrvi.crescendo.ui.liquid
+import com.styropyr0.prismal.sources.prismalGlassLayer
+import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.DisposableEffect
@@ -168,9 +170,14 @@ internal fun CollectionScreen(
 
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val coverSize = minOf(320, LocalConfiguration.current.screenWidthDp - 88).dp
-    val haze = remember { HazeState() }
+    val list = rememberPrismalGlassLayer()       // the page, seen through the top buttons
+    val behind = rememberPrismalGlassLayer()     // the cover's colours, seen through the action buttons
     Box(Modifier.fillMaxSize().drawBehind { drawRect(tint.page) }) {
-        LazyColumn(Modifier.fillMaxSize().hazeSource(haze).drawBehind { drawRect(tint.page) }, contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
+        /* a soft spread of the cover, so clear glass has colour to bend */
+        Box(Modifier.fillMaxSize().prismalGlassLayer(behind).drawBehind { drawRect(tint.page) }) {
+            Picture(cover, Modifier.fillMaxWidth().height(status + 560.dp).blur(70.dp).graphicsLayer { alpha = .5f })
+        }
+        LazyColumn(Modifier.fillMaxSize().prismalGlassLayer(list), contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
             item(key = "hero") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Picture(
@@ -209,6 +216,7 @@ internal fun CollectionScreen(
                             onAdd = {
                                 toaster.say(if (local) "Already in your library" else if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
                             },
+                            glass = behind,
                         )
                     }
                 }
@@ -241,12 +249,12 @@ internal fun CollectionScreen(
 
         /* back button and the search / sort / more pill */
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp)) {
-            GlassButton(BACK, haze = haze) { close() }
+            GlassButton(BACK, glass = list) { close() }
             val width by animateDpAsState(if (searching) maxWidth - 56.dp else 142.dp, tween(420, easing = Ease), label = "pill")
             val extra by animateDpAsState(if (searching) 0.dp else 46.dp, tween(420, easing = Ease), label = "extra")
             Row(
                 Modifier.align(Alignment.TopEnd).width(width).height(46.dp)
-                    .frost(haze, CircleShape, if (searching) Color.Black.copy(.45f) else Color.White.copy(.14f)),
+                    .liquid(list, CircleShape, if (searching) Color.Black.copy(.45f) else Color.White.copy(.14f)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {

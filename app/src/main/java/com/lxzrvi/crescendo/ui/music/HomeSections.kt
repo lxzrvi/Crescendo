@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
+import com.lxzrvi.crescendo.ui.bleed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -50,7 +52,7 @@ fun quickPicks(shelves: List<Shelf>, mine: List<Track>): List<Track> {
 fun TopPicks(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         ShelfHeader("Top picks", colors)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(Modifier.bleed(), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
             items(cards, key = { it.id }) { card ->
                 val spot = remember { CoverSpot() }
                 Box(
@@ -78,7 +80,7 @@ fun TopPicks(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) ->
 fun QuickPicks(tracks: List<Track>, colors: MusicColors, play: (Track) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         ShelfHeader("Quick picks", colors)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(Modifier.bleed(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
             items(tracks.chunked(4), key = { it.first().id }) { group ->
                 Column(Modifier.width(310.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     group.forEach { track -> TrackRow(track, colors) { play(track) } }

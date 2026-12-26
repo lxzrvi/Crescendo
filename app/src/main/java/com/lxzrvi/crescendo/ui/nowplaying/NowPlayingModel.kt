@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
 import com.lxzrvi.crescendo.data.LyricLine
 import com.lxzrvi.crescendo.data.Lyrics
+import com.lxzrvi.crescendo.data.LyricsHub
+import com.lxzrvi.crescendo.data.LyricsProvider
 import com.lxzrvi.crescendo.data.Track
 
 /**
@@ -25,6 +27,7 @@ class NowPlayingModel {
         internal set
 
     var lyrics by mutableStateOf<Lyrics?>(null)
+    var lyricsSource by mutableStateOf<LyricsProvider?>(null)
     var lyricsLoading by mutableStateOf(false)
     var lyricsFor by mutableStateOf<String?>(null)
 
@@ -49,15 +52,18 @@ class NowPlayingModel {
 
     val synced: Boolean get() = lyrics?.synced == true
 
+    /** Position in the lyrics: playback time plus the listener's own correction. */
+    fun lyricTime(): Long = (time * 1000).toLong() + LyricsHub.offset(current?.id.orEmpty())
+
     /** Index of the lyric line that matches [time]. */
-    fun lineAt(t: Float = time): Int {
+    fun lineAt(): Int {
         val l = lines
         if (l.size <= 1) return 0
         return if (synced) {
-            val ms = (t * 1000).toLong()
+            val ms = lyricTime()
             val i = l.indexOfLast { (it.startMs ?: 0L) <= ms }
             i.coerceIn(0, l.lastIndex)
-        } else (t / dur * l.size).toInt().coerceIn(0, l.lastIndex)
+        } else (time / dur * l.size).toInt().coerceIn(0, l.lastIndex)
     }
 
     fun tick() {
@@ -83,8 +89,9 @@ class NowPlayingModel {
         val l = lines
         val startMs = l.getOrNull(i)?.startMs
         if (synced && startMs != null) {
-            time = startMs / 1000f
-            CRIPlayerManager.seekToMs(startMs)
+            val at = (startMs - LyricsHub.offset(current?.id.orEmpty())).coerceAtLeast(0)
+            time = at / 1000f
+            CRIPlayerManager.seekToMs(at)
         } else seek(i / l.size.toFloat() + .001f)
     }
     fun vol(v: Float) = CRIPlayerManager.setVolume(v)

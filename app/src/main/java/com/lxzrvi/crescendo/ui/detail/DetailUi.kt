@@ -4,6 +4,8 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeState
+import com.lxzrvi.crescendo.ui.liquid
+import com.styropyr0.prismal.sources.PrismalGlassLayer
 import androidx.compose.foundation.interaction.PressInteraction
 import android.content.Context
 import android.content.Intent
@@ -225,9 +227,9 @@ internal fun Modifier.press(onClick: () -> Unit): Modifier =
     clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
 
 @Composable
-internal fun GlassButton(glyph: Glyph, size: Dp = 46.dp, fill: Color = Color.White.copy(.14f), haze: HazeState? = null, onClick: () -> Unit) {
+internal fun GlassButton(glyph: Glyph, size: Dp = 46.dp, fill: Color = Color.White.copy(.14f), glass: PrismalGlassLayer? = null, onClick: () -> Unit) {
     Box(
-        Modifier.size(size).press(onClick).frost(haze, CircleShape, fill),
+        Modifier.size(size).press(onClick).liquid(glass, CircleShape, fill),
         Alignment.Center,
     ) { Ico(glyph, Color.White, Modifier.size(size * .48f)) }
 }
@@ -253,11 +255,11 @@ internal fun Modifier.rise(generation: Int, index: Int, since: Long, dx: Int = 0
 
 /** Shuffle circle, PLAY / PAUSE pill and the add circle. */
 @Composable
-internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: Boolean, onShuffle: () -> Unit, onPlay: () -> Unit, onAdd: () -> Unit, haze: HazeState? = null) {
+internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: Boolean, onShuffle: () -> Unit, onPlay: () -> Unit, onAdd: () -> Unit, glass: PrismalGlassLayer? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlassButton(SHUFFLE, 54.dp, if (shuffled) tint.dominant.copy(.5f) else Color.White.copy(.14f), haze, onShuffle)
+        GlassButton(SHUFFLE, 54.dp, if (shuffled) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass, onShuffle)
         Row(
-            Modifier.height(54.dp).press(onPlay).frost(haze, CircleShape, tint.dominant.copy(.5f)).padding(horizontal = 34.dp),
+            Modifier.height(54.dp).press(onPlay).liquid(glass, CircleShape, tint.dominant.copy(.4f)).padding(horizontal = 34.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Ico(if (playing) PAUSE else PLAY, Color.White, Modifier.size(18.dp))
@@ -266,7 +268,7 @@ internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: B
                 letterSpacing = 1.1.sp, modifier = Modifier.padding(start = 10.dp),
             )
         }
-        GlassButton(if (added) CHECK else PLUS, 54.dp, if (added) tint.dominant.copy(.5f) else Color.White.copy(.14f), haze, onAdd)
+        GlassButton(if (added) CHECK else PLUS, 54.dp, if (added) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass, onAdd)
     }
 }
 
@@ -290,7 +292,6 @@ internal fun playOrPause(tracks: List<Track>, now: Now) {
 
 @Composable
 internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifier, say: (String) -> Unit, onClick: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
     val spot = remember { CoverSpot() }
     val zoom = rememberSongZoom()
     Row(
@@ -309,22 +310,8 @@ internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifi
                 fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Box(Modifier.size(34.dp).bounce(CircleShape, .82f) { menu = true }, Alignment.Center) {
+        Box(Modifier.size(34.dp).bounce(CircleShape, .82f) { zoom(track, spot, 10f) }, Alignment.Center) {
             Ico(MORE, Color.White.copy(.7f), Modifier.size(17.dp))
-            DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem(text = { Text("Play next") }, onClick = {
-                    menu = false; CRIPlayerManager.playNext(track); say("Plays next")
-                })
-                DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
-                    menu = false; CRIPlayerManager.enqueue(listOf(track)); say("Added to queue")
-                })
-                DropdownMenuItem(text = { Text(if (Favorites.has(track.id)) "Remove from favourites" else "Add to favourites") }, onClick = {
-                    menu = false; say(if (Favorites.toggle(track)) "Added to favourites" else "Removed from favourites")
-                })
-                if (Downloads.has(track.id)) DropdownMenuItem(text = { Text("Remove download") }, onClick = {
-                    menu = false; Downloads.remove(track.id); say("Download removed")
-                })
-            }
         }
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import com.lxzrvi.crescendo.ui.bleed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -131,8 +132,9 @@ fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, mod
     Column(modifier.fillMaxWidth()) {
         if (shelf.title.isNotBlank()) ShelfHeader(shelf.title, colors)
         LazyRow(
+            modifier = Modifier.bleed(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(end = 4.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp),
         ) {
             items(shelf.items, key = { it::class.simpleName + it.id }) { card ->
                 val cover = remember { CoverSpot() }

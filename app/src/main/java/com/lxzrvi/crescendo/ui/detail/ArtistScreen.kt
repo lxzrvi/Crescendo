@@ -2,8 +2,9 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.HazeState
+import com.lxzrvi.crescendo.ui.liquid
+import com.styropyr0.prismal.sources.prismalGlassLayer
+import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.DisposableEffect
@@ -186,17 +187,17 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to tint.deep, .5f to tint.deep, 1f to PageEnd))) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 190.dp)) {
             item(key = "hero") {
-                val heroHaze = remember { HazeState() }
+                val heroGlass = rememberPrismalGlassLayer()
                 Box(Modifier.fillMaxWidth()) {
-                    Backdrop(photo, tint, Modifier.matchParentSize().hazeSource(heroHaze).onGloballyPositioned { report(it.fullBounds(), large(photo)) })
+                    Backdrop(photo, tint, Modifier.matchParentSize().prismalGlassLayer(heroGlass).onGloballyPositioned { report(it.fullBounds(), large(photo)) })
                     Column(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(status + 440.dp)) {
                     Box(
                         Modifier.fillMaxSize().combinedClickable(null, null, onLongClick = ::openMenu) {}
                     )
                     Row(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp), Arrangement.SpaceBetween) {
-                        GlassButton(BACK, haze = heroHaze) { close() }
-                        GlassButton(SHARE, haze = heroHaze) { share(context, detail?.name ?: card.title, "https://music.youtube.com/channel/${card.id}") }
+                        GlassButton(BACK, glass = heroGlass) { close() }
+                        GlassButton(SHARE, glass = heroGlass) { share(context, detail?.name ?: card.title, "https://music.youtube.com/channel/${card.id}") }
                     }
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
@@ -221,7 +222,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                                 },
                                 onPlay = { playOrPause(playable, now) },
                                 onAdd = { toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library") },
-                                haze = heroHaze,
+                                glass = heroGlass,
                             )
                         }
                     }
@@ -231,7 +232,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                     Row(
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
                             .bounce(RoundedCornerShape(24.dp), .97f) { spot.remember(14f); vm.open(latest) }
-                            .frost(heroHaze, RoundedCornerShape(24.dp), Color.White.copy(.08f))
+                            .liquid(heroGlass, RoundedCornerShape(24.dp), Color.White.copy(.08f), 14.dp)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

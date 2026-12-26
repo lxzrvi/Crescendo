@@ -19,6 +19,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -66,8 +67,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,6 +96,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.Density
 import androidx.compose.animation.core.VisibilityThreshold
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ImagePlus
+import com.composables.icons.lucide.Sparkles
+import com.lxzrvi.crescendo.ui.detail.HeldMenu
+import com.lxzrvi.crescendo.ui.detail.MenuRow
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.SkipForward
@@ -167,6 +171,7 @@ import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkSettings
 import com.lxzrvi.crescendo.core.cri.artwork.EmbeddedArtwork
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
 import com.lxzrvi.crescendo.data.Favorites
+import com.lxzrvi.crescendo.data.LyricsHub
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.data.YouTubeMusic
 import com.lxzrvi.crescendo.ui.SpinningLoader
@@ -244,13 +249,19 @@ fun NowPlaying(onClose: () -> Unit) {
     val art = rememberArt(track)
 
     /* lyrics follow the current song */
-    LaunchedEffect(track.id, visible) {
-        if (!visible || track.id.isBlank() || model.lyricsFor == track.id) return@LaunchedEffect
+    val provider = LyricsHub.provider
+    LaunchedEffect(track.id, visible, provider) {
+        val wanted = "${track.id}|${provider.name}"
+        if (!visible || track.id.isBlank() || model.lyricsFor == wanted) return@LaunchedEffect
         model.lyrics = null
+        model.lyricsSource = null
         model.lyricsLoading = true
-        model.lyrics = runCatching { YouTubeMusic.lyrics(track.id) }.getOrNull()
+        val seconds = track.durationSeconds ?: (CRIPlayerManager.state.value.durationMs / 1000).toInt()
+        val found = LyricsHub.find(track, seconds)
+        model.lyrics = found?.lyrics
+        model.lyricsSource = found?.source
         model.lyricsLoading = false
-        model.lyricsFor = track.id
+        model.lyricsFor = wanted
     }
 
     val scope = rememberCoroutineScope()
@@ -266,10 +277,13 @@ fun NowPlaying(onClose: () -> Unit) {
     var toastId by remember { mutableIntStateOf(0) }
     val spec = spring<Float>(dampingRatio = .93f, stiffness = 260f)
     fun say(s: String) { toast = s; toastId++ }
-    fun open(s: Sheet, velocity: Float = 0f) {
+    fun open(s: Sheet) {
         mode = s; hidden = false
         if (s != Sheet.None) shown = s
-        scope.launch { p.animateTo(if (s == Sheet.None) 0f else 1f, spec, velocity) }
+        /* travel from wherever the finger left it, at a pace the eye can follow: a fling must not teleport the cover */
+        val to = if (s == Sheet.None) 0f else 1f
+        val millis = (260 + 340 * abs(to - p.value).coerceAtMost(1f)).roundToInt()
+        scope.launch { p.animateTo(to, tween(millis, easing = CubicBezierEasing(.3f, .55f, .2f, 1f))) }
     }
     var lastToast by remember { mutableStateOf("") }
     LaunchedEffect(toastId) {
@@ -407,6 +421,8 @@ fun NowPlaying(onClose: () -> Unit) {
         val bw = if (wide) side else w
         /* the cover runs from the very top down to the song name; it is cropped from the sides, never the top */
         val bh = if (wide) side else max(120.dp.f(), titleY + 16.dp.f())
+        /* how far the cover's foot moves when a sheet opens: the finger and the cover stay together */
+        val travel = max(320.dp.f(), bh - status - 76.dp.f())
         val v = p.value
         val q = v.coerceIn(0f, 1f)
         fun at(x: Float, y: Float, wd: Float, ht: Float) =
@@ -422,6 +438,16 @@ fun NowPlaying(onClose: () -> Unit) {
             amount = { (abs(dragX.value) / bw.coerceAtLeast(1f)).coerceIn(0f, 1f) },
             visible = { (NowPlayingSheet.progress.value / .45f).coerceIn(0f, 1f) },
         )
+        /* behind the queue or lyrics the upper part is a spread of soft colour patches, not columns */
+        Crossfade(art.mesh, Modifier.fillMaxSize().graphicsLayer {
+            alpha = p.value.coerceIn(0f, 1f) * (NowPlayingSheet.progress.value / .45f).coerceIn(0f, 1f)
+            compositingStrategy = CompositingStrategy.Offscreen
+        }.drawWithContent {
+            drawContent()
+            drawRect(Brush.verticalGradient(.45f to Color.Black, .8f to Color.Transparent), blendMode = BlendMode.DstIn)
+        }, tween(500), label = "mesh") { mesh ->
+            Image(mesh, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.High)
+        }
 
         /* container transform: how far out of the pill we are, and how far the content still has to rise */
         val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
@@ -440,7 +466,7 @@ fun NowPlaying(onClose: () -> Unit) {
             return this
                 .onGloballyPositioned { coords[0] = it }
                 .pointerInput(w, h) { detectTapGestures { if (mode != Sheet.None) open(Sheet.None) else if (isCover) open(Sheet.Lyrics) } }
-                .pointerInput(w, h, pillTop) {
+                .pointerInput(w, h, pillTop, travel) {
                     var start = Offset.Zero; var dx = 0f; var dy = 0f; var axis = 0
                     val tracker = VelocityTracker()
                     fun root(o: Offset) = coords[0]?.takeIf { it.isAttached }?.localToRoot(o) ?: o
@@ -458,7 +484,6 @@ fun NowPlaying(onClose: () -> Unit) {
                             open(
                                 if (mode == Sheet.None) { if (dy < -40.dp.toPx() || v.y < -900f) Sheet.Queue else Sheet.None }
                                 else if (dy > 70.dp.toPx()) Sheet.None else mode,
-                                -v.y / 320.dp.toPx(),
                             )
                         } else if (axis == 1 && mode == Sheet.None) scope.launch {
                             val to = model.index + if (dx < 0) 1 else -1
@@ -501,7 +526,7 @@ fun NowPlaying(onClose: () -> Unit) {
                             dragX.snapTo(if (open) dx else dx * .25f)   // rubber band at the ends of the queue
                         }
                         if (axis == 2) scope.launch {
-                            val kk = dy / 320.dp.toPx()
+                            val kk = dy / travel
                             p.snapTo(if (mode == Sheet.None) (-kk).coerceIn(0f, 1f) else 1f - kk.coerceIn(0f, 1f))
                             if (mode == Sheet.None) NowPlayingSheet.drag(1f - max(0f, dy) / pillTop.coerceAtLeast(1f))
                         }
@@ -610,7 +635,7 @@ fun NowPlaying(onClose: () -> Unit) {
                         change.consume()
                         dy += amount
                         tracker.addPosition(change.uptimeMillis, change.position)
-                        scope.launch { p.snapTo(1f - (dy / 320.dp.toPx()).coerceIn(0f, 1f)) }
+                        scope.launch { p.snapTo(1f - (dy / travel).coerceIn(0f, 1f)) }
                     }
                 }
         )
@@ -634,26 +659,20 @@ fun NowPlaying(onClose: () -> Unit) {
             Alignment.Center
         ) {
             Ico(DOTS, Color.White, Modifier.size(26.dp))
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Add similar songs") }, onClick = {
-                    menu = false
-                    model.addSimilar { n -> say(if (n > 0) "Added $n songs" else "Nothing more to add") }
-                })
-                DropdownMenuItem(text = { Text("Share") }, onClick = {
-                    menu = false
-                    if (track.id.isNotBlank()) ctx.startActivity(
-                        Intent.createChooser(
-                            Intent(Intent.ACTION_SEND).setType("text/plain")
-                                .putExtra(Intent.EXTRA_TEXT, "${track.title} – ${track.artist}\nhttps://music.youtube.com/watch?v=${track.id}"),
-                            "Share song",
-                        ),
-                    )
-                })
-                if (CRIArtworkSettings.manualReplacement && track.id.isNotBlank()) {
-                    DropdownMenuItem(text = { Text("Custom artwork…") }, onClick = { menu = false; customArt = true })
-                }
-                DropdownMenuItem(text = { Text("Close player") }, onClick = { menu = false; onClose() })
-            }
+        }
+        if (menu && track.id.isNotBlank()) Box(Modifier.zIndex(20f).fillMaxSize()) {
+            val side = 36.dp.f()
+            HeldMenu(
+                track = track, from = Rect(dotsX, dotsY, dotsX + side, dotsY + side), corner = 10f, haze = null, lift = false,
+                extras = listOfNotNull(
+                    MenuRow(Lucide.Sparkles, "Add similar songs") {
+                        model.addSimilar { n -> say(if (n > 0) "Added $n songs" else "Nothing more to add") }
+                    },
+                    if (CRIArtworkSettings.manualReplacement) MenuRow(Lucide.ImagePlus, "Custom artwork…") { customArt = true } else null,
+                    MenuRow(Lucide.ChevronDown, "Close player") { onClose() },
+                ),
+                onGone = { menu = false },
+            )
         }
         if (customArt) CustomArtworkDialog(track, onDone = { customArt = false; if (it != null) say(it) })
 
@@ -744,7 +763,7 @@ private fun CustomArtworkDialog(track: Track, onDone: (String?) -> Unit) {
 }
 
 /** Decoded cover, the backdrop made from its bottom edge, and a soft copy used to melt one into the other. */
-class Art(val cover: ImageBitmap, val ambient: ImageBitmap, val soft: ImageBitmap)
+class Art(val cover: ImageBitmap, val ambient: ImageBitmap, val soft: ImageBitmap, val mesh: ImageBitmap)
 
 private val artCache = object : LinkedHashMap<String, Art>(16, .75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Art>?): Boolean = size > 8
@@ -830,7 +849,10 @@ private fun shrink(src: Bitmap, width: Int): Bitmap {
     return s
 }
 
-private fun makeArt(src: Bitmap) = Art(src.asImageBitmap(), ambient(src), soften(src))
+private fun makeArt(src: Bitmap): Art {
+    val (backdrop, mesh) = ambient(src)
+    return Art(src.asImageBitmap(), backdrop, soften(src), mesh)
+}
 
 private fun soften(src: Bitmap): ImageBitmap {
     val small = Bitmap.createScaledBitmap(shrink(src, 24), 24, max(1, 24 * src.height / src.width), true)
@@ -844,7 +866,7 @@ private fun soften(src: Bitmap): ImageBitmap {
  */
 private const val SEAM = .545f   // where the cover ends, as a share of the screen height
 
-private fun ambient(src: Bitmap): ImageBitmap {
+private fun ambient(src: Bitmap): Pair<ImageBitmap, ImageBitmap> {
     val w = 72
     val h = 156
     val seam = (h * SEAM).roundToInt()
@@ -915,22 +937,35 @@ private fun ambient(src: Bitmap): ImageBitmap {
     light /= wash.size
     val dim = if (light > .22f) .22f / light else 1f
 
+    val patches = blurred(top, w, seam, 11, 11)
+    val spreadOut = IntArray(w * h) { i ->
+        val c = patches[((i / w) * seam / h) * w + i % w]
+        val shade = dim * (1f - .28f * (i / w) / h)
+        fun part(shift: Int) = ((c shr shift and 255) * shade).roundToInt().coerceIn(0, 255)
+        android.graphics.Color.rgb(part(16), part(8), part(0))
+    }
     val out = IntArray(w * h) { i ->
         val x = i % w
         val y = i / w
         val t = ((y - seam) / rows.toFloat()).coerceIn(0f, 1f)
+        /* upwards from the seam the columns open out into the mesh */
+        val up = ((seam - y) / (seam * .75f)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
         val spread = (t * 1.5f).coerceAtMost(1f).let { it * it * (3f - 2f * it) }
         val shade = (1f - .4f * t * t) * (1f - (1f - dim) * (t * 3f).coerceAtMost(1f))
         val far = wash[(y - seam).coerceIn(0, rows - 1) * w + x]
         fun mix(shift: Int): Int {
             val a = edge[x] shr shift and 255
             val b = far shr shift and 255
-            return ((a + (b - a) * spread) * shade).roundToInt().coerceIn(0, 255)
+            val own = a + (b - a) * spread
+            val patch = patches[y.coerceAtMost(seam - 1) * w + x] shr shift and 255
+            return ((own + (patch * dim - own) * up) * shade).roundToInt().coerceIn(0, 255)
         }
         android.graphics.Color.rgb(mix(16), mix(8), mix(0))
     }
     val small = Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
-    return Bitmap.createScaledBitmap(small, w * 5, h * 5, true).asImageBitmap()
+    val meshSmall = Bitmap.createBitmap(spreadOut, w, h, Bitmap.Config.ARGB_8888)
+    return Bitmap.createScaledBitmap(small, w * 5, h * 5, true).asImageBitmap() to
+        Bitmap.createScaledBitmap(meshSmall, w * 5, h * 5, true).asImageBitmap()
 }
 
 /**
@@ -1048,41 +1083,6 @@ fun Ico(glyph: Glyph, tint: Color, modifier: Modifier = Modifier.size(24.dp)) {
         scale(size.minDimension / 24f, Offset.Zero) {
             if (glyph.fill.isNotEmpty()) drawPath(fill, tint)
             if (glyph.line.isNotEmpty()) drawPath(line, tint, style = Stroke(glyph.w, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        }
-    }
-}
-
-@Composable
-fun Lyrics(model: NowPlayingModel, height: Dp) {
-    val lines = model.lines
-    val state = rememberLazyListState()
-    val line by remember { derivedStateOf { model.lineAt() } }
-    val dragged by state.interactionSource.collectIsDraggedAsState()
-    var free by remember { mutableStateOf(false) }
-    LaunchedEffect(dragged) { if (dragged) free = true else if (free) { delay(2500); free = false } }
-    LaunchedEffect(line, free, lines.size) { if (!free && lines.isNotEmpty()) state.animateScrollToItem(line.coerceIn(0, lines.lastIndex)) }
-
-    if (model.lyricsLoading) {
-        Box(Modifier.fillMaxSize(), Alignment.Center) { SpinningLoader(Color.White, Modifier.size(46.dp)) }
-        return
-    }
-    LazyColumn(
-        state = state, modifier = Modifier.fillMaxSize().fadingEdges(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = height * .22f, bottom = height * .7f)
-    ) {
-        itemsIndexed(lines) { i, item ->
-            val on = i == line
-            val blur by animateDpAsState(if (on || free) 0.dp else 2.6.dp, tween(400), label = "blur")
-            val alpha by animateFloatAsState(if (on) 1f else if (free) .6f else .32f, tween(400), label = "alpha")
-            val scale by animateFloatAsState(if (on) 1f else .95f, spring(.6f, 300f), label = "scale")
-            Text(
-                item.text, fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = Color.White,
-                modifier = Modifier.fillMaxWidth()
-                    .clickable(null, null) { free = false; model.seekLine(i) }
-                    .padding(vertical = 11.dp)
-                    .graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) }
-                    .blur(blur, BlurredEdgeTreatment.Unbounded)
-            )
         }
     }
 }
