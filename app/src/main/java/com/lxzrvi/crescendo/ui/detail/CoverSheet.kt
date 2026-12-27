@@ -65,20 +65,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
-import com.composables.icons.lucide.Check
-import com.composables.icons.lucide.Copy
-import com.composables.icons.lucide.Download
-import com.composables.icons.lucide.ExternalLink
-import com.composables.icons.lucide.Image
-import com.composables.icons.lucide.ListEnd
-import com.composables.icons.lucide.ListPlus
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Maximize2
-import com.composables.icons.lucide.Play
-import com.composables.icons.lucide.Plus
-import com.composables.icons.lucide.Share2
-import com.composables.icons.lucide.Shuffle
-import com.composables.icons.lucide.Trash2
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
 import com.lxzrvi.crescendo.data.CustomCovers
 import com.lxzrvi.crescendo.data.MediaCard
@@ -129,39 +116,39 @@ internal fun coverActions(
 ): List<CoverAction> = buildList {
     val app = context.applicationContext
     if (songs.isNotEmpty()) {
-        add(CoverAction(Lucide.Play, "Play") { CRIPlayerManager.play(songs, 0) })
-        add(CoverAction(Lucide.Shuffle, "Shuffle play") { CRIPlayerManager.play(songs.shuffled(), 0) })
-        add(CoverAction(Lucide.ListPlus, "Play next") {
+        add(CoverAction(Ios.Play, "Play") { CRIPlayerManager.play(songs, 0) })
+        add(CoverAction(Ios.Shuffle, "Shuffle play") { CRIPlayerManager.play(songs.shuffled(), 0) })
+        add(CoverAction(Ios.ListPlus, "Play next") {
             songs.asReversed().forEach { CRIPlayerManager.playNext(it) }
             say("Playing next")
         })
-        add(CoverAction(Lucide.ListEnd, "Add to queue") {
+        add(CoverAction(Ios.ListEnd, "Add to queue") {
             CRIPlayerManager.enqueue(songs)
             say("Added to queue")
         })
     }
     val saved = Saved.has(card.id)
-    add(CoverAction(if (saved) Lucide.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
+    add(CoverAction(if (saved) Ios.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
         say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
     })
-    add(CoverAction(Lucide.Image, "Change picture", run = change))
+    add(CoverAction(Ios.Picture, "Change picture", run = change))
     if (hasCustom) add(CoverAction(Ios.Trash, "Use original picture") {
         CustomCovers.remove(card.id)
         say("Original picture restored")
     })
     if (picture != null) {
-        add(CoverAction(Lucide.Maximize2, "View picture", view = true))
+        add(CoverAction(Ios.Maximize, "View picture", view = true))
         /* writing to the gallery needs no permission from Android 10 */
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(CoverAction(Ios.Download, "Save to gallery") {
             saving.launch { say(if (savePicture(app, picture, name)) "Saved to Pictures" else "Couldn't save") }
         })
     }
-    add(CoverAction(Lucide.Share2, "Share") { share(context, name, url) })
-    add(CoverAction(Lucide.Copy, "Copy link") {
+    add(CoverAction(Ios.Share, "Share") { share(context, name, url) })
+    add(CoverAction(Ios.Copy, "Copy link") {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(name, url))
         say("Link copied")
     })
-    add(CoverAction(Lucide.ExternalLink, "Open in YouTube Music") {
+    add(CoverAction(Ios.ExternalLink, "Open in YouTube Music") {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { say("No app can open this") }
     })
 }

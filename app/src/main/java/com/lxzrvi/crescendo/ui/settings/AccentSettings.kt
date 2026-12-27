@@ -1,6 +1,9 @@
 package com.lxzrvi.crescendo.ui.settings
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,12 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.data.Accent
 import com.lxzrvi.crescendo.ui.music.MusicColors
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 private val Choices = listOf(Color(0xFFFF4F6D), Color(0xFF7C6CFF), Color(0xFF23C483))
 private val Hues = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
@@ -54,29 +51,87 @@ private val Hues = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Colo
 fun AccentSettings(colors: MusicColors) {
     val chosen = Accent.argb
     val own = chosen != null && Choices.none { it.toArgb() == chosen }
-    var wheel by remember { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.surface).padding(14.dp),
+    var picking by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Accent colour", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Row(
-            Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.clip(CircleShape).background(if (chosen == null) colors.fg else colors.fill)
-                    .clickable { Accent.set(null); wheel = false }.padding(horizontal = 14.dp, vertical = 9.dp),
-            ) { Text("Cover", color = if (chosen == null) colors.bg else colors.fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-            Choices.forEach { c ->
-                Swatch(SolidColor(c), chosen == c.toArgb(), colors.fg) { Accent.set(c.toArgb()); wheel = false }
-            }
-            Swatch(Brush.sweepGradient(Hues), own, colors.fg) { wheel = !wheel }
+        Box(
+            Modifier.clip(CircleShape).background(if (chosen == null) colors.fg else colors.fill)
+                .clickable { Accent.set(null) }.padding(horizontal = 14.dp, vertical = 9.dp),
+        ) { Text("Cover", color = if (chosen == null) colors.bg else colors.fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+        Choices.forEach { c ->
+            Swatch(SolidColor(c), chosen == c.toArgb(), colors.fg) { Accent.set(c.toArgb()) }
         }
-        AnimatedVisibility(wheel) {
-            Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Wheel(chosen) { Accent.set(it) }
-                HexField(chosen, colors)
+        Swatch(Brush.sweepGradient(Hues), own, colors.fg) { picking = true }
+    }
+    if (picking) ColorPicker(chosen ?: Choices[0].toArgb(), colors) { picked ->
+        if (picked != null) Accent.set(picked)
+        picking = false
+    }
+}
+
+/** A box of its own: a shade square, a hue strip and the hex code. Nothing changes until "Use". */
+@Composable
+private fun ColorPicker(start: Int, colors: MusicColors, done: (Int?) -> Unit) {
+    val first = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(start, it) } }
+    var hue by remember { mutableFloatStateOf(first[0]) }
+    var sat by remember { mutableFloatStateOf(first[1]) }
+    var light by remember { mutableFloatStateOf(first[2]) }
+    val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, light))
+    Dialog(onDismissRequest = { done(null) }) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(colors.surface).padding(18.dp)) {
+            Text("Custom colour", color = colors.fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Canvas(
+                Modifier.padding(top = 14.dp).fillMaxWidth().height(200.dp).clip(RoundedCornerShape(18.dp))
+                    .touch { x, y -> sat = x; light = 1f - y },
+            ) {
+                val pure = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f)))
+                drawRect(Brush.horizontalGradient(listOf(Color.White, pure)))
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+                val at = Offset(sat * size.width, (1f - light) * size.height)
+                drawCircle(Color.White, 11.dp.toPx(), at)
+                drawCircle(Color(argb), 8.dp.toPx(), at)
             }
+            Canvas(Modifier.padding(top = 14.dp).fillMaxWidth().height(28.dp).clip(CircleShape).touch { x, _ -> hue = x * 359.9f }) {
+                drawRect(Brush.horizontalGradient(Hues))
+                val r = size.height / 2
+                val at = Offset((r + hue / 360f * (size.width - 2 * r)), r)
+                drawCircle(Color.White, r - 2.dp.toPx(), at)
+                drawCircle(Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f))), r - 5.dp.toPx(), at)
+            }
+            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(Color(argb)))
+                HexField(argb, colors) { typed ->
+                    val hsv = FloatArray(3)
+                    android.graphics.Color.colorToHSV(typed, hsv)
+                    hue = hsv[0]; sat = hsv[1]; light = hsv[2]
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf("Cancel" to false, "Use" to true).forEach { (label, use) ->
+                    Box(
+                        Modifier.weight(1f).clip(CircleShape).background(if (use) colors.fg else colors.fill)
+                            .clickable { done(if (use) argb else null) }.padding(vertical = 12.dp),
+                        Alignment.Center,
+                    ) { Text(label, color = if (use) colors.bg else colors.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+        }
+    }
+}
+
+/** Reports where the finger is as 0..1 across and down, on touch and while dragging. */
+@Composable
+private fun Modifier.touch(set: (Float, Float) -> Unit): Modifier {
+    val apply by rememberUpdatedState(set)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            fun at(p: Offset) = apply((p.x / size.width).coerceIn(0f, 1f), (p.y / size.height).coerceIn(0f, 1f))
+            val down = awaitFirstDown()
+            down.consume()
+            at(down.position)
+            drag(down.id) { it.consume(); at(it.position) }
         }
     }
 }
@@ -89,47 +144,12 @@ private fun Swatch(brush: Brush, on: Boolean, ring: Color, pick: () -> Unit) {
     )
 }
 
-/** Hue around the circle, strength from the middle outwards. */
 @Composable
-private fun Wheel(chosen: Int?, set: (Int) -> Unit) {
-    Canvas(
-        Modifier.size(180.dp).pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                fun at(p: Offset) {
-                    val r = min(size.width, size.height) / 2f
-                    val x = p.x - size.width / 2f
-                    val y = p.y - size.height / 2f
-                    val hue = ((atan2(y, x) * 180f / PI.toFloat()) + 360f) % 360f
-                    val strength = (sqrt(x * x + y * y) / r).coerceIn(0f, 1f)
-                    set(android.graphics.Color.HSVToColor(floatArrayOf(hue, strength, 1f)))
-                }
-                down.consume()
-                at(down.position)
-                drag(down.id) { it.consume(); at(it.position) }
-            }
-        },
-    ) {
-        val r = size.minDimension / 2
-        drawCircle(Brush.sweepGradient(Hues), r)
-        drawCircle(Brush.radialGradient(listOf(Color.White, Color.Transparent), center, r), r)
-        if (chosen != null) {
-            val hsv = FloatArray(3)
-            android.graphics.Color.colorToHSV(chosen, hsv)
-            val a = hsv[0] * PI.toFloat() / 180f
-            val at = Offset(center.x + cos(a) * hsv[1] * r, center.y + sin(a) * hsv[1] * r)
-            drawCircle(Color.White, 10.dp.toPx(), at)
-            drawCircle(Color(chosen), 7.dp.toPx(), at)
-        }
-    }
-}
-
-@Composable
-private fun HexField(chosen: Int?, colors: MusicColors) {
+private fun HexField(chosen: Int?, colors: MusicColors, set: (Int) -> Unit) {
     val current = chosen?.let { "%06X".format(it and 0xFFFFFF) }.orEmpty()
     var text by remember(current) { mutableStateOf(current) }
     Row(
-        Modifier.padding(top = 14.dp).clip(CircleShape).background(colors.fill).padding(horizontal = 16.dp, vertical = 9.dp),
+        Modifier.padding(start = 12.dp).clip(CircleShape).background(colors.fill).padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("#", color = colors.muted, fontSize = 14.sp)
@@ -137,7 +157,7 @@ private fun HexField(chosen: Int?, colors: MusicColors) {
             text,
             { typed ->
                 text = typed.uppercase().filter { it in "0123456789ABCDEF" }.take(6)
-                if (text.length == 6) Accent.set((0xFF000000 or text.toLong(16)).toInt())
+                if (text.length == 6) set((0xFF000000 or text.toLong(16)).toInt())
             },
             singleLine = true, textStyle = TextStyle(color = colors.fg, fontSize = 14.sp),
             cursorBrush = SolidColor(colors.fg), modifier = Modifier.padding(start = 4.dp).width(80.dp),

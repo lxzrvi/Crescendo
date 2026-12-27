@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import androidx.compose.foundation.gestures.animateScrollBy
 import com.lxzrvi.crescendo.ui.Ios
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.offset
@@ -71,8 +72,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Settings
-import com.composables.icons.lucide.Timer
 import com.lxzrvi.crescendo.data.LyricLine
 import com.lxzrvi.crescendo.data.LyricWord
 import com.lxzrvi.crescendo.data.LyricsEffect
@@ -85,16 +84,17 @@ import kotlinx.coroutines.delay
 private enum class Tool { None, Timing, Settings }
 
 @Composable
-fun Lyrics(model: NowPlayingModel, height: Dp) {
+fun Lyrics(model: NowPlayingModel, height: Dp, shown: Boolean = true) {
     var tool by remember { mutableStateOf(Tool.None) }
     LaunchedEffect(model.wantTiming) {
         if (model.wantTiming) { tool = Tool.Timing; model.wantTiming = false }
     }
-    BackHandler(tool != Tool.None) { tool = Tool.None }
+    BackHandler(shown && tool != Tool.None) { tool = Tool.None }
+    LaunchedEffect(shown) { if (!shown) tool = Tool.None }
     val trackId = model.current?.id.orEmpty()
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().offset(y = (-6).dp).padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when {
                     model.lyricsLoading -> "Finding lyrics…"
@@ -103,7 +103,7 @@ fun Lyrics(model: NowPlayingModel, height: Dp) {
                 },
                 fontSize = 11.sp, color = Color.White.copy(.6f), modifier = Modifier.weight(1f), maxLines = 1,
             )
-            Round(Lucide.Timer, tool == Tool.Timing) { tool = if (tool == Tool.Timing) Tool.None else Tool.Timing }
+            Round(Ios.Timer, tool == Tool.Timing) { tool = if (tool == Tool.Timing) Tool.None else Tool.Timing }
             Round(Ios.Gear, tool == Tool.Settings) { tool = if (tool == Tool.Settings) Tool.None else Tool.Settings }
         }
         /* the panels float over the lines, so nothing underneath ever moves or reloads */
@@ -171,7 +171,14 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
     val dragged by state.interactionSource.collectIsDraggedAsState()
     var free by remember { mutableStateOf(false) }
     LaunchedEffect(dragged) { if (dragged) free = true else if (free) { delay(2500); free = false } }
-    LaunchedEffect(line, free, lines.size) { if (!free && lines.isNotEmpty()) state.animateScrollToItem(line.coerceIn(0, lines.lastIndex)) }
+    /* a near line glides with a soft spring; only a far jump uses the list's own scrolling */
+    LaunchedEffect(line, free, lines.size) {
+        if (free || lines.isEmpty()) return@LaunchedEffect
+        val at = line.coerceIn(0, lines.lastIndex)
+        val seen = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
+        if (seen != null) state.animateScrollBy(seen.offset.toFloat(), spring(.95f, 90f))
+        else state.animateScrollToItem(at)
+    }
 
     val language = LyricsHub.language
     var translated by remember(trackId, language, lines) { mutableStateOf<List<String>?>(null) }
@@ -193,9 +200,9 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
         if (failed) item { Text("Translation is not available right now", fontSize = 12.sp, color = Color.White.copy(.6f)) }
         itemsIndexed(lines) { i, item ->
             val on = i == line
-            val blur by animateDpAsState(if (on || free) 0.dp else 2.4.dp, tween(400), label = "blur")
-            val alpha by animateFloatAsState(if (on) 1f else if (free) .6f else .34f, tween(400), label = "alpha")
-            val scale by animateFloatAsState(if (on) 1f else rest, spring(.7f, 260f), label = "scale")
+            val blur by animateDpAsState(if (on || free) 0.dp else 2.4.dp, tween(560, easing = FastOutSlowInEasing), label = "blur")
+            val alpha by animateFloatAsState(if (on) 1f else if (free) .6f else .34f, tween(560, easing = FastOutSlowInEasing), label = "alpha")
+            val scale by animateFloatAsState(if (on) 1f else rest, spring(.9f, 130f), label = "scale")
             /* 1 → 0 as this line takes over */
             val enter = remember { Animatable(0f) }
             LaunchedEffect(on, effect) {

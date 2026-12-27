@@ -29,6 +29,22 @@ import androidx.compose.ui.unit.LayoutDirection
 object NowPlayingSheet {
     val progress = Animatable(0f)
 
+    /** 0..1 while a finger swells the pill; the player starts from the swollen shape, not the resting one. */
+    val press = Animatable(0f)
+
+    /** Scale of the pill right now, about its centre ([swellPx] is how much wider a full press makes it). */
+    fun swell(swellPx: Float): Float =
+        if (pill.width <= 0f) 1f
+        else 1f + swellPx / pill.width * press.value * (1f - progress.value.coerceIn(0f, 1f))
+
+    /** A part of the pill, moved along with the swell. */
+    fun swollen(r: Rect, swellPx: Float): Rect {
+        if (r.isEmpty) return r
+        val s = swell(swellPx)
+        val c = pill.center
+        return Rect(c.x + (r.left - c.x) * s, c.y + (r.top - c.y) * s, c.x + (r.right - c.x) * s, c.y + (r.bottom - c.y) * s)
+    }
+
     /** Bounds of the mini player pill and of its thumbnail, in root coordinates. */
     var pill by mutableStateOf(Rect.Zero)
     var thumb by mutableStateOf(Rect.Zero)

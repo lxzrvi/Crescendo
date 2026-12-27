@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import com.lxzrvi.crescendo.data.UiPrefs
+import com.lxzrvi.crescendo.ui.Ios
 import com.lxzrvi.crescendo.ui.music.ExplicitMark
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.produceState
@@ -101,17 +103,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.Density
 import androidx.compose.animation.core.VisibilityThreshold
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.ChevronDown
-import com.composables.icons.lucide.ImagePlus
 import com.lxzrvi.crescendo.ui.detail.SongMenuPopover
 import com.lxzrvi.crescendo.ui.detail.MenuExtra
 import com.lxzrvi.crescendo.ui.music.MusicViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import com.composables.icons.lucide.Pause
-import com.composables.icons.lucide.Play
-import com.composables.icons.lucide.SkipForward
 import kotlin.math.sign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -202,7 +199,9 @@ enum class Sheet { None, Lyrics, Queue }
 
 /** The growing surface at [e]: from the mini player pill (round ends) to the full screen. */
 private fun Density.container(e: Float, size: Size): Pair<Rect, Float> {
-    val pill = NowPlayingSheet.pill.takeUnless { it.isEmpty } ?: Rect(0f, size.height, size.width, size.height * 2)
+    val rest = NowPlayingSheet.pill.takeUnless { it.isEmpty } ?: Rect(0f, size.height, size.width, size.height * 2)
+    /* exactly the pill as the finger sees it, swell and all */
+    val pill = NowPlayingSheet.swollen(rest, 16.dp.toPx())
     val rect = lerp(pill, Rect(0f, 0f, size.width, size.height), e)
     val card = 36.dp.toPx()
     val radius = if (e < .85f) lerp(pill.height / 2f, card, e / .85f) else lerp(card, 0f, (e - .85f) / .15f)
@@ -281,6 +280,7 @@ fun NowPlaying(onClose: () -> Unit) {
     var shown by remember { mutableStateOf(Sheet.Queue) }
     var hidden by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var output by remember { mutableStateOf(false) }
     var customArt by remember { mutableStateOf(false) }
     val menuHaze = remember { HazeState() }
     val vm: MusicViewModel = viewModel()
@@ -290,25 +290,26 @@ fun NowPlaying(onClose: () -> Unit) {
     fun say(s: String) { toast = s; toastId++ }
     val travelling = remember { arrayOfNulls<Job>(1) }
     val pending = remember { intArrayOf(-1) }
-    val ease = remember { CubicBezierEasing(.35f, .2f, .2f, 1f) }
-    fun open(s: Sheet) {
+    fun open(s: Sheet, fling: Float = 0f) {
         mode = s; hidden = false
         if (s != Sheet.None) shown = s
         /* travel from wherever the finger left it, at a pace the eye can follow: a fling must not teleport the cover */
         val to = if (s == Sheet.None) 0f else 1f
         travelling[0]?.cancel()
         travelling[0] = scope.launch {
-            val from = p.value
-            val seconds = .38f + .28f * abs(to - from).coerceAtMost(1f)
-            var done = 0f
+            var x = p.value
+            var speed = fling.coerceIn(-2.5f, 2.5f)
             var last = withFrameNanos { it }
-            while (done < 1f) {
+            while (abs(to - x) > .0015f || abs(speed) > .02f) {
                 val now = withFrameNanos { it }
                 /* a slow frame advances one ordinary step: the cover is seen all the way, never jumping ahead */
-                done = (done + ((now - last) / 1e9f).coerceAtMost(.02f) / seconds).coerceAtMost(1f)
+                val step = ((now - last) / 1e9f).coerceAtMost(.02f)
                 last = now
-                p.snapTo(from + (to - from) * ease.transform(done))
+                speed += (120f * (to - x) - 22f * speed) * step
+                x += speed * step
+                p.snapTo(x.coerceIn(0f, 1f))
             }
+            p.snapTo(to)
         }
     }
     var lastToast by remember { mutableStateOf("") }
@@ -323,6 +324,7 @@ fun NowPlaying(onClose: () -> Unit) {
             hidden = false
             menu = false
             customArt = false
+            output = false
             p.snapTo(0f)
             dragX.snapTo(0f)
         }
@@ -339,6 +341,7 @@ fun NowPlaying(onClose: () -> Unit) {
 
     /* predictive back: a sheet peeks closed first; otherwise the player sinks back towards the pill */
     var backing by remember { mutableStateOf(false) }
+    val peek = remember { Animatable(0f) }
     var touching by remember { mutableStateOf(false) }
     /* registered anew at each opening, so it outranks pages opened while the player sat closed */
     if (visible) {
@@ -347,11 +350,15 @@ fun NowPlaying(onClose: () -> Unit) {
             backing = true
             try {
                 events.collect { e ->
-                    if (from == Sheet.None) NowPlayingSheet.drag(1f - .22f * e.progress) else p.snapTo(1f - .35f * e.progress)
+                    if (from == Sheet.None) peek.snapTo(e.progress) else p.snapTo(1f - .35f * e.progress)
                 }
-                if (from != Sheet.None) open(Sheet.None) else onClose()
+                if (from != Sheet.None) open(Sheet.None)
+                else {
+                    onClose()
+                    scope.launch { peek.animateTo(0f, tween(320)) }
+                }
             } catch (e: CancellationException) {
-                if (from == Sheet.None) scope.launch { NowPlayingSheet.expand() } else open(from)
+                if (from == Sheet.None) scope.launch { peek.animateTo(0f, tween(220)) } else open(from)
             } finally {
                 backing = false
             }
@@ -376,7 +383,18 @@ fun NowPlaying(onClose: () -> Unit) {
     val liquid = NowPlayingSheet.liquid
     /* the glass asks for its shape outside any density scope */
     val density = LocalDensity.current
-    if (growing && liquid != null) Box(
+    /* liquid effect off: the same growing shape, filled plainly */
+    if (growing && !UiPrefs.liquid) Box(
+        Modifier.fillMaxSize().drawBehind {
+            val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
+            val (rect, round) = container(e, size)
+            drawRoundRect(
+                lerpColor(NowPlayingSheet.glass.copy(alpha = .96f), Color(0xFF15121F), e * e * (3f - 2f * e)),
+                rect.topLeft, rect.size, CornerRadius(round.coerceAtLeast(0f)),
+            )
+        }
+    )
+    if (growing && liquid != null && UiPrefs.liquid) Box(
         Modifier.layout { measurable, constraints ->
             val full = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
             val (rect, _) = container(NowPlayingSheet.progress.value.coerceIn(0f, 1f), full)
@@ -409,27 +427,19 @@ fun NowPlaying(onClose: () -> Unit) {
             .graphicsLayer {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
                 val (rect, round) = container(e, size)
-                shape = RectShape(rect, round)
-                clip = e < 1f
+                val back = peek.value
+                shape = RectShape(rect, if (back > 0f) max(round, 34.dp.toPx() * (back * 3f).coerceAtMost(1f)) else round)
+                clip = e < 1f || back > 0f
                 alpha = if (e <= 0f) 0f else 1f
+                scaleX = 1f - .1f * back
+                scaleY = scaleX
+                translationY = 18.dp.toPx() * back
             }
             .drawWithContent {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
                 /* fully open (or before the glass is ready) the screen stands on its own colour */
                 if (e >= .995f || (e > 0f && NowPlayingSheet.liquid == null)) drawRect(Color(0xFF15121F))
                 drawContent()
-                if (e > 0f && e < 1f) {
-                    /* the pill's hairline border travels with the growing shape */
-                    val (rect, radius) = container(e, size)
-                    val stroke = 1.dp.toPx()
-                    drawRoundRect(
-                        Color.White.copy(alpha = .35f * (1f - e * e)),
-                        rect.topLeft + Offset(stroke / 2, stroke / 2),
-                        Size(rect.width - stroke, rect.height - stroke),
-                        CornerRadius((radius - stroke / 2).coerceAtLeast(0f)),
-                        style = Stroke(stroke),
-                    )
-                }
             }
             /* nothing reaches the pages underneath */
             .pointerInput(Unit) {}
@@ -479,7 +489,7 @@ fun NowPlaying(onClose: () -> Unit) {
         val other = if (swipeDir == 0) null else swipeTo ?: model.queue.getOrNull(model.index + if (swipeDir < 0) 1 else -1)
         val otherArt = other?.takeIf { it.id != track.id }?.let { rememberArt(it) }
         /* what the menu blurs: recorded only while it is open */
-        val blurred = if (menu) Modifier.hazeSource(menuHaze) else Modifier
+        val blurred = if (menu || output) Modifier.hazeSource(menuHaze) else Modifier
         Box(Modifier.fillMaxSize().then(blurred)) {
         Backdrop(
             art.ambient,
@@ -534,6 +544,7 @@ fun NowPlaying(onClose: () -> Unit) {
                             open(
                                 if (mode == Sheet.None) { if (dy < -40.dp.toPx() || v.y < -900f) Sheet.Queue else Sheet.None }
                                 else if (dy > 70.dp.toPx()) Sheet.None else mode,
+                                -v.y / travel.coerceAtLeast(1f),
                             )
                         } else if (axis == 1 && mode == Sheet.None) scope.launch {
                             val to = model.index + if (dx < 0) 1 else -1
@@ -597,7 +608,8 @@ fun NowPlaying(onClose: () -> Unit) {
         }
 
         /* cover – flies out of the mini player thumbnail */
-        val thumb = NowPlayingSheet.thumb.takeUnless { it.isEmpty } ?: Rect(20.dp.f(), h, 66.dp.f(), h + 46.dp.f())
+        val swellPx = 16.dp.f()
+        val thumb = NowPlayingSheet.swollen(NowPlayingSheet.thumb, swellPx).takeUnless { it.isEmpty } ?: Rect(20.dp.f(), h, 66.dp.f(), h + 46.dp.f())
         fun fly(from: Float, to: Float) = lerp(from, to, e)
         Box(
             at(
@@ -653,8 +665,8 @@ fun NowPlaying(onClose: () -> Unit) {
                     Alignment.Center
                 ) { glyph() }
             }
-            rider(NowPlayingSheet.playRect) { PlayGlyph(model.playing, NowPlayingSheet.titleColor) }
-            rider(NowPlayingSheet.nextRect) { NextGlyph(NowPlayingSheet.titleColor) }
+            rider(NowPlayingSheet.swollen(NowPlayingSheet.playRect, swellPx)) { PlayGlyph(model.playing, NowPlayingSheet.titleColor) }
+            rider(NowPlayingSheet.swollen(NowPlayingSheet.nextRect, swellPx)) { NextGlyph(NowPlayingSheet.titleColor) }
         }
 
         /* title and artist travel out of the mini player; star and three dots fade in beside them */
@@ -662,8 +674,8 @@ fun NowPlaying(onClose: () -> Unit) {
         val textX = lerp(tx, 92.dp.f(), v)
         val textY = lerp(titleY, status + 21.dp.f(), v)
         val textW = lerp(cw - (if (wide) 160 else 136).dp.f(), w - 204.dp.f(), q)
-        val miniTitle = NowPlayingSheet.title.takeUnless { it.isEmpty } ?: Rect(textX, pillTop, textX + textW, pillTop + 24.dp.f())
-        val miniArtist = NowPlayingSheet.artist.takeUnless { it.isEmpty } ?: miniTitle.translate(0f, miniTitle.height)
+        val miniTitle = NowPlayingSheet.swollen(NowPlayingSheet.title, swellPx).takeUnless { it.isEmpty } ?: Rect(textX, pillTop, textX + textW, pillTop + 24.dp.f())
+        val miniArtist = NowPlayingSheet.swollen(NowPlayingSheet.artist, swellPx).takeUnless { it.isEmpty } ?: miniTitle.translate(0f, miniTitle.height)
         val titleLine = lerp(26f, 21f, q)
         Row(
             at(fly(miniTitle.left, textX), fly(miniTitle.top, textY), fly(miniTitle.width, textW), fly(miniTitle.height, titleLine.dp.f()))
@@ -743,12 +755,13 @@ fun NowPlaying(onClose: () -> Unit) {
                 onOpenArtist = { onClose(); vm.openArtist(it) },
                 onLyricsOffset = { model.wantTiming = true; open(Sheet.Lyrics) },
                 extras = listOfNotNull(
-                    if (CRIArtworkSettings.manualReplacement) MenuExtra(Lucide.ImagePlus, "Custom artwork…") { customArt = true } else null,
-                    MenuExtra(Lucide.ChevronDown, "Close player") { onClose() },
+                    if (CRIArtworkSettings.manualReplacement) MenuExtra(Ios.PicturePlus, "Custom artwork…") { customArt = true } else null,
+                    MenuExtra(Ios.ChevronDown, "Close player") { onClose() },
                 ),
                 onGone = { menu = false },
             )
         }
+        if (output) Box(Modifier.zIndex(20f).fillMaxSize()) { OutputCard(model, menuHaze) { output = false } }
         if (customArt) CustomArtworkDialog(track, onDone = { customArt = false; if (it != null) say(it) })
 
         /* lyrics / queue */
@@ -769,14 +782,19 @@ fun NowPlaying(onClose: () -> Unit) {
         }
         /* the list is built while the player rests, so the first swipe up never stalls on it */
         val ready = NowPlayingSheet.open && !growing
-        if (q > .01f || (ready && shown == Sheet.Queue)) Box(
-            at(0f, sheetTop, cw, sheetH).graphicsLayer {
-                alpha = ((q - .25f) / .75f).coerceIn(0f, 1f) * e
-                /* parked below the screen until it is wanted, so it takes no touches */
-                translationY = if (q <= .01f) h * 2 else (1 - q) * 70.dp.toPx() + rise
-            }.nestedScroll(scrollHide)
-        ) {
-            if (shown == Sheet.Lyrics) Lyrics(model, sheetH.dp_()) else QueueList(model, ::say)
+        listOf(Sheet.Lyrics, Sheet.Queue).forEach { sheet ->
+            key(sheet) {
+                val current = shown == sheet
+                if (ready || (current && q > .01f)) Box(
+                    at(0f, sheetTop, cw, sheetH).graphicsLayer {
+                        alpha = ((q - .25f) / .75f).coerceIn(0f, 1f) * e
+                        /* parked below the screen until it is wanted, so it takes no touches */
+                        translationY = if (q <= .01f || !current) h * 2 else (1 - q) * 70.dp.toPx() + rise
+                    }.nestedScroll(scrollHide)
+                ) {
+                    if (sheet == Sheet.Lyrics) Lyrics(model, sheetH.dp_(), current && q > .01f) else QueueList(model, ::say)
+                }
+            }
         }
 
         /* controls – absolute slots measured from the bottom, scaled by k */
@@ -788,7 +806,7 @@ fun NowPlaying(onClose: () -> Unit) {
                 .then(content)
                 .graphicsLayer { translationY = hide * size.height * .55f; alpha = 1 - hide; scaleX = 1 - .06f * hide; scaleY = scaleX }
                 .blur((14 * hide).dp, BlurredEdgeTreatment.Unbounded)
-        ) { Controls(model, mode, k, sx, ::skip) { open(it) } }
+        ) { Controls(model, mode, k, sx, ::skip, { output = true }) { open(it) } }
 
         /* grab handle – tap to close */
         Box(
@@ -1483,7 +1501,7 @@ fun RowScope.Pill(icon: Glyph, on: Boolean, click: () -> Unit) {
  * [sx] scales the horizontal offsets with the width.
  */
 @Composable
-fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (Int) -> Unit, open: (Sheet) -> Unit) {
+fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (Int) -> Unit, device: () -> Unit, open: (Sheet) -> Unit) {
     val ctx = LocalContext.current
     val line by remember { derivedStateOf { model.lines[model.lineAt()].text } }
     val lineAlpha by animateFloatAsState(if (mode != Sheet.None) 0f else .72f, label = "line")
@@ -1513,9 +1531,9 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
         }
         slot(282f, 24f) { Bar({ model.time / model.dur }, model::seek, atEnd = true) }
         slot(268f, 16f) { Times(model) }
-        slot(192f, 72f, x = -100f, width = 72.dp) { Skip(true) { skip(-1) } }
+        slot(192f, 72f, x = -100f, width = 72.dp) { Skip(true, model.index > 0) { skip(-1) } }
         slot(192f, 76f, width = 76.dp) { PlayPause(model.playing, model.buffering) { model.toggle() } }
-        slot(192f, 72f, x = 100f, width = 72.dp) { Skip(false) { skip(1) } }
+        slot(192f, 72f, x = 100f, width = 72.dp) { Skip(false, model.index < model.queue.lastIndex || model.repeat == 1) { skip(1) } }
         slot(123f, 24f) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Ico(SPEAKER_LOW, dim, Modifier.size(18.dp))
@@ -1529,7 +1547,7 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
             }
         }
         slot(65f, 36f, width = 40.dp) {
-            Foot(false, { runCatching { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } }) { tint ->
+            Foot(false, device) { tint ->
                 Ico(HEADPHONES, tint, Modifier.size(23.dp))
             }
         }
@@ -1612,13 +1630,15 @@ private fun DrawScope.triangle(x: Float, s: Float, alpha: Float = 1f) {
 }
 
 @Composable
-fun Skip(back: Boolean, click: () -> Unit) {
+fun Skip(back: Boolean, enabled: Boolean = true, click: () -> Unit) {
     val a = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    Box(Modifier.size(72.dp).press(CircleShape, .86f, flash = true) {
+    val press = if (!enabled) Modifier else Modifier.press(CircleShape, .86f, flash = true) {
         click()
         scope.launch { a.snapTo(0f); a.animateTo(1f, spring(.7f, 380f)) }
-    }, Alignment.Center) {
+    }
+    val shade by animateFloatAsState(if (enabled) 1f else .3f, tween(200), label = "skip")
+    Box(Modifier.size(72.dp).graphicsLayer { alpha = shade }.then(press), Alignment.Center) {
         Canvas(Modifier.size(37.dp, 32.dp).graphicsLayer { scaleX = if (back) -1f else 1f }) {
             val step = 16.5.dp.toPx()
             val t = a.value

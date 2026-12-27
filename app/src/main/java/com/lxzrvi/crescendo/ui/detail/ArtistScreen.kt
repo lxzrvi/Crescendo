@@ -2,6 +2,7 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -195,8 +196,11 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
     val pageGlass = rememberPrismalGlassLayer()     // the page colour, behind the tabs in the list
     val listGlass = rememberPrismalGlassLayer()     // the list itself, behind the tabs stuck on top
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().prismalGlassLayer(pageGlass).background(Brush.verticalGradient(0f to tint.deep, .5f to tint.deep, 1f to PageEnd)))
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize().prismalGlassLayer(listGlass), contentPadding = PaddingValues(bottom = 190.dp)) {
+        val ground = Brush.verticalGradient(0f to tint.deep, .5f to tint.deep, 1f to PageEnd)
+        /* the list is sampled on top of the page colour, so its text and buttons blur under the stuck tabs */
+        Box(Modifier.fillMaxSize().prismalGlassLayer(listGlass).background(ground)) {
+        Box(Modifier.fillMaxSize().prismalGlassLayer(pageGlass).background(ground))
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 190.dp)) {
             item(key = "hero") {
                 val heroGlass = rememberPrismalGlassLayer()
                 Box(Modifier.fillMaxWidth()) {
@@ -375,6 +379,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
             /* keeps the tabs from jumping when a short tab follows a long one */
             item(key = "tail") { Spacer(Modifier.fillParentMaxHeight(.45f)) }
         }
+        }
 
         if (stuck) TabsBar(tab, tint, true, listGlass, ::select, Modifier.padding(top = status + 2.dp))
         if (bioOpen) BioModal(detail?.name.orEmpty(), detail?.bio.orEmpty(), tint) { bioOpen = false }
@@ -443,6 +448,7 @@ private fun TabsBar(selected: Int, tint: Tint, stuck: Boolean, glass: PrismalGla
     ) {
         val slot: Dp = maxWidth / Tabs.size
         val slotPx = with(LocalDensity.current) { slot.toPx() }
+        val pill by animateColorAsState(if (scrubbing) tint.dominant.copy(.34f) else Color.White.copy(.16f), tween(320), label = "tab-pill")
         Box(
             Modifier.width(slot).fillMaxHeight()
                 .graphicsLayer {
@@ -450,7 +456,7 @@ private fun TabsBar(selected: Int, tint: Tint, stuck: Boolean, glass: PrismalGla
                     scaleX = 1f + .12f * grow
                     scaleY = 1f + .34f * grow
                 }
-                .liquid(glass, CircleShape, if (scrubbing) tint.dominant.copy(.34f) else Color.White.copy(.16f), 8.dp)
+                .liquid(glass, CircleShape, pill, 8.dp, rim = false)
         )
         Row(
             Modifier.fillMaxSize()
@@ -476,9 +482,10 @@ private fun TabsBar(selected: Int, tint: Tint, stuck: Boolean, glass: PrismalGla
         ) {
             Tabs.forEachIndexed { i, name ->
                 val on = abs(position.value - i) < .5f
+                val near = (1f - abs(position.value - i)).coerceIn(0f, 1f)
                 Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
                     Text(
-                        name, color = if (on) Color.White else Color.White.copy(.6f), fontSize = 12.5.sp,
+                        name, color = Color.White.copy(.6f + .4f * near), fontSize = 12.5.sp,
                         fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                     )
                 }

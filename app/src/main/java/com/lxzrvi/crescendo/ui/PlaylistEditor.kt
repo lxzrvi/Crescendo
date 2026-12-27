@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -120,7 +121,7 @@ private fun Editor(vm: MusicViewModel, id: String, close: () -> Unit) {
                     cursorBrush = SolidColor(fg), modifier = Modifier.fillMaxWidth(),
                 )
             }
-            LazyColumn(Modifier.fillMaxWidth().height(320.dp).padding(top = 8.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(top = 8.dp)) {
                 if (query.isNotBlank()) {
                     if (searching) item { Text("Searching…", color = muted, fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
                     items(found, key = { "f" + it.id }) { t ->

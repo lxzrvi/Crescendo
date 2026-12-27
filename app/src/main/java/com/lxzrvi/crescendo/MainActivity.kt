@@ -1,5 +1,9 @@
 package com.lxzrvi.crescendo
 
+import com.lxzrvi.crescendo.data.UiPrefs
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import com.lxzrvi.crescendo.data.RecentSearches
 import android.content.Context
 import android.os.Bundle
@@ -70,6 +74,8 @@ class MainActivity : ComponentActivity() {
         PlayerController.connect(this)
         com.lxzrvi.crescendo.data.Reque.init(this)
         com.lxzrvi.crescendo.data.Accent.init(this)
+        UiPrefs.init(this)
+        UiPrefs.applyFps(this)
         askNotificationPermission()
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -79,6 +85,10 @@ class MainActivity : ComponentActivity() {
                 // Survives rotation, so the intro only plays once per launch.
                 var stage by rememberSaveable { mutableStateOf(Stage.Intro) }
 
+                /* the two size settings scale every dp and sp in the app */
+                val base = LocalDensity.current
+                val sized = Density(base.density * UiPrefs.uiScale, base.fontScale * UiPrefs.textScale)
+                CompositionLocalProvider(LocalDensity provides sized) {
                 AnimatedContent(
                     targetState = stage,
                     modifier = Modifier.fillMaxSize().background(Color.Black),
@@ -110,6 +120,7 @@ class MainActivity : ComponentActivity() {
                             NowPlayingHost()
                         }
                     }
+                }
                 }
             }
         }

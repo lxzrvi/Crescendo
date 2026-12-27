@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.settings
 
+import com.lxzrvi.crescendo.ui.Ios
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -37,8 +38,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.composables.icons.lucide.ChevronDown
-import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Lucide
 import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkCache
 import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkSettings
@@ -64,7 +63,7 @@ fun ArtworkSettingsCard(colors: MusicColors, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(colors.fg), contentAlignment = Alignment.Center) {
-                Icon(Lucide.Image, null, tint = colors.surface, modifier = Modifier.size(20.dp))
+                Icon(Ios.Picture, null, tint = colors.surface, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -74,7 +73,7 @@ fun ArtworkSettingsCard(colors: MusicColors, modifier: Modifier = Modifier) {
                     color = colors.muted, fontSize = 12.sp
                 )
             }
-            Icon(Lucide.ChevronDown, null, tint = colors.muted, modifier = Modifier.size(18.dp))
+            Icon(Ios.ChevronDown, null, tint = colors.muted, modifier = Modifier.size(18.dp))
         }
         AnimatedVisibility(expanded) {
             Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)) {

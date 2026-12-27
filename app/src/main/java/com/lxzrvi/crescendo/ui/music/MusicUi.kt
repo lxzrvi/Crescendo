@@ -39,12 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.composables.icons.lucide.ChevronRight
-import com.composables.icons.lucide.Disc3
-import com.composables.icons.lucide.ListMusic
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Music
-import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Youtube
 import com.lxzrvi.crescendo.R
 import com.lxzrvi.crescendo.data.MediaCard
@@ -95,8 +90,8 @@ fun Artwork(
 
 private fun MediaCard.fallbackIcon(): ImageVector = when (this) {
     is MediaCard.Song -> Ios.Note
-    is MediaCard.Album -> Lucide.Disc3
-    is MediaCard.Playlist -> Lucide.ListMusic
+    is MediaCard.Album -> Ios.Disc
+    is MediaCard.Playlist -> Ios.ListMusic
     is MediaCard.Artist -> Ios.User
 }
 
@@ -245,7 +240,7 @@ fun MediaRow(
                 modifier = Modifier.clip(CircleShape).clickable { hold.open(card.track) }.padding(horizontal = 11.dp, vertical = 4.dp),
             )
         } else if (trailing == null) {
-            Icon(Lucide.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(18.dp))
+            Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -284,7 +279,7 @@ fun ConnectYouTubeCard(colors: MusicColors, subtitle: String, modifier: Modifier
             Text("Connect YouTube Music", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Text(subtitle, color = colors.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Lucide.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(18.dp))
+        Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(18.dp))
     }
 }
 

@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.data.UiPrefs
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import kotlinx.coroutines.launch
 import com.styropyr0.prismal.shapes.PrismalCapsule
@@ -30,8 +32,8 @@ import com.styropyr0.prismal.specular.PrismalSpecular
  * Clear glass over whatever [glass] has recorded: a light live blur, a bending rim and a specular edge.
  * The surface must not be inside the layer it samples.
  */
-internal fun Modifier.liquid(glass: PrismalBackdrop?, shape: CornerBasedShape, tint: Color, blur: Dp = 6.dp): Modifier =
-    if (glass == null) clip(shape).background(tint)
+internal fun Modifier.liquid(glass: PrismalBackdrop?, shape: CornerBasedShape, tint: Color, blur: Dp = 6.dp, rim: Boolean = true): Modifier =
+    if (glass == null || !UiPrefs.liquid) clip(shape).background(tint.solid())
     else drawPrismalGlass(
         backdrop = glass,
         shape = { shape },
@@ -40,10 +42,13 @@ internal fun Modifier.liquid(glass: PrismalBackdrop?, shape: CornerBasedShape, t
             prismalBlur(blur.toPx())
             prismalLens(14.dp.toPx(), 28.dp.toPx())
         },
-        specular = { PrismalSpecular.Default },
+        specular = { if (rim) PrismalSpecular.Default else null },
         depthShadow = null,
         onDrawSurface = { drawRect(tint) },
     ).clip(shape)
+
+/** With glass switched off a see-through fill needs more body to stay readable. */
+internal fun Color.solid(): Color = if (UiPrefs.liquid) this else copy(alpha = (alpha * 2.2f).coerceAtMost(.96f))
 
 /** Lets a sideways list run to both screen edges although its page is inset by [edge]. */
 internal fun Modifier.bleed(edge: Dp = 20.dp): Modifier = layout { measurable, constraints ->
@@ -58,10 +63,9 @@ internal fun barTint(dark: Boolean): Color = if (dark) Color(0x66121212) else Co
 
 /** A floating glass pill that swells under the finger, like the Prismal tab bar. */
 @Composable
-internal fun Modifier.liquidPill(glass: PrismalBackdrop, tint: Color): Modifier {
-    val press = remember { Animatable(0f) }
+internal fun Modifier.liquidPill(glass: PrismalBackdrop, tint: Color, press: Animatable<Float, *> = remember { Animatable(0f) }): Modifier {
     val scope = rememberCoroutineScope()
-    return pointerInput(Unit) {
+    val watched = pointerInput(Unit) {
         awaitEachGesture {
             /* only watches; the pill's own taps and swipes keep working */
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -72,7 +76,11 @@ internal fun Modifier.liquidPill(glass: PrismalBackdrop, tint: Color): Modifier 
                 scope.launch { press.animateTo(0f, spring(.6f, 250f)) }
             }
         }
-    }.drawPrismalGlass(
+    }
+    if (!UiPrefs.liquid) return watched
+        .graphicsLayer { val scale = 1f + 16.dp.toPx() / size.width.coerceAtLeast(1f) * press.value; scaleX = scale; scaleY = scale }
+        .clip(PrismalCapsule()).background(tint.copy(alpha = .96f))
+    return watched.drawPrismalGlass(
         backdrop = glass,
         shape = { PrismalCapsule() },
         effects = {

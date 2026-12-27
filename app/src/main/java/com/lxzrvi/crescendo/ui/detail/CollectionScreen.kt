@@ -2,6 +2,9 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.music.LibraryCard
+import com.lxzrvi.crescendo.ui.music.libraryLook
+import androidx.compose.ui.graphics.lerp
 import com.lxzrvi.crescendo.data.LocalStore
 import com.lxzrvi.crescendo.ui.PlaylistEditor
 import androidx.compose.ui.draw.blur
@@ -153,7 +156,10 @@ internal fun CollectionScreen(
     val isList = card is MediaCard.Playlist
     val custom = CustomCovers.get(card.id)
     val cover: Any? = custom ?: detail?.thumbnail ?: card.thumbnail
-    val tint = rememberTint(cover)
+    /* the app's own lists wear the same card they had in the library */
+    val look = if (custom == null) libraryLook(card.id) else null
+    val sampled = rememberTint(cover)
+    val tint = if (look == null) sampled else Tint(look.accent, lerp(look.accent, Color.Black, .82f))
     val now = rememberNow()
     val toaster = remember { Toaster() }
     var order by remember { mutableIntStateOf(0) }
@@ -206,6 +212,8 @@ internal fun CollectionScreen(
     val behind = rememberPrismalGlassLayer()     // the cover's colours, seen through the action buttons
     Box(Modifier.fillMaxSize().drawBehind { drawRect(tint.page) }) {
         /* a tiny copy of the cover, blown up and blurred over the whole page: no edge anywhere */
+        /* everything under the top buttons is sampled, on an opaque ground, so text and buttons blur too */
+        Box(Modifier.fillMaxSize().prismalGlassLayer(list).drawBehind { drawRect(tint.page) }) {
         Box(Modifier.fillMaxSize().prismalGlassLayer(behind).drawBehind { drawRect(tint.page) }) {
             if (cover != null) AsyncImage(
                 ImageRequest.Builder(context).data(cover).size(40).build(), null,
@@ -214,10 +222,13 @@ internal fun CollectionScreen(
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 1f to tint.page)))
         }
-        LazyColumn(Modifier.fillMaxSize().prismalGlassLayer(list), contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
             item(key = "hero") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Picture(
+                    if (look != null) LibraryCard(
+                        look, card.title, if (all.size == 1) "1 song" else "${all.size} songs",
+                        Modifier.padding(top = 6.dp).size(coverSize),
+                    ) else Picture(
                         cover,
                         Modifier.padding(top = 6.dp).size(coverSize)
                             .onGloballyPositioned { report(it.fullBounds(), large(cover)) }
@@ -281,6 +292,8 @@ internal fun CollectionScreen(
             }
         }
 
+        }
+
         /* back button and the search / sort / more pill */
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp)) {
             GlassButton(BACK, glass = list, blur = 18.dp) { close() }
@@ -288,7 +301,7 @@ internal fun CollectionScreen(
             val extra by animateDpAsState(if (searching) 0.dp else 46.dp, tween(420, easing = Ease), label = "extra")
             Row(
                 Modifier.align(Alignment.TopEnd).width(width).height(46.dp)
-                    .liquid(list, CircleShape, if (searching) Color.Black.copy(.45f) else Color.Black.copy(.20f), 18.dp),
+                    .liquid(list, CircleShape, Color.White.copy(.14f), 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {

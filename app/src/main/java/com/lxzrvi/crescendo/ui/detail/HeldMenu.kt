@@ -6,8 +6,8 @@ package com.lxzrvi.crescendo.ui.detail
  * beside it; a button gets the same menu as a popover.
  */
 
+import com.lxzrvi.crescendo.data.UiPrefs
 import com.lxzrvi.crescendo.ui.Ios
-import com.composables.icons.lucide.ThumbsDown
 import com.lxzrvi.crescendo.data.Reque
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -81,24 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.lerp
-import com.composables.icons.lucide.ChevronLeft
-import com.composables.icons.lucide.Clock
-import com.composables.icons.lucide.Disc3
-import com.composables.icons.lucide.Download
-import com.composables.icons.lucide.Heart
-import com.composables.icons.lucide.History
-import com.composables.icons.lucide.Info
-import com.composables.icons.lucide.ListEnd
-import com.composables.icons.lucide.ListMusic
-import com.composables.icons.lucide.ListPlus
-import com.composables.icons.lucide.ListStart
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Moon
-import com.composables.icons.lucide.Plus
-import com.composables.icons.lucide.Radio
-import com.composables.icons.lucide.Share2
-import com.composables.icons.lucide.Trash2
-import com.composables.icons.lucide.User
 import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
 import com.lxzrvi.crescendo.data.Downloads
 import com.lxzrvi.crescendo.data.Favorites
@@ -182,7 +165,7 @@ private fun Modifier.panel(colors: MenuColors, haze: HazeState?): Modifier =
                 haze,
                 HazeStyle(
                     backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.62f))),
-                    blurRadius = 24.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
+                    blurRadius = if (UiPrefs.liquid) 24.dp else 0.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
                 )
             )
         )
@@ -219,7 +202,7 @@ private fun SongMenu(
     }
 
     @Composable
-    fun back(title: String) = MenuRow(colors, Lucide.ChevronLeft, title) { page = Page.Main }
+    fun back(title: String) = MenuRow(colors, Ios.ChevronLeft, title) { page = Page.Main }
 
     note?.let {
         Text(it, color = colors.secondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
@@ -233,7 +216,7 @@ private fun SongMenu(
                 QuickAction(colors, Ios.Heart, "Like", if (liked) Accent else null) {
                     done(if (Favorites.toggle(track)) "Added to Liked" else "Removed from Liked")
                 }
-                QuickAction(colors, Lucide.Share2, "Share", null) {
+                QuickAction(colors, Ios.Share, "Share", null) {
                     close { share(context, "${track.title} - ${track.artist}", "https://music.youtube.com/watch?v=${track.id}") }
                 }
             }
@@ -242,19 +225,19 @@ private fun SongMenu(
                 MenuRow(colors, Ios.History, "Remove from history") { LocalStore.forget(track.id); done("Removed") }
             }
             Separator(colors)
-            MenuRow(colors, Lucide.ListPlus, "Add to playlist") { page = Page.Playlists }
+            MenuRow(colors, Ios.ListPlus, "Add to playlist") { page = Page.Playlists }
             Separator(colors)
-            MenuRow(colors, Lucide.Radio, "Start radio") { close(onStartRadio) }
+            MenuRow(colors, Ios.Radio, "Start radio") { close(onStartRadio) }
             if (!player) {
-                MenuRow(colors, Lucide.ListStart, "Play next") { CRIPlayerManager.playNext(track); done("Plays next") }
-                MenuRow(colors, Lucide.ListEnd, "Add to queue") { CRIPlayerManager.enqueue(listOf(track)); done("Added to queue") }
+                MenuRow(colors, Ios.ListStart, "Play next") { CRIPlayerManager.playNext(track); done("Plays next") }
+                MenuRow(colors, Ios.ListEnd, "Add to queue") { CRIPlayerManager.enqueue(listOf(track)); done("Added to queue") }
             }
             if (downloaded) MenuRow(colors, Ios.Trash, "Saved to downloads", value = "Delete") {
                 Downloads.remove(track.id); done("Download removed")
             } else MenuRow(colors, Ios.Download, if (track.id in Downloads.busy) "Downloading…" else "Download") {
                 Downloads.download(track) { note = it }
             }
-            MenuRow(colors, Lucide.ThumbsDown, "Not interested") { Reque.block(track.id); done("You will see it less") }
+            MenuRow(colors, Ios.ThumbsDown, "Not interested") { Reque.block(track.id); done("You will see it less") }
             Separator(colors)
             val artist = track.artist.substringBefore(",").trim()
             if (artist.isNotEmpty()) MenuRow(colors, Ios.User, "Open artist", description = track.artist) { close { onOpenArtist(artist) } }
@@ -271,7 +254,7 @@ private fun SongMenu(
             back("Add to playlist")
             Separator(colors)
             MenuRow(colors, Ios.Plus, "New playlist") { LocalStore.create().let { put(it.id, it.name) } }
-            LocalStore.playlists.forEach { list -> MenuRow(colors, Lucide.ListMusic, list.name) { put(list.id, list.name) } }
+            LocalStore.playlists.forEach { list -> MenuRow(colors, Ios.ListMusic, list.name) { put(list.id, list.name) } }
         }
         Page.Info -> {
             back("Song info")
@@ -292,7 +275,7 @@ private fun SongMenu(
         Page.Sleep -> {
             back("Sleep timer")
             Separator(colors)
-            MenuRow(colors, Lucide.Disc3, "After this song") { SleepTimer.afterSong(); done("Pauses after this song") }
+            MenuRow(colors, Ios.Disc, "After this song") { SleepTimer.afterSong(); done("Pauses after this song") }
             listOf(5, 15, 30, 45, 60).forEach { minutes ->
                 MenuRow(colors, Ios.Clock, if (minutes == 60) "1 hour" else "$minutes minutes") {
                     SleepTimer.after(minutes); done("Pauses in $minutes min")
@@ -407,7 +390,7 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
                         haze,
                         HazeStyle(
                             backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.35f))),
-                            blurRadius = 20.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.6f)),
+                            blurRadius = if (UiPrefs.liquid) 20.dp else 0.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.6f)),
                         )
                     )
                     .background(Color.Black.copy(if (request.dark) .30f else .10f))
@@ -419,7 +402,7 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
                     haze,
                     HazeStyle(
                         backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.62f))),
-                        blurRadius = 24.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
+                        blurRadius = if (UiPrefs.liquid) 24.dp else 0.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
                     )
                 ).border(0.5.dp, colors.rim, cardShape))
                 Image(request.image, null, Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillBounds)
@@ -538,7 +521,7 @@ internal fun SongMenuPopover(
                         haze,
                         HazeStyle(
                             backgroundColor = Color.Black, tints = listOf(HazeTint(Color.Black.copy(.28f))),
-                            blurRadius = 8.dp, noiseFactor = 0f, fallbackTint = HazeTint(Color.Black.copy(.5f)),
+                            blurRadius = if (UiPrefs.liquid) 8.dp else 0.dp, noiseFactor = 0f, fallbackTint = HazeTint(Color.Black.copy(.5f)),
                         )
                     )
             )

@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.data.UiPrefs
 import com.lxzrvi.crescendo.ui.music.ExplicitMark
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.HazeTint
@@ -215,7 +216,7 @@ internal fun Modifier.frost(haze: HazeState?, shape: Shape, fill: Color): Modifi
         HazeStyle(
             backgroundColor = Color.Black,
             tints = listOf(HazeTint(fill)),
-            blurRadius = 24.dp,
+            blurRadius = if (UiPrefs.liquid) 24.dp else 0.dp,
             noiseFactor = 0f,
             fallbackTint = HazeTint(Color.Black.copy(alpha = .35f)),
         ),

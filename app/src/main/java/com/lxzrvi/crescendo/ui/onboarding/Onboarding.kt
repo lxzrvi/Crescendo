@@ -77,21 +77,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import com.composables.icons.lucide.ArrowLeft
-import com.composables.icons.lucide.ArrowRight
-import com.composables.icons.lucide.ChevronRight
-import com.composables.icons.lucide.CircleCheck
-import com.composables.icons.lucide.ExternalLink
-import com.composables.icons.lucide.Folder
 import com.composables.icons.lucide.Github
-import com.composables.icons.lucide.Info
-import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Mail
-import com.composables.icons.lucide.Shield
-import com.composables.icons.lucide.Sparkles
-import com.composables.icons.lucide.Wifi
-import com.composables.icons.lucide.X
 import com.lxzrvi.crescendo.ui.theme.Inter
 import kotlinx.coroutines.delay
 
@@ -269,7 +256,7 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Lucide.CircleCheck,
+                        imageVector = Ios.CircleCheck,
                         contentDescription = null,
                         tint = Color(0xFF34D399),
                         modifier = Modifier.size(14.dp)
@@ -413,9 +400,9 @@ private fun PermissionPage(
         DescriptionText("Choose the access you need.\nNothing is accessed automatically in this demo.")
         Spacer(modifier = Modifier.height(16.dp))
 
-        PermissionRow(Lucide.Folder, "Files & Media", "Select music files from your device for offline use.")
-        PermissionRow(Lucide.Wifi, "Internet Access", "Use online features when connected.")
-        PermissionRow(Lucide.Lock, "Privacy & Security", "Your permissions remain under your control.")
+        PermissionRow(Ios.Folder, "Files & Media", "Select music files from your device for offline use.")
+        PermissionRow(Ios.Wifi, "Internet Access", "Use online features when connected.")
+        PermissionRow(Ios.Lock, "Privacy & Security", "Your permissions remain under your control.")
 
         Spacer(modifier = Modifier.height(20.dp))
         PrimaryRedButton(text = "Continue", showArrow = true, onClick = onContinue)
@@ -435,7 +422,7 @@ private fun GoBackRow(onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Lucide.ArrowLeft,
+            imageVector = Ios.ArrowLeft,
             contentDescription = null,
             tint = CrescendoGray,
             modifier = Modifier.size(13.dp)
@@ -527,13 +514,13 @@ private fun DetailsPage(
             modifier = Modifier.padding(top = 17.dp, bottom = 4.dp)
         )
 
-        DetailRow(Ios.Info, "About Crescendo", Lucide.ChevronRight) {
+        DetailRow(Ios.Info, "About Crescendo", Ios.ChevronRight) {
             onOpenModal(aboutModal)
         }
-        DetailRow(Lucide.Sparkles, "Our Features", Lucide.ChevronRight) {
+        DetailRow(Ios.Sparkles, "Our Features", Ios.ChevronRight) {
             onOpenModal(featuresModal)
         }
-        DetailRow(Lucide.Shield, "Privacy Policy", Lucide.ChevronRight) {
+        DetailRow(Ios.Shield, "Privacy Policy", Ios.ChevronRight) {
             onOpenModal(privacyModal)
         }
 
@@ -569,7 +556,7 @@ private fun DetailsPage(
                     Text("Star on GitHub", fontFamily = InterFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = CrescendoWhite)
                 }
                 Icon(
-                    imageVector = Lucide.ExternalLink,
+                    imageVector = Ios.ExternalLink,
                     contentDescription = null,
                     tint = Color(0xFF666666),
                     modifier = Modifier.size(14.dp)
@@ -578,7 +565,7 @@ private fun DetailsPage(
             HorizontalDivider(thickness = 1.dp, color = CrescendoLine)
         }
 
-        DetailRow(Lucide.Mail, "Contact Us", Lucide.ExternalLink, onClick = onContact)
+        DetailRow(Ios.Mail, "Contact Us", Ios.ExternalLink, onClick = onContact)
 
         Text(
             text = "CRESCENDO · VERSION 1.0.0",
@@ -714,7 +701,7 @@ private fun PrimaryRedButton(
         if (showArrow) {
             Spacer(modifier = Modifier.width(10.dp))
             Icon(
-                imageVector = Lucide.ArrowRight,
+                imageVector = Ios.ArrowRight,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
             )
