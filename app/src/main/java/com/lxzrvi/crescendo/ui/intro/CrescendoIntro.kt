@@ -1,5 +1,22 @@
 package com.lxzrvi.crescendo.ui.intro
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,7 +74,7 @@ private const val G = 240
 private const val SG = G / 300f
 private const val H = G / 2f
 private const val N = 96
-private const val HOLD = .85f
+private const val HOLD = .3f
 // The morph runs between these two animation times; its outlines are built before playback.
 private const val MORPH_START = .3f + .04f * 2.05f
 private const val MORPH_END = .3f + .62f * 2.05f
@@ -375,7 +392,7 @@ fun CrescendoIntro(
         val start = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
-            val t = max(0f, (now - start) / 1e9f * .92f - HOLD)
+            val t = max(0f, (now - start) / 1e9f * 1.05f - HOLD)
             val k = clamp((t - .3f) / 2.05f)
             val e = easeInOutCubic((t - .3f) / 2.6f)
             val mor = smooth((k - .04f) / .58f)
@@ -391,13 +408,14 @@ fun CrescendoIntro(
             if (w >= 1f && e >= 1f) break
         }
         played = true
-        delay(450)
+        delay(140)
         finished?.invoke()
     }
 
-    Canvas(
-        modifier.background(Bg),
-    ) {
+    /* three dots blink while the mark waits, then melt away as the writing starts */
+    val waiting by animateFloatAsState(if (frame.t == 0f) 1f else 0f, tween(420), label = "dots")
+    Box(modifier.background(Bg)) {
+    Canvas(Modifier.fillMaxSize()) {
         val f = frame
         val s = min(size.width / 1650f, size.height / 400f)
         val anchorX = 147f + (1568f / 2 - 147f) * f.e
@@ -440,6 +458,22 @@ fun CrescendoIntro(
                 }
                 val dash = PathEffect.dashPathEffect(floatArrayOf(v, length + 400f), 0f)
                 drawPath(path, Ink, style = stroke(dash))
+            }
+        }
+    }
+        if (waiting > 0f) {
+            val blink by rememberInfiniteTransition(label = "blink").animateFloat(
+                0f, 3f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "blinkAt",
+            )
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)
+                    .graphicsLayer { alpha = waiting; scaleX = 2f - waiting; scaleY = scaleX }
+                    .blur(10.dp * (1f - waiting), BlurredEdgeTreatment.Unbounded),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                repeat(3) { i ->
+                    Box(Modifier.size(7.dp).graphicsLayer { alpha = if (blink.toInt() == i) 1f else .25f }.background(Ink, CircleShape))
+                }
             }
         }
     }

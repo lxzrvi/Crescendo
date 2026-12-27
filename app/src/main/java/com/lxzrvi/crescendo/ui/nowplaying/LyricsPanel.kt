@@ -1,5 +1,8 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import com.lxzrvi.crescendo.ui.Ios
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.AnimationSpec
@@ -91,7 +94,7 @@ fun Lyrics(model: NowPlayingModel, height: Dp) {
     val trackId = model.current?.id.orEmpty()
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().offset(y = (-6).dp).padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when {
                     model.lyricsLoading -> "Finding lyrics…"
@@ -101,7 +104,7 @@ fun Lyrics(model: NowPlayingModel, height: Dp) {
                 fontSize = 11.sp, color = Color.White.copy(.6f), modifier = Modifier.weight(1f), maxLines = 1,
             )
             Round(Lucide.Timer, tool == Tool.Timing) { tool = if (tool == Tool.Timing) Tool.None else Tool.Timing }
-            Round(Lucide.Settings, tool == Tool.Settings) { tool = if (tool == Tool.Settings) Tool.None else Tool.Settings }
+            Round(Ios.Gear, tool == Tool.Settings) { tool = if (tool == Tool.Settings) Tool.None else Tool.Settings }
         }
         /* the panels float over the lines, so nothing underneath ever moves or reloads */
         val dim by animateFloatAsState(if (tool == Tool.Settings) 0f else 1f, tween(260), label = "dim")
@@ -116,7 +119,7 @@ fun Lyrics(model: NowPlayingModel, height: Dp) {
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 2 },
             ) { Timing(trackId) }
             androidx.compose.animation.AnimatedVisibility(
-                tool == Tool.Settings, Modifier.fillMaxSize(),
+                tool == Tool.Settings, Modifier.fillMaxWidth(),
                 enter = fadeIn(tween(240)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 10 },
                 exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 10 },
             ) { LyricsSettings(trackId) }
@@ -309,8 +312,9 @@ private fun LyricsSettings(trackId: String) {
     fun browse() = pick.launch(arrayOf("*/*"))
 
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(.34f))
+            .border(0.7.dp, Brush.verticalGradient(listOf(Color.White.copy(.34f), Color.White.copy(.06f))), RoundedCornerShape(22.dp))
             .pointerInput(Unit) { detectTapGestures { } }
             .verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

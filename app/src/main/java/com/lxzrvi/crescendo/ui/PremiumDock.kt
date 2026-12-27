@@ -5,6 +5,11 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.data.Reque
+import com.lxzrvi.crescendo.ui.nowplaying.PlayGlyph
+import com.lxzrvi.crescendo.ui.nowplaying.NextGlyph
+import com.lxzrvi.crescendo.ui.music.ExplicitMark
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Brush
@@ -15,6 +20,8 @@ import com.composables.icons.lucide.History
 import com.composables.icons.lucide.Plus
 import com.lxzrvi.crescendo.data.Downloads
 import com.lxzrvi.crescendo.data.LocalStore
+import com.lxzrvi.crescendo.data.Accent
+import com.lxzrvi.crescendo.ui.settings.AccentSettings
 import com.lxzrvi.crescendo.ui.detail.SongZoomHost
 import com.lxzrvi.crescendo.ui.detail.rememberTint
 import java.util.Calendar
@@ -222,7 +229,7 @@ private val settingsEntries = listOf(
     Entry("Audio", "Equalizer and output", Lucide.Volume2),
     Entry("Accessibility", "Motion and text", Lucide.Accessibility),
     Entry("Backup", "Sync your data", Lucide.Cloud),
-    Entry("About", "Version 0.1", Lucide.Info)
+    Entry("About", "Version 0.1", Ios.Info)
 )
 
 // ---------------------------------------------------------------- app
@@ -361,6 +368,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
         CoverSheet()
         SongZoomHost(vm, haze)
+        PlaylistEditorHost(vm)
 
         /* with the player fully open, a touch must never reach the pages or the dock behind it */
         val covered by remember { derivedStateOf { NowPlayingSheet.target && NowPlayingSheet.progress.value > .99f } }
@@ -404,7 +412,7 @@ private fun AppHeader(vm: MusicViewModel, onProfile: () -> Unit) {
             Alignment.Center,
         ) {
             val photo = account?.photoUrl
-            if (photo == null) Icon(Lucide.User, "Profile", tint = p.fg, modifier = Modifier.size(21.dp))
+            if (photo == null) Icon(Ios.User, "Profile", tint = p.fg, modifier = Modifier.size(21.dp))
             else AsyncImage(photo, "Profile", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
     }
@@ -427,7 +435,11 @@ private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (Them
         contentPadding = pagePadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "title") { AppHeader(vm, onProfile) }
+        item(key = "title") {
+            val connected by vm.connected.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            AppHeader(vm) { if (connected) onProfile() else context.openYouTubeConnect() }
+        }
         when (page) {
             0 -> homeItems(vm, home, library, entering)
             1 -> libraryItems(vm, library, entering)
@@ -482,6 +494,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
     if (top.isNotEmpty()) item(key = "top-picks") {
         Box(Modifier.padding(bottom = 12.dp)) { TopPicks(top, LocalPalette.current.music()) { vm.open(it) } }
     }
+    item(key = "reque") {
+        LaunchedEffect(Unit) { Reque.refresh() }
+        val picks = Reque.picks
+        if (picks.isNotEmpty()) Box(Modifier.padding(bottom = 12.dp)) {
+            QuickPicks(picks, LocalPalette.current.music(), "Recommended for you") { vm.playSong(it, picks) }
+        }
+    }
     val quick = quickPicks(home.shelves, library.history + library.liked)
     if (quick.isNotEmpty()) item(key = "quick-picks") {
         Box(Modifier.padding(bottom = 12.dp)) { QuickPicks(quick, LocalPalette.current.music()) { vm.playSong(it, quick) } }
@@ -530,19 +549,19 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(
     item(key = "tiles") {
         Column(Modifier.stagger(1, entering).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LibraryTile(Lucide.Heart, "Liked", "${liked.size} songs", Color(0xFFE0527A), Modifier.weight(1f)) {
+                LibraryTile(Ios.Heart, "Liked", "${liked.size} songs", Color(0xFFE0527A), Modifier.weight(1f)) {
                     vm.open(localCard(LocalStore.LIKED, "Liked songs", liked.size))
                 }
-                LibraryTile(Lucide.History, "History", "${history.size} songs", Color(0xFF7A6BE0), Modifier.weight(1f)) {
+                LibraryTile(Ios.History, "History", "${history.size} songs", Color(0xFF7A6BE0), Modifier.weight(1f)) {
                     vm.open(localCard(LocalStore.HISTORY, "History", history.size))
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LibraryTile(Lucide.Download, "Downloads", "${downloads.size} songs", Color(0xFF2E9E6B), Modifier.weight(1f)) {
+                LibraryTile(Ios.Download, "Downloads", "${downloads.size} songs", Color(0xFF2E9E6B), Modifier.weight(1f)) {
                     vm.open(localCard(LocalStore.DOWNLOADS, "Downloads", downloads.size))
                 }
-                LibraryTile(Lucide.Plus, "New playlist", "On this phone", Color(0xFFD9822B), Modifier.weight(1f)) {
-                    vm.open(LocalStore.create().card())
+                LibraryTile(Ios.Plus, "New playlist", "On this phone", Color(0xFFD9822B), Modifier.weight(1f)) {
+                    PlaylistEditor.id = LocalStore.create().id
                 }
             }
         }
@@ -615,9 +634,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
     onMode: (ThemeMode) -> Unit,
     entering: Boolean
 ) {
+    item(key = "group-look") { SettingsGroup("Personalisation") }
     item(key = "theme") { ThemeSegment(mode, onMode) }
     item(key = "font") { FontPicker() }
+    item(key = "accent") { AccentSettings(LocalPalette.current.music()) }
+    item(key = "group-playback") { SettingsGroup("Playback") }
     item(key = "artwork") { ArtworkSettingsCard(LocalPalette.current.music(), Modifier.stagger(1, entering)) }
+    item(key = "group-account") { SettingsGroup("Account") }
     item(key = "yt-account") {
         val account by vm.account.collectAsStateWithLifecycle()
         val connected by vm.connected.collectAsStateWithLifecycle()
@@ -647,9 +670,18 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
             }
         }
     }
+    item(key = "group-more") { SettingsGroup("More") }
     itemsIndexed(settingsEntries, key = { _, e -> e.title }) { i, entry ->
         Row1(entry, i, Modifier.stagger(i + 2, entering))
     }
+}
+
+@Composable
+private fun SettingsGroup(title: String) {
+    Text(
+        title, color = LocalPalette.current.fg, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp),
+    )
 }
 
 @Composable
@@ -798,13 +830,13 @@ private fun RecentBox(limit: Int, onPick: (String) -> Unit) {
                 Modifier.fillMaxWidth().clickable { onPick(text) }.padding(start = 14.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Lucide.History, null, tint = p.muted, modifier = Modifier.size(17.dp))
+                Icon(Ios.History, null, tint = p.muted, modifier = Modifier.size(17.dp))
                 Text(
                     text, color = p.fg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp)
                 )
                 Box(Modifier.size(32.dp).clip(CircleShape).clickable { RecentSearches.remove(text) }, Alignment.Center) {
-                    Icon(Lucide.X, "Remove", tint = p.muted, modifier = Modifier.size(15.dp))
+                    Icon(Ios.Close, "Remove", tint = p.muted, modifier = Modifier.size(15.dp))
                 }
             }
         }
@@ -884,7 +916,8 @@ private fun rememberAccent(): Color {
     }
     val tint = rememberTint(cover)
     /* light enough to show on black, deep enough to show on white */
-    val target = if (cover == null) p.fg else androidx.compose.ui.graphics.lerp(tint.dominant, p.fg, .2f)
+    val own = Accent.argb
+    val target = if (own != null) Color(own) else if (cover == null) p.fg else androidx.compose.ui.graphics.lerp(tint.dominant, p.fg, .2f)
     return target
 }
 
@@ -937,9 +970,19 @@ private fun Dock(
 
         /* The pill is the closed end of the Now Playing container transform. It stays composed so a
            swipe that started on it keeps tracking the finger. */
-        Box(
+        /* there is no mini player until a song has been started */
+        val playingSomething by produceState(PlayerController.state.value.track != null) {
+            PlayerController.state.collect { value = it.track != null }
+        }
+        val arrive by animateFloatAsState(if (playingSomething) 1f else 0f, snappy(), label = "mini")
+        if (playingSomething || arrive > .01f) Box(
             Modifier.place(miniX, miniY, miniW)
                 .onGloballyPositioned { NowPlayingSheet.pill = it.boundsInRoot() }
+                .graphicsLayer {
+                    /* once the player is growing out of the pill, that shape is the only one */
+                    alpha = if (NowPlayingSheet.progress.value > .001f) 0f else arrive.coerceIn(0f, 1f)
+                    translationY = (1f - arrive) * 24.dp.toPx()
+                }
         ) {
             MiniPlayer(compact, Modifier.fillMaxSize().liquidPill(glass, tint))
         }
@@ -962,7 +1005,7 @@ private fun Dock(
     }
 }
 
-private val outlineIcons = listOf(Lucide.House, Lucide.Library, Lucide.Settings)
+private val outlineIcons = listOf(Ios.Home, Ios.Library, Ios.Gear)
 private val filledIcons = outlineIcons
 
 /** Prismal's tab bar, with its big travelling droplet; folds into one glass circle. */
@@ -1051,15 +1094,26 @@ private fun SearchShell(
                         field()
                     }
                 )
-                RoundButton(Lucide.X, "Clear or close search") {
+                RoundButton(Ios.Close, "Clear or close search") {
                     if (query.isEmpty()) onClose() else onQuery("")
                 }
             }
         }
         Box(Modifier.align(Alignment.CenterEnd).size(64.dp), contentAlignment = Alignment.Center) {
-            RoundButton(Lucide.Search, "Search") { onSearch() }
+            RoundButton(Ios.Search, "Search") { onSearch() }
         }
     }
+}
+
+/** A button drawn with the player's own shapes. */
+@Composable
+private fun MiniButton(label: String, onClick: () -> Unit, glyph: @Composable () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape)
+            .semantics { contentDescription = label }
+            .clickable(remember { MutableInteractionSource() }, null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { glyph() }
 }
 
 @Composable
@@ -1117,7 +1171,7 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
             .drawWithContent {
                 drawContent()
                 /* Hairline on the top edge, cropped by the pill's corners */
-                drawRect(p.fg.copy(alpha = 0.7f), size = Size(size.width * progress, 0.75.dp.toPx()))
+                drawRect(Accent.argb?.let { Color(it) } ?: p.fg.copy(alpha = 0.7f), size = Size(size.width * progress, 1.5.dp.toPx()))
             }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1132,7 +1186,9 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                 val travel = { NowPlayingSheet.pill.top.takeIf { it > 0f } ?: (screenH * .8f) }
                 fun end() {
                     val v = tracker.calculateVelocity().y
-                    npScope.launch { NowPlayingSheet.settle(v, travel()) }
+                    /* pulled down: the player closes and the pill goes with it */
+                    if (total > 36.dp.toPx() && NowPlayingSheet.progress.value <= .001f) PlayerController.close()
+                    else npScope.launch { NowPlayingSheet.settle(v, travel()) }
                 }
                 detectVerticalDragGestures(
                     onDragStart = { total = 0f; tracker.resetTracking() },
@@ -1145,19 +1201,25 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                     npScope.launch { NowPlayingSheet.drag(-total / travel()) }
                 }
             }
-            .padding(start = 5.dp, end = 8.dp),
+            .padding(start = 9.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val thumb = Modifier.onGloballyPositioned { NowPlayingSheet.thumb = it.boundsInRoot() }.then(own)
         val art = track?.let { rememberArt(it) }
-        if (art == null || art.isDefault) Artwork(null, 46.dp, p.music(), CircleShape, Lucide.Music, thumb)
+        if (art == null || art.isDefault) Artwork(null, 46.dp, p.music(), CircleShape, Ios.Note, thumb)
         else Image(art.cover, null, thumb.size(46.dp).clip(CircleShape), contentScale = ContentScale.Crop)
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(
-                track?.title ?: "Nothing playing",
-                color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().onGloballyPositioned { NowPlayingSheet.title = it.boundsInRoot() }.then(own)
-            )
+            Row(
+                Modifier.fillMaxWidth().onGloballyPositioned { NowPlayingSheet.title = it.boundsInRoot() }.then(own),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    track?.title ?: "Nothing playing",
+                    color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (track?.explicit == true) ExplicitMark(p.muted)
+            }
             Text(
                 when {
                     state.error != null -> state.error!!
@@ -1170,13 +1232,13 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
             )
         }
         Box(Modifier.onGloballyPositioned { NowPlayingSheet.playRect = it.boundsInRoot() }.then(own)) {
-            RoundButton(if (state.playing) Lucide.Pause else Lucide.Play, if (state.playing) "Pause" else "Play") {
-                if (track != null) PlayerController.toggle()
+            MiniButton(if (state.playing) "Pause" else "Play", { if (track != null) PlayerController.toggle() }) {
+                PlayGlyph(state.playing, p.fg)
             }
         }
         if (!compact) {
             Box(Modifier.onGloballyPositioned { NowPlayingSheet.nextRect = it.boundsInRoot() }.then(own)) {
-                RoundButton(Lucide.SkipForward, "Next") { PlayerController.next() }
+                MiniButton("Next", { PlayerController.next() }) { NextGlyph(p.fg) }
             }
         }
     }

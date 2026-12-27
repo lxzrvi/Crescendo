@@ -68,6 +68,8 @@ class MainActivity : ComponentActivity() {
         LyricsHub.init(this)
         Downloads.init(this)
         PlayerController.connect(this)
+        com.lxzrvi.crescendo.data.Reque.init(this)
+        com.lxzrvi.crescendo.data.Accent.init(this)
         askNotificationPermission()
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)

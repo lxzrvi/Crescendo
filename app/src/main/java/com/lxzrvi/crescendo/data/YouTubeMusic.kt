@@ -40,6 +40,8 @@ import com.metrolist.innertubex.pages.searchPage
 import com.metrolist.innertubex.pages.watchQueue
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -83,7 +85,10 @@ object YouTubeMusic : MusicSource {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    val httpClient: HttpClient by lazy { HttpClient(OkHttp) }
+    /* innertubex sends signed-in requests through this client as it is, so it must know how to write JSON */
+    val httpClient: HttpClient by lazy {
+        HttpClient(OkHttp) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } }
+    }
 
     val innerTube: InnerTube by lazy {
         InnerTube(httpClient = httpClient).also { tube ->

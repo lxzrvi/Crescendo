@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.onboarding
 
+import com.lxzrvi.crescendo.ui.Ios
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -316,7 +317,7 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                         )
                         IconButton(onClick = { activeModal = null }) {
                             Icon(
-                                imageVector = Lucide.X,
+                                imageVector = Ios.Close,
                                 contentDescription = "Close",
                                 tint = Color(0xFFAAAAAA)
                             )
@@ -526,7 +527,7 @@ private fun DetailsPage(
             modifier = Modifier.padding(top = 17.dp, bottom = 4.dp)
         )
 
-        DetailRow(Lucide.Info, "About Crescendo", Lucide.ChevronRight) {
+        DetailRow(Ios.Info, "About Crescendo", Lucide.ChevronRight) {
             onOpenModal(aboutModal)
         }
         DetailRow(Lucide.Sparkles, "Our Features", Lucide.ChevronRight) {

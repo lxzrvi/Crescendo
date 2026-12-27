@@ -6,6 +6,9 @@ package com.lxzrvi.crescendo.ui.detail
  * beside it; a button gets the same menu as a popover.
  */
 
+import com.lxzrvi.crescendo.ui.Ios
+import com.composables.icons.lucide.ThumbsDown
+import com.lxzrvi.crescendo.data.Reque
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -227,7 +230,7 @@ private fun SongMenu(
             val liked = Favorites.has(track.id)
             val downloaded = Downloads.has(track.id)
             Row(Modifier.fillMaxWidth().height(66.dp).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                QuickAction(colors, Lucide.Heart, "Like", if (liked) Accent else null) {
+                QuickAction(colors, Ios.Heart, "Like", if (liked) Accent else null) {
                     done(if (Favorites.toggle(track)) "Added to Liked" else "Removed from Liked")
                 }
                 QuickAction(colors, Lucide.Share2, "Share", null) {
@@ -236,7 +239,7 @@ private fun SongMenu(
             }
             if (LocalStore.history.any { it.id == track.id }) {
                 Separator(colors)
-                MenuRow(colors, Lucide.History, "Remove from history") { LocalStore.forget(track.id); done("Removed") }
+                MenuRow(colors, Ios.History, "Remove from history") { LocalStore.forget(track.id); done("Removed") }
             }
             Separator(colors)
             MenuRow(colors, Lucide.ListPlus, "Add to playlist") { page = Page.Playlists }
@@ -246,19 +249,20 @@ private fun SongMenu(
                 MenuRow(colors, Lucide.ListStart, "Play next") { CRIPlayerManager.playNext(track); done("Plays next") }
                 MenuRow(colors, Lucide.ListEnd, "Add to queue") { CRIPlayerManager.enqueue(listOf(track)); done("Added to queue") }
             }
-            if (downloaded) MenuRow(colors, Lucide.Trash2, "Saved to downloads", value = "Delete") {
+            if (downloaded) MenuRow(colors, Ios.Trash, "Saved to downloads", value = "Delete") {
                 Downloads.remove(track.id); done("Download removed")
-            } else MenuRow(colors, Lucide.Download, if (track.id in Downloads.busy) "Downloading…" else "Download") {
+            } else MenuRow(colors, Ios.Download, if (track.id in Downloads.busy) "Downloading…" else "Download") {
                 Downloads.download(track) { note = it }
             }
+            MenuRow(colors, Lucide.ThumbsDown, "Not interested") { Reque.block(track.id); done("You will see it less") }
             Separator(colors)
             val artist = track.artist.substringBefore(",").trim()
-            if (artist.isNotEmpty()) MenuRow(colors, Lucide.User, "Open artist", description = track.artist) { close { onOpenArtist(artist) } }
-            MenuRow(colors, Lucide.Info, "Song info") { page = Page.Info }
+            if (artist.isNotEmpty()) MenuRow(colors, Ios.User, "Open artist", description = track.artist) { close { onOpenArtist(artist) } }
+            MenuRow(colors, Ios.Info, "Song info") { page = Page.Info }
             if (player) {
                 Separator(colors)
-                MenuRow(colors, Lucide.Moon, "Sleep timer", value = SleepTimer.label) { page = Page.Sleep }
-                onLyricsOffset?.let { MenuRow(colors, Lucide.Clock, "Lyrics offset") { close(it) } }
+                MenuRow(colors, Ios.Moon, "Sleep timer", value = SleepTimer.label) { page = Page.Sleep }
+                onLyricsOffset?.let { MenuRow(colors, Ios.Clock, "Lyrics offset") { close(it) } }
                 extras.forEach { extra -> MenuRow(colors, extra.icon, extra.label) { close(extra.act) } }
             }
         }
@@ -266,7 +270,7 @@ private fun SongMenu(
             fun put(id: String, name: String) = done(if (LocalStore.add(id, track)) "Added to $name" else "Already in $name")
             back("Add to playlist")
             Separator(colors)
-            MenuRow(colors, Lucide.Plus, "New playlist") { LocalStore.create().let { put(it.id, it.name) } }
+            MenuRow(colors, Ios.Plus, "New playlist") { LocalStore.create().let { put(it.id, it.name) } }
             LocalStore.playlists.forEach { list -> MenuRow(colors, Lucide.ListMusic, list.name) { put(list.id, list.name) } }
         }
         Page.Info -> {
@@ -290,11 +294,11 @@ private fun SongMenu(
             Separator(colors)
             MenuRow(colors, Lucide.Disc3, "After this song") { SleepTimer.afterSong(); done("Pauses after this song") }
             listOf(5, 15, 30, 45, 60).forEach { minutes ->
-                MenuRow(colors, Lucide.Clock, if (minutes == 60) "1 hour" else "$minutes minutes") {
+                MenuRow(colors, Ios.Clock, if (minutes == 60) "1 hour" else "$minutes minutes") {
                     SleepTimer.after(minutes); done("Pauses in $minutes min")
                 }
             }
-            if (SleepTimer.label != null) MenuRow(colors, Lucide.Trash2, "Turn off timer") { SleepTimer.off(); done("Timer off") }
+            if (SleepTimer.label != null) MenuRow(colors, Ios.Trash, "Turn off timer") { SleepTimer.off(); done("Timer off") }
         }
     }
 }
@@ -375,21 +379,20 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = .72f, stiffness = 420f)) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = .84f, stiffness = 340f)) }
 
     fun close(then: () -> Unit) {
         if (closing) return
         closing = true
         then()
         scope.launch {
-            progress.animateTo(0f, tween(230, easing = FastOutSlowInEasing))
+            progress.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
             SongZoom.clear()
         }
     }
     BackHandler { close {} }
 
     val colors = if (request.dark) DarkMenu else LightMenu
-    val plate = (if (request.dark) Color.Black else Color.White).copy(.5f)
     val cardShape = RoundedCornerShape(20.dp)
     val statusTop = WindowInsets.statusBars
     val navBars = WindowInsets.navigationBars
@@ -410,12 +413,16 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
                     .background(Color.Black.copy(if (request.dark) .30f else .10f))
                     .pointerInput(Unit) { detectTapGestures { close {} } }
             )
-            Box(
-                Modifier.clip(cardShape).background(plate).border(0.5.dp, colors.rim, cardShape)
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .padding(8.dp)
-            ) {
-                Image(request.image, null, Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillBounds)
+            Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) {
+                /* the plate is the menu's own glass; it comes in around the item, which never fades */
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }.clip(cardShape).hazeEffect(
+                    haze,
+                    HazeStyle(
+                        backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.62f))),
+                        blurRadius = 24.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
+                    )
+                ).border(0.5.dp, colors.rim, cardShape))
+                Image(request.image, null, Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillBounds)
             }
             Column(
                 Modifier.panel(colors, haze).pointerInput(Unit) { detectTapGestures { } }
@@ -477,7 +484,6 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
                 scaleY = scaleX
                 translationX = lerp(fromX, 0f, p)
                 translationY = lerp(fromY, 0f, p)
-                alpha = (p * 3f).coerceIn(0f, 1f)
             }
             menu.placeWithLayer(menuX, menuY) {
                 val p = progress.value
@@ -526,6 +532,16 @@ internal fun SongMenuPopover(
     Layout(
         modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close {} } },
         content = {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                    .hazeEffect(
+                        haze,
+                        HazeStyle(
+                            backgroundColor = Color.Black, tints = listOf(HazeTint(Color.Black.copy(.28f))),
+                            blurRadius = 8.dp, noiseFactor = 0f, fallbackTint = HazeTint(Color.Black.copy(.5f)),
+                        )
+                    )
+            )
             Column(
                 Modifier.panel(DarkMenu, haze).pointerInput(Unit) { detectTapGestures { } }
                     .verticalScroll(rememberScrollState()).padding(vertical = 8.dp)
@@ -541,21 +557,21 @@ internal fun SongMenuPopover(
         val top = statusTop.getTop(this) + gap
         val bottom = height - navBars.getBottom(this) - gap
         val menuWidth = (width - margin * 2).coerceAtMost(PanelWidth.roundToPx())
-        val roomBelow = bottom - anchor.bottom.roundToInt() - gap
-        val roomAbove = anchor.top.roundToInt() - gap - top
-        val below = roomBelow >= roomAbove
-        val menu = measurables[0].measure(
-            Constraints(minWidth = menuWidth, maxWidth = menuWidth, maxHeight = maxOf(roomBelow, roomAbove).coerceAtLeast(0))
+        /* the whole menu shows whenever the screen can hold it */
+        val menu = measurables[1].measure(
+            Constraints(minWidth = menuWidth, maxWidth = menuWidth, maxHeight = (bottom - top).coerceAtLeast(0))
         )
+        val scrim = measurables[0].measure(Constraints.fixed(width, height))
+        val below = anchor.bottom + gap + menu.height <= bottom
         val x = (anchor.right.roundToInt() - menuWidth).coerceIn(margin, (width - margin - menuWidth).coerceAtLeast(margin))
-        val y = if (below) anchor.bottom.roundToInt() + gap else anchor.top.roundToInt() - gap - menu.height
+        val y = (if (below) anchor.bottom.roundToInt() + gap else anchor.top.roundToInt() - gap - menu.height)
+            .coerceIn(top, (bottom - menu.height).coerceAtLeast(top))
         layout(width, height) {
+            scrim.place(0, 0)
             menu.placeWithLayer(x, y) {
                 val p = progress.value
-                alpha = (p * 1.5f).coerceIn(0f, 1f)
-                transformOrigin = TransformOrigin(1f, if (below) 0f else 1f)
-                scaleX = lerp(.3f, 1f, p)
-                scaleY = scaleX
+                alpha = p.coerceIn(0f, 1f)
+                translationY = (if (below) -1f else 1f) * (1f - p) * 14.dp.toPx()
             }
         }
     }

@@ -10,7 +10,10 @@ import org.json.JSONObject
 
 /** A playlist made on this phone. [id] starts with "local:". */
 data class LocalPlaylist(val id: String, val name: String, val tracks: List<Track>) {
-    fun card() = MediaCard.Playlist(id, name, "${tracks.size} songs", tracks.firstOrNull()?.thumbnail)
+    fun card() = MediaCard.Playlist(
+        id, name, "${tracks.size} songs",
+        CustomCovers.get(id)?.let { "file://${it.absolutePath}" } ?: tracks.firstOrNull()?.thumbnail,
+    )
 }
 
 internal fun Track.toJson(): JSONObject = JSONObject()
@@ -86,6 +89,23 @@ object LocalStore {
         savePlaylists(playlists.map { if (it.id == playlistId) it.copy(tracks = it.tracks + track) else it })
         return true
     }
+
+    private fun change(id: String, to: (LocalPlaylist) -> LocalPlaylist) =
+        savePlaylists(playlists.map { if (it.id == id) to(it) else it })
+
+    fun rename(id: String, name: String) = change(id) { it.copy(name = name) }
+
+    fun drop(id: String, trackId: String) = change(id) { list -> list.copy(tracks = list.tracks.filterNot { it.id == trackId }) }
+
+    /** One place up (-1) or down (+1). */
+    fun shift(id: String, trackId: String, by: Int) = change(id) { list ->
+        val from = list.tracks.indexOfFirst { it.id == trackId }
+        val to = from + by
+        if (from < 0 || to !in list.tracks.indices) list
+        else list.copy(tracks = list.tracks.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    fun delete(id: String) = savePlaylists(playlists.filterNot { it.id == id })
 
     private fun savePlaylists(next: List<LocalPlaylist>) {
         playlists = next

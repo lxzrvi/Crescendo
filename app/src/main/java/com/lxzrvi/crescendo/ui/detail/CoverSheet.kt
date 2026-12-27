@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.Ios
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -140,18 +141,18 @@ internal fun coverActions(
         })
     }
     val saved = Saved.has(card.id)
-    add(CoverAction(if (saved) Lucide.Check else Lucide.Plus, if (saved) "Remove from Library" else "Add to Library") {
+    add(CoverAction(if (saved) Lucide.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
         say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
     })
     add(CoverAction(Lucide.Image, "Change picture", run = change))
-    if (hasCustom) add(CoverAction(Lucide.Trash2, "Use original picture") {
+    if (hasCustom) add(CoverAction(Ios.Trash, "Use original picture") {
         CustomCovers.remove(card.id)
         say("Original picture restored")
     })
     if (picture != null) {
         add(CoverAction(Lucide.Maximize2, "View picture", view = true))
         /* writing to the gallery needs no permission from Android 10 */
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(CoverAction(Lucide.Download, "Save to gallery") {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(CoverAction(Ios.Download, "Save to gallery") {
             saving.launch { say(if (savePicture(app, picture, name)) "Saved to Pictures" else "Couldn't save") }
         })
     }

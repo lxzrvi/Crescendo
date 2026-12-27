@@ -2,6 +2,13 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.animation.core.animateFloatAsState
+import com.styropyr0.prismal.sources.PrismalGlassLayer
 import com.lxzrvi.crescendo.ui.liquid
 import com.styropyr0.prismal.sources.prismalGlassLayer
 import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
@@ -123,7 +130,8 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
             .onFailure { failed = it.message ?: "Couldn't open this artist" }
     }
 
-    val photo: Any? = CustomCovers.get(card.id) ?: detail?.thumbnail ?: card.thumbnail
+    /* the tapped picture stays the header: swapping in another one after it lands reads as a jump */
+    val photo: Any? = CustomCovers.get(card.id) ?: card.thumbnail ?: detail?.thumbnail
     val tint = rememberTint(photo)
     val now = rememberNow()
     val toaster = remember { Toaster() }
@@ -184,8 +192,11 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         if (stuck) scope.launch { state.scrollToItem(1, -stickAt) }
     }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to tint.deep, .5f to tint.deep, 1f to PageEnd))) {
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 190.dp)) {
+    val pageGlass = rememberPrismalGlassLayer()     // the page colour, behind the tabs in the list
+    val listGlass = rememberPrismalGlassLayer()     // the list itself, behind the tabs stuck on top
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().prismalGlassLayer(pageGlass).background(Brush.verticalGradient(0f to tint.deep, .5f to tint.deep, 1f to PageEnd)))
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize().prismalGlassLayer(listGlass), contentPadding = PaddingValues(bottom = 190.dp)) {
             item(key = "hero") {
                 val heroGlass = rememberPrismalGlassLayer()
                 Box(Modifier.fillMaxWidth()) {
@@ -227,6 +238,8 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                         }
                     }
                 }
+                /* room for the latest release while it loads, so the photo never changes size under the flight */
+                if (detail == null && failed == null) Spacer(Modifier.height(162.dp))
                 detail?.latest?.let { latest ->
                     val spot = remember { CoverSpot() }
                     Row(
@@ -248,7 +261,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                 }
             }
             item(key = "tabs") {
-                TabsBar(tab, tint, false, ::select, Modifier.graphicsLayer { alpha = if (stuck) 0f else 1f })
+                TabsBar(tab, tint, false, pageGlass, ::select, Modifier.graphicsLayer { alpha = if (stuck) 0f else 1f })
             }
 
             when {
@@ -331,10 +344,15 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                     }
                 }
                 else -> item(key = "bio") {
-                    Text(
-                        detail?.bio ?: "No biography available", color = Color.White.copy(.82f), fontSize = 13.5.sp, lineHeight = 22.sp,
-                        modifier = Modifier.rise(generation, 0, changedAt, direction).padding(horizontal = 20.dp, vertical = 14.dp),
-                    )
+                    val web = LocalUriHandler.current
+                    Column(Modifier.rise(generation, 0, changedAt, direction).padding(horizontal = 20.dp, vertical = 14.dp)) {
+                        Text(detail?.bio ?: "No biography available", color = Color.White.copy(.82f), fontSize = 13.5.sp, lineHeight = 22.sp)
+                        Text(
+                            "See this artist on YouTube Music ↗", color = androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .55f),
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline,
+                            modifier = Modifier.clickable { runCatching { web.openUri("https://music.youtube.com/channel/${card.id}") } }.padding(vertical = 14.dp),
+                        )
+                    }
                 }
             }
 
@@ -358,7 +376,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
             item(key = "tail") { Spacer(Modifier.fillParentMaxHeight(.45f)) }
         }
 
-        if (stuck) TabsBar(tab, tint, true, ::select, Modifier.padding(top = status + 2.dp))
+        if (stuck) TabsBar(tab, tint, true, listGlass, ::select, Modifier.padding(top = status + 2.dp))
         if (bioOpen) BioModal(detail?.name.orEmpty(), detail?.bio.orEmpty(), tint) { bioOpen = false }
         ToastView(toaster, Modifier.align(Alignment.TopCenter))
     }
@@ -396,7 +414,8 @@ private fun Backdrop(photo: Any?, tint: Tint, modifier: Modifier) {
 
 /** Tabs with a sliding pill; drag along the bar to scrub between them. */
 @Composable
-private fun TabsBar(selected: Int, tint: Tint, stuck: Boolean, select: (Int) -> Unit, modifier: Modifier) {
+private fun TabsBar(selected: Int, tint: Tint, stuck: Boolean, glass: PrismalGlassLayer, select: (Int) -> Unit, modifier: Modifier) {
+    var held by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val position = remember { Animatable(selected.toFloat()) }
     var scrubbing by remember { mutableStateOf(false) }
@@ -404,18 +423,34 @@ private fun TabsBar(selected: Int, tint: Tint, stuck: Boolean, select: (Int) -> 
     val choose by rememberUpdatedState(select)
     LaunchedEffect(selected) { position.animateTo(selected.toFloat(), tween(400, easing = Ease)) }
 
+    /* the pill swells under the finger, past the edge of its track */
+    val grow by animateFloatAsState(if (held || scrubbing) 1f else 0f, spring(.55f, 500f), label = "grow")
     BoxWithConstraints(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(44.dp).clip(CircleShape)
-            .background(if (stuck) tint.deep.copy(.94f) else Color.White.copy(.07f))
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(44.dp)
+            .background(if (stuck) tint.deep.copy(.72f) else Color.White.copy(.07f), CircleShape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    held = true
+                    try {
+                        do { val event = awaitPointerEvent(PointerEventPass.Initial) } while (event.changes.any { it.pressed })
+                    } finally {
+                        held = false
+                    }
+                }
+            }
             .padding(4.dp)
     ) {
         val slot: Dp = maxWidth / Tabs.size
         val slotPx = with(LocalDensity.current) { slot.toPx() }
         Box(
             Modifier.width(slot).fillMaxHeight()
-                .graphicsLayer { translationX = position.value * slotPx }
-                .clip(CircleShape)
-                .background(if (scrubbing) tint.dominant.copy(.38f) else Color.White.copy(.16f))
+                .graphicsLayer {
+                    translationX = position.value * slotPx
+                    scaleX = 1f + .12f * grow
+                    scaleY = 1f + .34f * grow
+                }
+                .liquid(glass, CircleShape, if (scrubbing) tint.dominant.copy(.34f) else Color.White.copy(.16f), 8.dp)
         )
         Row(
             Modifier.fillMaxSize()

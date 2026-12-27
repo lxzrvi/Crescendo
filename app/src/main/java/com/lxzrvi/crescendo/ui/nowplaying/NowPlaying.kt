@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import com.lxzrvi.crescendo.ui.music.ExplicitMark
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -287,7 +289,8 @@ fun NowPlaying(onClose: () -> Unit) {
     val spec = spring<Float>(dampingRatio = .93f, stiffness = 260f)
     fun say(s: String) { toast = s; toastId++ }
     val travelling = remember { arrayOfNulls<Job>(1) }
-    val ease = remember { CubicBezierEasing(.3f, .5f, .2f, 1f) }
+    val pending = remember { intArrayOf(-1) }
+    val ease = remember { CubicBezierEasing(.35f, .2f, .2f, 1f) }
     fun open(s: Sheet) {
         mode = s; hidden = false
         if (s != Sheet.None) shown = s
@@ -296,7 +299,7 @@ fun NowPlaying(onClose: () -> Unit) {
         travelling[0]?.cancel()
         travelling[0] = scope.launch {
             val from = p.value
-            val seconds = .28f + .3f * abs(to - from).coerceAtMost(1f)
+            val seconds = .38f + .28f * abs(to - from).coerceAtMost(1f)
             var done = 0f
             var last = withFrameNanos { it }
             while (done < 1f) {
@@ -537,7 +540,9 @@ fun NowPlaying(onClose: () -> Unit) {
                             val next = model.queue.getOrNull(to)
                             if (next != null && (abs(dx) > bw * .25f || abs(v.x) > 900f)) {
                                 swipeTo = next
-                                dragX.animateTo(if (dx < 0) -bw else bw, spring(1f, 420f), v.x)
+                                pending[0] = to
+                                dragX.animateTo(if (dx < 0) -bw else bw, spring(1f, 700f), v.x)
+                                pending[0] = -1
                                 model.go(to)
                                 withTimeoutOrNull(600) { snapshotFlow { model.index }.first { it == to } }
                                 dragX.snapTo(0f)
@@ -553,7 +558,17 @@ fun NowPlaying(onClose: () -> Unit) {
                         }
                     }
                     detectDragGestures(
-                        onDragStart = { travelling[0]?.cancel(); start = root(it); dx = 0f; dy = 0f; axis = 0; tracker.resetTracking() },
+                        onDragStart = {
+                            travelling[0]?.cancel(); start = root(it); dx = 0f; dy = 0f; axis = 0; tracker.resetTracking()
+                            /* still sliding to the last song: land on it now */
+                            val landing = pending[0]
+                            if (landing >= 0) {
+                                pending[0] = -1
+                                model.go(landing)
+                                swipeTo = null
+                                scope.launch { dragX.snapTo(0f) }
+                            }
+                        },
                         onDragEnd = { end() }, onDragCancel = { cancel() }
                     ) { change, amount ->
                         change.consume()
@@ -574,7 +589,7 @@ fun NowPlaying(onClose: () -> Unit) {
                         }
                         if (axis == 2) scope.launch {
                             val kk = dy / travel
-                            p.snapTo(if (mode == Sheet.None) (-kk).coerceIn(0f, 1f) else 1f - kk.coerceIn(0f, 1f))
+                            p.snapTo(if (mode == Sheet.None) (-kk).coerceIn(0f, .84f) else 1f - kk.coerceIn(0f, .84f))
                             if (mode == Sheet.None) NowPlayingSheet.drag(1f - max(0f, dy) / pillTop.coerceAtLeast(1f))
                         }
                     }
@@ -604,7 +619,13 @@ fun NowPlaying(onClose: () -> Unit) {
         ) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
-                    translationX = dragX.value + slide.value * slideDir * 40.dp.toPx()
+                    val d = dragX.value
+                    val nothing = d != 0f && model.queue.getOrNull(model.index + if (d < 0) 1 else -1) == null
+                    if (nothing) {
+                        scaleX = 1f + abs(d) / size.width * .5f
+                        transformOrigin = TransformOrigin(if (d < 0) 1f else 0f, .5f)
+                    }
+                    translationX = (if (nothing) 0f else d) + slide.value * slideDir * 40.dp.toPx()
                     alpha = 1f - slide.value
                 }
             ) { key(track.id) { Cover(art, Modifier.fillMaxSize()) { if (wide) 0f else (1f - q) * e } } }
@@ -619,7 +640,7 @@ fun NowPlaying(onClose: () -> Unit) {
         /* the pill's buttons ride along with the shape for the first part of the way, then fade */
         if (e < .3f && !pill.isEmpty) {
             @Composable
-            fun rider(r: Rect, icon: ImageVector) {
+            fun rider(r: Rect, glyph: @Composable () -> Unit) {
                 if (r.isEmpty) return
                 Box(
                     at(r.left, r.top, r.width, r.height).graphicsLayer {
@@ -630,10 +651,10 @@ fun NowPlaying(onClose: () -> Unit) {
                         alpha = if (now <= 0f) 0f else 1f - now / .3f
                     },
                     Alignment.Center
-                ) { Icon(icon, null, tint = NowPlayingSheet.titleColor) }
+                ) { glyph() }
             }
-            rider(NowPlayingSheet.playRect, if (model.playing) Lucide.Pause else Lucide.Play)
-            rider(NowPlayingSheet.nextRect, Lucide.SkipForward)
+            rider(NowPlayingSheet.playRect) { PlayGlyph(model.playing, NowPlayingSheet.titleColor) }
+            rider(NowPlayingSheet.nextRect) { NextGlyph(NowPlayingSheet.titleColor) }
         }
 
         /* title and artist travel out of the mini player; star and three dots fade in beside them */
@@ -644,14 +665,20 @@ fun NowPlaying(onClose: () -> Unit) {
         val miniTitle = NowPlayingSheet.title.takeUnless { it.isEmpty } ?: Rect(textX, pillTop, textX + textW, pillTop + 24.dp.f())
         val miniArtist = NowPlayingSheet.artist.takeUnless { it.isEmpty } ?: miniTitle.translate(0f, miniTitle.height)
         val titleLine = lerp(26f, 21f, q)
-        Text(
-            track.title,
-            fontSize = lerp(13f, lerp(20f, 16f, q), e).sp, lineHeight = lerp(24f, titleLine, e).sp,
-            fontWeight = if (e < .5f) FontWeight.SemiBold else FontWeight.ExtraBold,
-            color = lerpColor(NowPlayingSheet.titleColor, Color.White, (e / .4f).coerceAtMost(1f)), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = at(fly(miniTitle.left, textX), fly(miniTitle.top, textY), fly(miniTitle.width, textW), fly(miniTitle.height, titleLine.dp.f()))
-                .playerGestures(false)
-        )
+        Row(
+            at(fly(miniTitle.left, textX), fly(miniTitle.top, textY), fly(miniTitle.width, textW), fly(miniTitle.height, titleLine.dp.f()))
+                .playerGestures(false),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                track.title,
+                fontSize = lerp(13f, lerp(20f, 16f, q), e).sp, lineHeight = lerp(24f, titleLine, e).sp,
+                fontWeight = if (e < .5f) FontWeight.SemiBold else FontWeight.ExtraBold,
+                color = lerpColor(NowPlayingSheet.titleColor, Color.White, (e / .4f).coerceAtMost(1f)), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (track.explicit) ExplicitMark(Color.White.copy(.75f))
+        }
         Text(
             when {
                 model.error != null -> model.error!!
@@ -740,9 +767,13 @@ fun NowPlaying(onClose: () -> Unit) {
                 }
             }
         }
-        if (q > .01f) Box(
+        /* the list is built while the player rests, so the first swipe up never stalls on it */
+        val ready = NowPlayingSheet.open && !growing
+        if (q > .01f || (ready && shown == Sheet.Queue)) Box(
             at(0f, sheetTop, cw, sheetH).graphicsLayer {
-                alpha = ((q - .25f) / .75f).coerceIn(0f, 1f) * e; translationY = (1 - q) * 70.dp.toPx() + rise
+                alpha = ((q - .25f) / .75f).coerceIn(0f, 1f) * e
+                /* parked below the screen until it is wanted, so it takes no touches */
+                translationY = if (q <= .01f) h * 2 else (1 - q) * 70.dp.toPx() + rise
             }.nestedScroll(scrollHide)
         ) {
             if (shown == Sheet.Lyrics) Lyrics(model, sheetH.dp_()) else QueueList(model, ::say)
@@ -908,8 +939,8 @@ private fun soften(src: Bitmap): ImageBitmap {
 }
 
 /*
- * Backdrop = the cover itself carrying on downwards: below the cover's bottom edge it is mirrored, so
- * every colour stays in its own column, and it gets softer the further down it goes. Above the edge it is
+ * Backdrop = the cover's colours: at its bottom edge they match it column by column, and just below
+ * they open into round patches of the cover's main colours. Above the edge it is
  * the cover as shown, so nothing changes where the cover melts away. One bitmap per song.
  */
 private const val SEAM = .545f   // where the cover ends, as a share of the screen height
@@ -922,6 +953,59 @@ private fun vivid(src: Bitmap): Bitmap {
     }
     android.graphics.Canvas(out).drawBitmap(src, 0f, 0f, paint)
     return out
+}
+
+/** Up to five clearly different colours of the cover, the ones it has most of and the lively ones first. */
+private fun coverColours(pixels: IntArray): List<Int> {
+    class Bucket(var n: Int = 0, var r: Int = 0, var g: Int = 0, var b: Int = 0)
+    val buckets = HashMap<Int, Bucket>()
+    for (i in pixels.indices step 3) {
+        val c = pixels[i]
+        val r = c shr 16 and 255
+        val g = c shr 8 and 255
+        val b = c and 255
+        val bucket = buckets.getOrPut((r shr 5 shl 6) or (g shr 5 shl 3) or (b shr 5)) { Bucket() }
+        bucket.n++; bucket.r += r; bucket.g += g; bucket.b += b
+    }
+    fun score(x: Bucket): Float {
+        val r = x.r / x.n
+        val g = x.g / x.n
+        val b = x.b / x.n
+        val hi = max(r, max(g, b))
+        val saturation = if (hi == 0) 0f else (hi - min(r, min(g, b))) / hi.toFloat()
+        return x.n * (.25f + saturation * (hi / 255f))
+    }
+    val out = ArrayList<Int>()
+    buckets.values.sortedByDescending { score(it) }.forEach { x ->
+        val c = android.graphics.Color.rgb(x.r / x.n, x.g / x.n, x.b / x.n)
+        val apart = out.all {
+            abs((it shr 16 and 255) - (c shr 16 and 255)) + abs((it shr 8 and 255) - (c shr 8 and 255)) +
+                abs((it and 255) - (c and 255)) > 70
+        }
+        if (out.size < 5 && apart) out.add(c)
+    }
+    return out.ifEmpty { listOf(android.graphics.Color.DKGRAY) }
+}
+
+/** Those colours as overlapping round patches. */
+private fun meshOf(colours: List<Int>, width: Int, height: Int): IntArray {
+    val spots = arrayOf(.12f to .10f, .88f to .22f, .42f to .52f, .10f to .86f, .84f to .80f)
+    return IntArray(width * height) { i ->
+        val x = (i % width) / width.toFloat()
+        val y = (i / width) / height.toFloat()
+        var r = 0f
+        var g = 0f
+        var b = 0f
+        var sum = 0f
+        spots.forEachIndexed { n, (sx, sy) ->
+            val c = colours[n % colours.size]
+            val d = (x - sx) * (x - sx) + (y - sy) * (y - sy)
+            val weight = kotlin.math.exp(-d / .09f) + .0001f
+            r += (c shr 16 and 255) * weight; g += (c shr 8 and 255) * weight; b += (c and 255) * weight
+            sum += weight
+        }
+        android.graphics.Color.rgb((r / sum).toInt(), (g / sum).toInt(), (b / sum).toInt())
+    }
 }
 
 private fun ambient(src: Bitmap): Pair<ImageBitmap, ImageBitmap> {
@@ -982,12 +1066,11 @@ private fun ambient(src: Bitmap): Pair<ImageBitmap, ImageBitmap> {
         val n = seam - from
         android.graphics.Color.rgb(r / n, g / n, b / n)
     }
-    val edge = blurred(foot, w, 1, 5, 0)
+    val edge = blurred(foot, w, 1, 9, 0)
 
-    /* further down: the lower half of the cover turned over and melted into large patches of colour */
+    /* further down: soft patches of the cover's own colours, not a reflection running downwards */
     val rows = h - seam
-    val below = IntArray(w * rows) { i -> top[(seam - 1 - (i / w) * (seam / 2) / rows) * w + i % w] }
-    val wash = blurred(below, w, rows, 12, 12)
+    val wash = meshOf(coverColours(top), w, rows)
 
     /* very pale covers only: keep the white text readable */
     var light = 0f
@@ -1008,7 +1091,7 @@ private fun ambient(src: Bitmap): Pair<ImageBitmap, ImageBitmap> {
         val t = ((y - seam) / rows.toFloat()).coerceIn(0f, 1f)
         /* upwards from the seam the columns open out into the mesh */
         val up = ((seam - y) / (seam * .75f)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-        val spread = (t * 1.5f).coerceAtMost(1f).let { it * it * (3f - 2f * it) }
+        val spread = (t * 2.6f).coerceAtMost(1f).let { it * it * (3f - 2f * it) }
         val shade = (1f - .4f * t * t) * (1f - (1f - dim) * (t * 3f).coerceAtMost(1f))
         val far = wash[(y - seam).coerceIn(0, rows - 1) * w + x]
         fun mix(shift: Int): Int {
@@ -1428,7 +1511,7 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
                     modifier = Modifier.fillMaxWidth().then(if (mode == Sheet.None) Modifier.clickable(null, null) { open(Sheet.Lyrics) } else Modifier))
             }
         }
-        slot(282f, 24f) { Bar({ model.time / model.dur }, model::seek) }
+        slot(282f, 24f) { Bar({ model.time / model.dur }, model::seek, atEnd = true) }
         slot(268f, 16f) { Times(model) }
         slot(192f, 72f, x = -100f, width = 72.dp) { Skip(true) { skip(-1) } }
         slot(192f, 76f, width = 76.dp) { PlayPause(model.playing, model.buffering) { model.toggle() } }
@@ -1482,25 +1565,36 @@ fun Times(model: NowPlayingModel) {
 
 /* thumbless bar: 5dp, grows to 14dp while held, rounded tips */
 @Composable
-fun Bar(value: () -> Float, set: (Float) -> Unit) {
+fun Bar(value: () -> Float, set: (Float) -> Unit, atEnd: Boolean = false) {
+    /* seeking: the song plays on under the finger and moves only when it lifts */
+    var held by remember { mutableStateOf<Float?>(null) }
+    val seek by rememberUpdatedState(set)
     var active by remember { mutableStateOf(false) }
-    val thick by animateDpAsState(if (active) 14.dp else 5.dp, spring(.55f, 500f), label = "bar")
+    val thick by animateDpAsState(if (active) 16.dp else 8.dp, spring(.55f, 500f), label = "bar")
     val fillAlpha by animateFloatAsState(if (active) .9f else .55f, tween(160), label = "barFill")
     Canvas(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown()
             active = true
-            set((down.position.x / size.width).coerceIn(0f, 1f))
-            drag(down.id) { it.consume(); set((it.position.x / size.width).coerceIn(0f, 1f)) }
+            fun at(x: Float) {
+                val f = (x / size.width).coerceIn(0f, 1f)
+                if (atEnd) held = f else seek(f)
+            }
+            at(down.position.x)
+            val lifted = drag(down.id) { it.consume(); at(it.position.x) }
+            if (lifted) held?.let { seek(it) }
+            held = null
             active = false
         }
     }) {
         val t = thick.toPx()
         val y = center.y
-        fun seg(end: Float, color: Color) =
-            drawLine(color, Offset(t / 2, y), Offset(max(t / 2, end - t / 2), y), t, StrokeCap.Round)
-        seg(size.width, Color.White.copy(.11f))
-        val f = value().coerceIn(0f, 1f)
+        fun seg(end: Float, color: Color, mode: BlendMode = BlendMode.SrcOver) =
+            drawLine(color, Offset(t / 2, y), Offset(max(t / 2, end - t / 2), y), t, StrokeCap.Round, blendMode = mode)
+        /* glass: the track lifts whatever colours are behind it, under a faint frost */
+        seg(size.width, Color.White.copy(.55f), BlendMode.Overlay)
+        seg(size.width, Color.White.copy(.07f))
+        val f = (held ?: value()).coerceIn(0f, 1f)
         if (f > 0f) seg(size.width * f, Color.White.copy(fillAlpha))
     }
 }
@@ -1594,4 +1688,39 @@ fun deviceName(): String {
         onDispose { am.unregisterAudioDeviceCallback(callback) }
     }
     return name
+}
+
+// ------------------------------------------------------------------ the mini player's glyphs
+
+private fun DrawScope.roundTriangle(left: Float, width: Float, height: Float, color: Color) {
+    val top = (size.height - height) / 2
+    val path = Path().apply {
+        moveTo(left, top); lineTo(left + width, top + height / 2); lineTo(left, top + height); close()
+    }
+    drawPath(path, color)
+    drawPath(path, color, style = Stroke(3.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round))
+}
+
+/** The player's play / pause, at mini size. */
+@Composable
+fun PlayGlyph(playing: Boolean, color: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        if (playing) {
+            val w = 6.dp.toPx()
+            val h = 18.dp.toPx()
+            val corner = CornerRadius(2.dp.toPx())
+            val top = (size.height - h) / 2
+            drawRoundRect(color, Offset(size.width / 2 - w - 2.dp.toPx(), top), Size(w, h), corner)
+            drawRoundRect(color, Offset(size.width / 2 + 2.dp.toPx(), top), Size(w, h), corner)
+        } else roundTriangle(5.dp.toPx(), 13.dp.toPx(), 15.dp.toPx(), color)
+    }
+}
+
+/** The player's "next", at mini size. */
+@Composable
+fun NextGlyph(color: Color) {
+    Canvas(Modifier.size(26.dp, 22.dp)) {
+        roundTriangle(2.dp.toPx(), 10.dp.toPx(), 13.dp.toPx(), color)
+        roundTriangle(13.dp.toPx(), 10.dp.toPx(), 13.dp.toPx(), color)
+    }
 }

@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import com.lxzrvi.crescendo.data.Reque
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -143,6 +144,15 @@ object CRIPlayerManager {
         withController { c -> c.addMediaItems(tracks.map { it.toMediaItem() }) }
     }
 
+    /** Stops and forgets the queue: the mini player leaves with it. */
+    fun close() {
+        _state.value = _state.value.copy(
+            track = null, queue = emptyList(), index = 0, playing = false, buffering = false,
+            error = null, canRetry = false, positionMs = 0L, durationMs = 0L,
+        )
+        withController { c -> c.stop(); c.clearMediaItems() }
+    }
+
     fun playNext(track: Track) = withController { c ->
         c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount), track.toMediaItem())
     }
@@ -181,7 +191,11 @@ object CRIPlayerManager {
     /** Jump to a queue position and start playing. */
     fun playIndex(index: Int) = withController { c ->
         if (index !in 0 until c.mediaItemCount) return@withController
-        _state.value = _state.value.copy(error = null, canRetry = false, buffering = true)
+        /* named at once, so a second swipe already knows its neighbours */
+        _state.value = _state.value.copy(
+            error = null, canRetry = false, buffering = true,
+            index = index, track = _state.value.queue.getOrNull(index) ?: _state.value.track, positionMs = 0L,
+        )
         c.seekTo(index, 0L)
         if (c.playbackState == Player.STATE_IDLE || c.playerError != null) c.prepare()
         c.play()
@@ -239,6 +253,7 @@ object CRIPlayerManager {
             val have = _state.value.queue.map { it.id }.toSet()
             val more = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.radio(id) } }
                 .getOrDefault(emptyList()).filter { it.id !in have }
+                .let { Reque.forQueue(it) }
             enqueue(more)
             onDone(more.size)
         }
@@ -256,7 +271,8 @@ object CRIPlayerManager {
             try {
                 val have = s.queue.map { it.id }.toSet()
                 val more = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.radio(seed) } }
-                    .getOrDefault(emptyList()).filter { it.id !in have }.take(20)
+                    .getOrDefault(emptyList()).filter { it.id !in have }
+                    .let { Reque.forQueue(it) }.take(20)
                 if (more.isNotEmpty()) enqueue(more)
             } finally {
                 refilling = false

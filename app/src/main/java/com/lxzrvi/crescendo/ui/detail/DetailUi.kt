@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.music.ExplicitMark
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.HazeStyle
@@ -227,9 +228,9 @@ internal fun Modifier.press(onClick: () -> Unit): Modifier =
     clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
 
 @Composable
-internal fun GlassButton(glyph: Glyph, size: Dp = 46.dp, fill: Color = Color.White.copy(.14f), glass: PrismalGlassLayer? = null, onClick: () -> Unit) {
+internal fun GlassButton(glyph: Glyph, size: Dp = 46.dp, fill: Color = Color.White.copy(.14f), glass: PrismalGlassLayer? = null, blur: Dp = 6.dp, onClick: () -> Unit) {
     Box(
-        Modifier.size(size).press(onClick).liquid(glass, CircleShape, fill),
+        Modifier.size(size).press(onClick).liquid(glass, CircleShape, fill, blur),
         Alignment.Center,
     ) { Ico(glyph, Color.White, Modifier.size(size * .48f)) }
 }
@@ -257,7 +258,7 @@ internal fun Modifier.rise(generation: Int, index: Int, since: Long, dx: Int = 0
 @Composable
 internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: Boolean, onShuffle: () -> Unit, onPlay: () -> Unit, onAdd: () -> Unit, glass: PrismalGlassLayer? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlassButton(SHUFFLE, 54.dp, if (shuffled) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass, onShuffle)
+        GlassButton(SHUFFLE, 54.dp, if (shuffled) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass, onClick = onShuffle)
         Row(
             Modifier.height(54.dp).press(onPlay).liquid(glass, CircleShape, tint.dominant.copy(.4f)).padding(horizontal = 34.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -268,7 +269,7 @@ internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: B
                 letterSpacing = 1.1.sp, modifier = Modifier.padding(start = 10.dp),
             )
         }
-        GlassButton(if (added) CHECK else PLUS, 54.dp, if (added) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass, onAdd)
+        GlassButton(if (added) CHECK else PLUS, 54.dp, if (added) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass, onClick = onAdd)
     }
 }
 
@@ -302,10 +303,14 @@ internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifi
     ) {
         SmallCover(track, spot.track().size(44.dp).clip(RoundedCornerShape(8.dp)))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(
-                track.title, color = if (active) androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .6f) else Color.White, fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    track.title, color = if (active) androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .6f) else Color.White, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (track.explicit) ExplicitMark(Color.White.copy(.75f))
+            }
             Text(
                 track.durationSeconds?.let { formatDuration(it) } ?: track.artist, color = Color.White.copy(.55f),
                 fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,

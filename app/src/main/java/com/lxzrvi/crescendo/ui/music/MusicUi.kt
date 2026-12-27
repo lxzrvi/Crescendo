@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.music
 
+import com.lxzrvi.crescendo.ui.Ios
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -70,7 +71,7 @@ fun Artwork(
     size: androidx.compose.ui.unit.Dp,
     colors: MusicColors,
     shape: Shape = RoundedCornerShape(size / 4),
-    fallback: ImageVector = Lucide.Music,
+    fallback: ImageVector = Ios.Note,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -93,10 +94,10 @@ fun Artwork(
 }
 
 private fun MediaCard.fallbackIcon(): ImageVector = when (this) {
-    is MediaCard.Song -> Lucide.Music
+    is MediaCard.Song -> Ios.Note
     is MediaCard.Album -> Lucide.Disc3
     is MediaCard.Playlist -> Lucide.ListMusic
-    is MediaCard.Artist -> Lucide.User
+    is MediaCard.Artist -> Ios.User
 }
 
 private fun MediaCard.kindLabel(): String = when (this) {
@@ -115,9 +116,9 @@ fun ShelfHeader(title: String, colors: MusicColors, action: (@Composable () -> U
         Text(
             title,
             color = colors.fg,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.3).sp,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -201,8 +202,7 @@ fun MediaRow(
                 onLongClick = if (card is MediaCard.Song) ({ hold.open(card.track) }) else null,
             ) { cover.remember(if (card is MediaCard.Artist) 24f else 10f); onClick() }
             .then(hold.modifier)
-            .background(colors.surface)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 2.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(
@@ -215,14 +215,18 @@ fun MediaRow(
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                card.title,
-                color = colors.fg,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    card.title,
+                    color = colors.fg,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (card is MediaCard.Song && card.track.explicit) ExplicitMark(colors.muted)
+            }
             Text(
                 if (showKind) "${card.kindLabel()} • ${card.subtitle}" else card.subtitle,
                 color = colors.muted,
@@ -234,7 +238,13 @@ fun MediaRow(
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             Text(trailing, color = colors.muted, fontSize = 12.sp)
-        } else if (card !is MediaCard.Song) {
+        }
+        if (card is MediaCard.Song) {
+            Text(
+                "⋮", color = colors.muted, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(CircleShape).clickable { hold.open(card.track) }.padding(horizontal = 11.dp, vertical = 4.dp),
+            )
+        } else if (trailing == null) {
             Icon(Lucide.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(18.dp))
         }
     }
@@ -302,4 +312,13 @@ fun formatDuration(seconds: Int): String {
     val m = seconds / 60
     val s = seconds % 60
     return if (m >= 60) "%d:%02d:%02d".format(m / 60, m % 60, s) else "%d:%02d".format(m, s)
+}
+
+/** The small "E" beside the name of an explicit song. */
+@Composable
+fun ExplicitMark(color: Color) {
+    Box(
+        Modifier.padding(start = 5.dp).size(13.dp).background(color.copy(.28f), RoundedCornerShape(3.dp)),
+        contentAlignment = Alignment.Center,
+    ) { Text("E", color = color, fontSize = 8.5.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold) }
 }

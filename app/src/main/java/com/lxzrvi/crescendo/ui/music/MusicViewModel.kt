@@ -215,7 +215,8 @@ class MusicViewModel(
             LocalStore.DOWNLOADS -> Downloads.tracks
             else -> LocalStore.playlist(card.id)?.tracks.orEmpty()
         }
-        return CollectionDetail(card.title, tracks.firstOrNull()?.thumbnail, "", "", null, tracks)
+        val name = LocalStore.playlist(card.id)?.name ?: card.title
+        return CollectionDetail(name, tracks.firstOrNull()?.thumbnail, "", "", null, tracks)
     }
 
     fun openArtist(name: String) {

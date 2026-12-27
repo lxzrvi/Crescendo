@@ -2,6 +2,8 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.data.LocalStore
+import com.lxzrvi.crescendo.ui.PlaylistEditor
 import androidx.compose.ui.draw.blur
 import com.lxzrvi.crescendo.ui.liquid
 import com.styropyr0.prismal.sources.prismalGlassLayer
@@ -21,6 +23,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -101,6 +108,25 @@ private fun lengthOf(tracks: List<Track>): String {
     }
 }
 
+/** Each singer's name opens that singer's page. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ArtistLinks(who: String, modifier: Modifier, open: (String) -> Unit) {
+    val more = who.substringAfterLast(" & ", "").takeIf { it.endsWith(" more") }
+    val names = (if (more != null) who.substringBeforeLast(" & ") else who)
+        .split(",", "&").map { it.trim() }.filter { it.isNotEmpty() }
+    FlowRow(modifier, horizontalArrangement = Arrangement.Center) {
+        names.forEachIndexed { i, name ->
+            Text(
+                if (i < names.lastIndex) "$name, " else name, color = Color.White.copy(.92f), fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { open(name) }.padding(vertical = 3.dp),
+            )
+        }
+        if (more != null) Text(" & $more", color = Color.White.copy(.65f), fontSize = 12.5.sp, modifier = Modifier.padding(vertical = 3.dp))
+    }
+}
+
 /** Album / playlist page. */
 @Composable
 internal fun CollectionScreen(
@@ -115,7 +141,9 @@ internal fun CollectionScreen(
     var failed by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var loadedAt by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(attempt) {
+    /* a playlist made here is read again when it is edited */
+    val mine = if (card.id.startsWith("local:pl:")) LocalStore.playlist(card.id) else null
+    LaunchedEffect(attempt, mine) {
         failed = null
         runCatching { vm.collectionDetail(card) }
             .onSuccess { detail = it; loadedAt = System.currentTimeMillis(); if (it == null) failed = "Couldn't open this" }
@@ -149,6 +177,10 @@ internal fun CollectionScreen(
     val haptic = LocalHapticFeedback.current
     val local = card.id.startsWith("local:")
     fun openMenu() {
+        if (card.id.startsWith("local:pl:")) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            PlaylistEditor.id = card.id
+        }
         if (local) return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         val name = detail?.title ?: card.title
@@ -173,9 +205,14 @@ internal fun CollectionScreen(
     val list = rememberPrismalGlassLayer()       // the page, seen through the top buttons
     val behind = rememberPrismalGlassLayer()     // the cover's colours, seen through the action buttons
     Box(Modifier.fillMaxSize().drawBehind { drawRect(tint.page) }) {
-        /* a soft spread of the cover, so clear glass has colour to bend */
+        /* a tiny copy of the cover, blown up and blurred over the whole page: no edge anywhere */
         Box(Modifier.fillMaxSize().prismalGlassLayer(behind).drawBehind { drawRect(tint.page) }) {
-            Picture(cover, Modifier.fillMaxWidth().height(status + 560.dp).blur(70.dp).graphicsLayer { alpha = .5f })
+            if (cover != null) AsyncImage(
+                ImageRequest.Builder(context).data(cover).size(40).build(), null,
+                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.6f; scaleY = 1.6f; alpha = .6f }.blur(90.dp),
+                contentScale = ContentScale.Crop,
+            )
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 1f to tint.page)))
         }
         LazyColumn(Modifier.fillMaxSize().prismalGlassLayer(list), contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
             item(key = "hero") {
@@ -194,10 +231,7 @@ internal fun CollectionScreen(
                         modifier = Modifier.padding(top = 16.dp).rise(0, 1, loadedAt),
                     )
                     val who = remember(all, detail?.by) { artistsIn(all).ifBlank { detail?.by.orEmpty() } }
-                    if (who.isNotBlank()) Text(
-                        who, color = Color.White.copy(.88f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
-                    )
+                    if (who.isNotBlank()) ArtistLinks(who, Modifier.padding(top = 6.dp)) { vm.openArtist(it) }
                     Text(
                         if (detail == null) card.subtitle else lengthOf(all), color = Color.White.copy(.65f), fontSize = 12.sp,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
@@ -249,12 +283,12 @@ internal fun CollectionScreen(
 
         /* back button and the search / sort / more pill */
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp)) {
-            GlassButton(BACK, glass = list) { close() }
+            GlassButton(BACK, glass = list, blur = 18.dp) { close() }
             val width by animateDpAsState(if (searching) maxWidth - 56.dp else 142.dp, tween(420, easing = Ease), label = "pill")
             val extra by animateDpAsState(if (searching) 0.dp else 46.dp, tween(420, easing = Ease), label = "extra")
             Row(
                 Modifier.align(Alignment.TopEnd).width(width).height(46.dp)
-                    .liquid(list, CircleShape, if (searching) Color.Black.copy(.45f) else Color.White.copy(.14f)),
+                    .liquid(list, CircleShape, if (searching) Color.Black.copy(.45f) else Color.Black.copy(.20f), 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {
@@ -291,6 +325,10 @@ internal fun CollectionScreen(
                             val url = if (isList) "https://music.youtube.com/playlist?list=${card.id.removePrefix("VL")}"
                             else "https://music.youtube.com/browse/${card.id}"
                             share(context, detail?.title ?: card.title, url)
+                        })
+                        if (card.id.startsWith("local:pl:")) DropdownMenuItem(text = { Text("Edit playlist") }, onClick = {
+                            menu = false
+                            PlaylistEditor.id = card.id
                         })
                         DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
                             menu = false

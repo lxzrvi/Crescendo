@@ -86,12 +86,12 @@ fun TopPicks(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) ->
 
 /** Four songs to a column; swipe sideways for more. */
 @Composable
-fun QuickPicks(tracks: List<Track>, colors: MusicColors, play: (Track) -> Unit) {
+fun QuickPicks(tracks: List<Track>, colors: MusicColors, title: String = "Quick picks", play: (Track) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        ShelfHeader("Quick picks", colors)
+        ShelfHeader(title, colors)
         LazyRow(Modifier.bleed(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
             items(tracks.chunked(4), key = { it.first().id }) { group ->
-                Column(Modifier.width(310.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillParentMaxWidth(.94f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     group.forEach { track -> TrackRow(track, colors) { play(track) } }
                 }
             }
