@@ -2,6 +2,7 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.Ios
 import androidx.compose.foundation.layout.navigationBarsPadding
 import com.lxzrvi.crescendo.ui.music.ArtRim
 import androidx.compose.ui.layout.boundsInRoot
