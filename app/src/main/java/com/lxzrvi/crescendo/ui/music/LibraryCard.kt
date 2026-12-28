@@ -42,13 +42,12 @@ val NewPlaylistLook by lazy { LibraryLook(Ios.Plus, Color(0xFFD9822B)) }
 @Composable
 fun LibraryCard(look: LibraryLook, name: String, detail: String, modifier: Modifier, onClick: (() -> Unit)? = null) {
     Box(
-        modifier.aspectRatio(1f).clip(RoundedCornerShape(26.dp))
+        modifier.aspectRatio(1.45f).clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(listOf(lerp(look.accent, Color.White, .22f), look.accent, lerp(look.accent, Color.Black, .5f))))
             .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
     ) {
         Icon(look.icon, null, tint = Color.White.copy(.13f), modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).fillMaxSize(.55f))
-        Icon(look.icon, null, tint = Color.White, modifier = Modifier.padding(18.dp).size(30.dp))
-        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
             Text(name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(detail, color = Color.White.copy(.82f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

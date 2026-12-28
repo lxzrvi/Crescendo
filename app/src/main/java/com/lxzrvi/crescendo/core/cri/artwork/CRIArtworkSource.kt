@@ -27,7 +27,8 @@ object EmbeddedArtwork : CRIArtworkProvider {
         val px = CRIArtworkSettings.requestPx
         return when {
             "googleusercontent.com" in url || "ggpht.com" in url ->
-                url.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w$px-h$px-l90-rj")
+                /* only the size changes: flags such as -p decide the framing and must stay */
+                url.replace(Regex("=w\\d+-h\\d+"), "=w$px-h$px").replace(Regex("=s\\d+"), "=s$px")
             "mzstatic.com" in url -> url.replace(Regex("\\d+x\\d+bb"), "${px}x${px}bb")
             else -> url
         }

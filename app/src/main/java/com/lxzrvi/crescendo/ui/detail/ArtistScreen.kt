@@ -2,6 +2,7 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.Ios
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextDecoration
@@ -158,6 +159,29 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
             )
         )
     }
+    /* the plus and the three dots open the same compact card as everything else */
+    fun openCard(sharing: Boolean) {
+        val songs = detail?.songs.orEmpty()
+        val name = detail?.name ?: card.title
+        val saved = Saved.has(card.id)
+        CoverMenu.show(
+            CoverRequest(
+                card.id, name, detail?.audience ?: "Artist", photo, tint,
+                buildList {
+                    if (sharing) add(CoverAction(Ios.Share, "Share") { share(context, name, "https://music.youtube.com/channel/${card.id}") })
+                    add(CoverAction(if (saved) Ios.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
+                        toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
+                    })
+                    add(CoverAction(Ios.ListEnd, "Add to queue") {
+                        if (songs.isEmpty()) toaster.say("Songs are still loading") else {
+                            CRIPlayerManager.enqueue(songs)
+                            toaster.say("Added to queue")
+                        }
+                    })
+                },
+            )
+        )
+    }
     DisposableEffect(card.id) { onDispose { CoverMenu.dismiss(card.id) } }
 
     var tab by remember { mutableIntStateOf(0) }
@@ -212,7 +236,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                     )
                     Row(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp), Arrangement.SpaceBetween) {
                         GlassButton(BACK, glass = heroGlass) { close() }
-                        GlassButton(SHARE, glass = heroGlass) { share(context, detail?.name ?: card.title, "https://music.youtube.com/channel/${card.id}") }
+                        GlassButton(MORE, glass = heroGlass) { openCard(sharing = true) }
                     }
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
@@ -236,7 +260,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                                     toaster.say(if (now.shuffled) "Shuffle off" else "Shuffle enabled")
                                 },
                                 onPlay = { playOrPause(playable, now) },
-                                onAdd = { toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library") },
+                                onAdd = { openCard(sharing = false) },
                                 glass = heroGlass,
                             )
                         }
@@ -417,81 +441,16 @@ private fun Backdrop(photo: Any?, tint: Tint, modifier: Modifier) {
     }
 }
 
-/** Tabs with a sliding pill; drag along the bar to scrub between them. */
+/** Popular, albums, playlists and bio. */
 @Composable
 private fun TabsBar(selected: Int, tint: Tint, stuck: Boolean, glass: PrismalGlassLayer, select: (Int) -> Unit, modifier: Modifier) {
-    var held by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val position = remember { Animatable(selected.toFloat()) }
-    var scrubbing by remember { mutableStateOf(false) }
-    val current by rememberUpdatedState(selected)
-    val choose by rememberUpdatedState(select)
-    LaunchedEffect(selected) { position.animateTo(selected.toFloat(), tween(400, easing = Ease)) }
-
-    /* the pill swells under the finger, past the edge of its track */
-    val grow by animateFloatAsState(if (held || scrubbing) 1f else 0f, spring(.55f, 500f), label = "grow")
-    BoxWithConstraints(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(44.dp)
-            .background(if (stuck) tint.deep.copy(.72f) else Color.White.copy(.07f), CircleShape)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    held = true
-                    try {
-                        do { val event = awaitPointerEvent(PointerEventPass.Initial) } while (event.changes.any { it.pressed })
-                    } finally {
-                        held = false
-                    }
-                }
-            }
-            .padding(4.dp)
-    ) {
-        val slot: Dp = maxWidth / Tabs.size
-        val slotPx = with(LocalDensity.current) { slot.toPx() }
-        val pill by animateColorAsState(if (scrubbing) tint.dominant.copy(.34f) else Color.White.copy(.16f), tween(320), label = "tab-pill")
-        Box(
-            Modifier.width(slot).fillMaxHeight()
-                .graphicsLayer {
-                    translationX = position.value * slotPx
-                    scaleX = 1f + .12f * grow
-                    scaleY = 1f + .34f * grow
-                }
-                .liquid(glass, CircleShape, pill, 8.dp, rim = false)
-        )
-        Row(
-            Modifier.fillMaxSize()
-                .pointerInput(slotPx) { detectTapGestures { choose((it.x / slotPx).toInt().coerceIn(0, Tabs.lastIndex)) } }
-                .pointerInput(slotPx) {
-                    var x = 0f
-                    fun end() {
-                        scrubbing = false
-                        val nearest = (x / slotPx - .5f).roundToInt().coerceIn(0, Tabs.lastIndex)
-                        if (nearest == current) scope.launch { position.animateTo(nearest.toFloat(), spring(.8f, 400f)) }
-                        else choose(nearest)
-                    }
-                    detectHorizontalDragGestures(
-                        onDragStart = { x = it.x; scrubbing = true },
-                        onDragEnd = { end() },
-                        onDragCancel = { end() },
-                    ) { change, _ ->
-                        change.consume()
-                        x = change.position.x
-                        scope.launch { position.snapTo((x / slotPx - .5f).coerceIn(0f, Tabs.lastIndex.toFloat())) }
-                    }
-                }
-        ) {
-            Tabs.forEachIndexed { i, name ->
-                val on = abs(position.value - i) < .5f
-                val near = (1f - abs(position.value - i)).coerceIn(0f, 1f)
-                Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
-                    Text(
-                        name, color = Color.White.copy(.6f + .4f * near), fontSize = 12.5.sp,
-                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    )
-                }
-            }
-        }
-    }
+    SegmentBar(
+        Tabs, selected, glass,
+        track = if (stuck) tint.deep.copy(.55f) else Color.White.copy(.07f),
+        pill = Color.White.copy(.16f), pillHeld = tint.dominant.copy(.34f), text = Color.White,
+        select = select,
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+    )
 }
 
 @Composable

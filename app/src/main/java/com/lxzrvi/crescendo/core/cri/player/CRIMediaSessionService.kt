@@ -1,5 +1,9 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import androidx.media3.common.PlaybackParameters
+import com.lxzrvi.crescendo.data.PlaybackPrefs
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
@@ -32,11 +36,16 @@ import java.util.concurrent.TimeUnit
 class CRIMediaSessionService : MediaSessionService() {
 
     private var session: MediaSession? = null
+    private val scope = MainScope()
+    private val effects = CRIEffects()
+    private var crossfader: CRICrossfader? = null
+    private var applied: (() -> Unit)? = null
 
     override fun onCreate() {
         super.onCreate()
         YouTubeMusic.init(this)
         Downloads.init(this)
+        PlaybackPrefs.init(this)
 
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -45,23 +54,39 @@ class CRIMediaSessionService : MediaSessionService() {
         val upstream = OkHttpDataSource.Factory(okHttp)
         val dataSourceFactory = DataSource.Factory { CRIDataSource(upstream) }
 
-        val player = ExoPlayer.Builder(this)
+        val music = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        fun build(focus: Boolean) = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(this)
                     .setDataSourceFactory(dataSourceFactory)
                     // Each failed load already ran the whole extractor chain – don't hammer it.
                     .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(/* minimumLoadableRetryCount = */ 2)),
             )
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
-            .setHandleAudioBecomingNoisy(true)
+            .setAudioAttributes(music, /* handleAudioFocus = */ focus)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        val player = build(PlaybackPrefs.pauseForOthers)
+
+        val fader = CRICrossfader(player, scope) { build(false) }
+        crossfader = fader
+        val apply = {
+            player.skipSilenceEnabled = PlaybackPrefs.skipSilence
+            player.playbackParameters = PlaybackParameters(PlaybackPrefs.speed, PlaybackPrefs.pitch)
+            player.setHandleAudioBecomingNoisy(PlaybackPrefs.pauseOnUnplug)
+            player.setAudioAttributes(music, PlaybackPrefs.pauseForOthers)
+            effects.apply(player)
+        }
+        applied = apply
+        PlaybackPrefs.watch(apply)
+        apply()
+        player.addListener(object : Player.Listener {
+            /* the audio session appears once something plays */
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) effects.apply(player) }
+        })
 
         // Warm the resolver cache for the upcoming song so skips feel instant.
         player.addListener(object : Player.Listener {
@@ -104,12 +129,17 @@ class CRIMediaSessionService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
+        if (PlaybackPrefs.stopOnClose) { player?.pause(); stopSelf(); return }
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
+        applied?.let { PlaybackPrefs.unwatch(it) }
+        crossfader?.release()
+        effects.release()
+        scope.cancel()
         session?.run {
             player.release()
             release()

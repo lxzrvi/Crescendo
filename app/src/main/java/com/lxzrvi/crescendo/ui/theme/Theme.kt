@@ -1,5 +1,8 @@
 package com.lxzrvi.crescendo.ui.theme
 
+import java.io.File
+import android.graphics.Typeface
+import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -51,9 +54,13 @@ enum class AppFont(val label: String, private val build: () -> FontFamily) {
     FIGTREE("Figtree", { variable(R.font.figtree) }),
     MONTSERRAT("Montserrat", { variable(R.font.montserrat) }),
     NUNITO("Nunito", { variable(R.font.nunito) }),
-    SORA("Sora", { variable(R.font.sora) });
+    SORA("Sora", { variable(R.font.sora) }),
+    CUSTOM("Custom", { FontFamily.Default });
 
-    val family: FontFamily by lazy { build() }
+    private val built: FontFamily by lazy { build() }
+
+    /** The custom one changes whenever another file is picked. */
+    val family: FontFamily get() = if (this == CUSTOM) FontSettings.custom ?: built else built
 }
 
 object FontSettings {
@@ -61,8 +68,32 @@ object FontSettings {
     var current by mutableStateOf(AppFont.POPPINS)
         private set
 
+    /** The typeface made from the user's own file, if one was chosen. */
+    var custom by mutableStateOf<FontFamily?>(null)
+        private set
+
+    private fun file(context: Context) = File(context.filesDir, "custom_font")
+
+    private fun familyOf(file: File): FontFamily? =
+        if (!file.exists()) null
+        else runCatching { Typeface.Builder(file).build() }.getOrNull()?.let { FontFamily(Font(file)) }
+
+    /** Copies the picked .ttf / .otf in and switches to it; false when it is not a font. */
+    fun setCustom(context: Context, uri: Uri): Boolean {
+        val fresh = File(context.filesDir, "custom_font.new")
+        val ok = runCatching {
+            context.contentResolver.openInputStream(uri)!!.use { from -> fresh.outputStream().use { from.copyTo(it) } }
+            familyOf(fresh) != null
+        }.getOrDefault(false)
+        if (!ok || !fresh.renameTo(file(context))) { fresh.delete(); return false }
+        custom = familyOf(file(context))
+        set(AppFont.CUSTOM)
+        return true
+    }
+
     fun init(context: Context) {
         if (prefs != null) return
+        custom = familyOf(file(context.applicationContext))
         val store = context.applicationContext.getSharedPreferences("font", Context.MODE_PRIVATE)
         prefs = store
         current = AppFont.entries.firstOrNull { it.name == store.getString("font", null) } ?: AppFont.POPPINS

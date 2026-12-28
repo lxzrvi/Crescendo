@@ -20,6 +20,7 @@ object CRIArtworkSettings {
         prefs = context.applicationContext.getSharedPreferences("cri_artwork_settings", Context.MODE_PRIVATE)
         automatic = load("automatic", true)
         quality = prefs!!.getInt("quality", HIGH)
+        sharpen = load("sharpen", true)
         youtube = load("youtube", true)
         itunes = load("itunes", true)
         musicBrainz = load("musicbrainz", true)
@@ -64,6 +65,8 @@ object CRIArtworkSettings {
     val decodePx: Int get() = when (quality) { LOW -> 360; MEDIUM -> 720; else -> 1200 }
     val preferHiRes: Boolean get() = quality == HIGH
 
+    /** Ask for a larger copy of small pictures everywhere. */
+    var sharpen by BoolPref("sharpen", true)
     var youtube by BoolPref("youtube", true)
     var itunes by BoolPref("itunes", true)
     var musicBrainz by BoolPref("musicbrainz", true)

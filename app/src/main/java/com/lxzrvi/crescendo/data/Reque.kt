@@ -36,13 +36,23 @@ object Reque {
 
     var picks by mutableStateOf<List<Track>>(emptyList())
         private set
-    private var madeAt = 0L
+    /** Artists listened to most, as cards. */
+    var artists by mutableStateOf<List<MediaCard>>(emptyList())
+        private set
+    /* made once per run of the app: what is on screen only changes when it is opened again */
+    private var made = false
     private var working = false
 
     fun init(context: Context) {
         if (prefs != null) return
         prefs = context.applicationContext.getSharedPreferences("reque", Context.MODE_PRIVATE)
         load()
+        picks = saved("picks").mapNotNull { o ->
+            val id = o.optString("id")
+            if (id.isBlank() || id in blocked) null
+            else Track(id, o.optString("title"), o.optString("artist"), thumbnail = o.optString("thumb").ifBlank { null })
+        }
+        artists = saved("artists").map { MediaCard.Artist(it.optString("id"), it.optString("title"), it.optString("sub"), it.optString("thumb").ifBlank { null }) }
         scope.launch {
             var current: Track? = null
             var furthest = 0L
@@ -91,10 +101,18 @@ object Reque {
         return (e.finished * 1.5f + e.plays * .5f - e.skipped * .7f + liked).coerceAtLeast(0f) * exp(-days / 20f)
     }
 
-    /** Builds the home section; kept for half an hour unless [force]. */
-    suspend fun refresh(force: Boolean = false) {
+    private fun saved(key: String): List<JSONObject> = runCatching {
+        val array = JSONArray(prefs?.getString(key, "[]") ?: "[]")
+        List(array.length()) { array.getJSONObject(it) }
+    }.getOrDefault(emptyList())
+
+    /**
+     * Builds the next suggestions, once per run. They are shown straight away only when there is nothing
+     * on screen yet; otherwise they are kept for the next time the app is opened.
+     */
+    suspend fun refresh() {
         val now = System.currentTimeMillis()
-        if (working || (!force && picks.isNotEmpty() && now - madeAt < 30 * 60_000)) return
+        if (working || made) return
         working = true
         try {
             val ranked = heard.values.sortedByDescending { weight(it, now) }
@@ -118,14 +136,35 @@ object Reque {
             }
             val next = rank(found.values.toList(), agreement, 24)
             if (next.isNotEmpty()) {
-                picks = next
-                madeAt = now
+                made = true
+                if (picks.isEmpty()) picks = next
                 next.forEach { shown[it.id] = (shown[it.id] ?: 0) + 1 }
+                val array = JSONArray()
+                next.forEach { array.put(JSONObject().put("id", it.id).put("title", it.title).put("artist", it.artist).put("thumb", it.thumbnail.orEmpty())) }
+                prefs?.edit()?.putString("picks", array.toString())?.apply()
                 save()
             }
+            favouriteArtists(now)
         } finally {
             working = false
         }
+    }
+
+    private suspend fun favouriteArtists(now: Long) {
+        val score = LinkedHashMap<String, Float>()
+        fun add(name: String, by: Float) {
+            val artist = name.split(",", "&", "•").first().trim()
+            if (artist.isNotEmpty()) score[artist] = (score[artist] ?: 0f) + by
+        }
+        heard.values.forEach { add(it.artist, weight(it, now)) }
+        LocalStore.liked.forEach { add(it.artist, 1f) }
+        LocalStore.history.take(50).forEach { add(it.artist, .5f) }
+        val cards = score.entries.sortedByDescending { it.value }.take(10).mapNotNull { YouTubeMusic.findArtist(it.key) }.distinctBy { it.id }
+        if (cards.isEmpty()) return
+        if (artists.isEmpty()) artists = cards
+        val array = JSONArray()
+        cards.forEach { array.put(JSONObject().put("id", it.id).put("title", it.title).put("sub", it.subtitle).put("thumb", it.thumbnail.orEmpty())) }
+        prefs?.edit()?.putString("artists", array.toString())?.apply()
     }
 
     /** Best first, with no artist taking over and nothing just heard. */

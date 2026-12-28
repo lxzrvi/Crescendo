@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import dev.chrisbanes.haze.HazeState
+import androidx.activity.compose.BackHandler
 import com.lxzrvi.crescendo.ui.Ios
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -167,117 +169,40 @@ private suspend fun savePicture(context: Context, model: Any, name: String): Boo
     }.isSuccess
 }
 
-/** Floating sheet that slides up from the bottom and leaves the same way. */
+/** The compact card of a cover: the same glass as the player's menu. */
 @Composable
-internal fun CoverSheet() {
+internal fun CoverSheet(haze: HazeState) {
     val request = CoverMenu.request ?: return
-    key(request) { Sheet(request) }
+    key(request) { Sheet(request, haze) }
 }
 
 @Composable
-private fun Sheet(request: CoverRequest) {
-    val scope = rememberCoroutineScope()
-    val open = remember { Animatable(0f) }
+private fun Sheet(request: CoverRequest, haze: HazeState) {
     var viewing by remember { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { open.animateTo(1f, spring(dampingRatio = .86f, stiffness = 320f)) }
-
-    fun close(then: () -> Unit = {}) {
-        if (leaving) return
-        leaving = true
-        scope.launch {
-            open.animateTo(0f, tween(240))
-            CoverMenu.dismiss()
-            then()
-        }
-    }
-
-    PredictiveBackHandler(!leaving) { events ->
-        try {
-            events.collect { if (!viewing) open.snapTo(1f - .3f * it.progress) }
-            if (viewing) viewing = false else close()
-        } catch (e: CancellationException) {
-            scope.launch { open.animateTo(1f, spring(dampingRatio = .86f, stiffness = 320f)) }
-        }
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        /* scrim: a tap closes, and nothing reaches what is behind */
+    if (viewing) {
+        BackHandler { viewing = false; CoverMenu.dismiss() }
         Box(
-            Modifier.fillMaxSize()
-                .graphicsLayer { alpha = open.value.coerceIn(0f, 1f) }
-                .background(Color.Black.copy(.55f))
-                .pointerInput(Unit) { detectTapGestures { close() } }
-        )
-        Column(
-            Modifier.align(Alignment.BottomCenter)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(12.dp)
-                .widthIn(max = 420.dp)
-                .fillMaxWidth()
-                /* from fully below the screen edge to its place */
-                .graphicsLayer { translationY = (1f - open.value) * (size.height + 80.dp.toPx()) }
-                .clip(RoundedCornerShape(30.dp))
-                .background(request.tint.deep)
-                .background(request.tint.dominant.copy(.16f))
-                .border(1.dp, Color.White.copy(.16f), RoundedCornerShape(30.dp))
-                .pointerInput(Unit) {}
-        ) {
-            /* handle and header: pull down to close */
-            Column(
-                Modifier.fillMaxWidth().pointerInput(Unit) {
-                    var dy = 0f
-                    val tracker = VelocityTracker()
-                    fun settle() {
-                        if (dy > 90.dp.toPx() || tracker.calculateVelocity().y > 800f) close()
-                        else scope.launch { open.animateTo(1f, spring(dampingRatio = .86f, stiffness = 320f)) }
-                    }
-                    detectVerticalDragGestures(
-                        onDragStart = { dy = 0f; tracker.resetTracking() },
-                        onDragEnd = { settle() },
-                        onDragCancel = { settle() },
-                    ) { change, amount ->
-                        change.consume()
-                        dy += amount
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        scope.launch { open.snapTo(1f - (dy / (420.dp.toPx())).coerceIn(0f, 1f)) }
-                    }
-                }.padding(horizontal = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.padding(top = 10.dp).size(36.dp, 4.dp).background(Color.White.copy(.4f), CircleShape))
-                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Picture(request.picture, Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)))
-                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                        Text(request.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(request.subtitle, color = Color.White.copy(.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(.1f)))
-            }
-            Column(Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()).padding(8.dp)) {
-                request.actions.forEach { action ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { if (action.view) viewing = true else close(action.run) }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(34.dp).background(Color.White.copy(.1f), CircleShape), Alignment.Center) {
-                            Icon(action.icon, null, tint = Color.White, modifier = Modifier.size(17.dp))
-                        }
-                        Text(action.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 14.dp))
-                    }
-                }
-            }
-        }
-        if (viewing) Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(.95f)).pointerInput(Unit) { detectTapGestures { viewing = false } },
+            Modifier.fillMaxSize().background(Color.Black.copy(.95f))
+                .pointerInput(Unit) { detectTapGestures { viewing = false; CoverMenu.dismiss() } },
             Alignment.Center,
         ) {
             AsyncImage(large(request.picture), null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+        }
+        return
+    }
+    PopMenu(haze, null, onGone = { if (!viewing) CoverMenu.dismiss() }) { close ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Picture(request.picture, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)))
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(request.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(request.subtitle, color = Color.White.copy(.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Separator(DarkMenu)
+        request.actions.forEach { action ->
+            MenuRow(DarkMenu, action.icon, action.label) {
+                if (action.view) viewing = true else close(action.run)
+            }
         }
     }
 }

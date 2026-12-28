@@ -202,7 +202,12 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
                 val at = if (artist) BiasAlignment(0f, HERO_BIAS * flight.value) else Alignment.Center
                 /* the list's own picture underneath, the sharp one over it */
                 AsyncImage(entry.card.thumbnail, null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
-                AsyncImage(picture, null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
+                /* an artist's large photo is framed a little differently: it has faded out by the time
+                   the picture lands, so the card underneath is exactly what appears */
+                AsyncImage(
+                    picture, null, Modifier.fillMaxSize().graphicsLayer { alpha = if (artist) (flight.value / .6f).coerceAtMost(1f) else 1f },
+                    alignment = at, contentScale = ContentScale.Crop,
+                )
                 if (artist) Box(Modifier.fillMaxSize().graphicsLayer { alpha = flight.value }.background(heroShade(tint)))
             }
         }

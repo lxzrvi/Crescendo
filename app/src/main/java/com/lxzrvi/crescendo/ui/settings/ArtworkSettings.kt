@@ -102,6 +102,7 @@ fun ArtworkSettingsCard(colors: MusicColors, modifier: Modifier = Modifier) {
                         placeholder = { Text("Last.fm API key", color = colors.muted) },
                     )
                 }
+                Toggle(colors, "Sharpen thumbnails", "Ask for larger copies of blurry pictures; uses a bit more data", CRIArtworkSettings.sharpen) { CRIArtworkSettings.sharpen = it }
                 Toggle(colors, "Manual Replacement", "“Custom artwork…” in the Now Playing menu", CRIArtworkSettings.manualReplacement) { CRIArtworkSettings.manualReplacement = it }
 
                 Text("Cache Limit", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))

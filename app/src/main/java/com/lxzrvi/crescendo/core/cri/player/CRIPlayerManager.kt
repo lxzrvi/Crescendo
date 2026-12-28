@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import com.lxzrvi.crescendo.data.PlaybackPrefs
 import com.lxzrvi.crescendo.data.Reque
 import android.content.ComponentName
 import android.content.Context
@@ -181,6 +182,8 @@ object CRIPlayerManager {
 
     fun next() = withController { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
     fun previous() = withController { it.seekToPrevious() }
+    /** Always the song before, never a restart, when there is one. */
+    fun previousSong() = withController { if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() else it.seekTo(0L) }
     fun seekTo(fraction: Float) = withController { c ->
         val d = c.duration
         if (d > 0) c.seekTo((d * fraction.coerceIn(0f, 1f)).toLong())
@@ -291,7 +294,7 @@ object CRIPlayerManager {
             queue = queue,
             index = p.currentMediaItemIndex,
             repeat = when (p.repeatMode) { Player.REPEAT_MODE_ALL -> 1; Player.REPEAT_MODE_ONE -> 2; else -> 0 },
-            volume = p.volume,
+            volume = if (PlaybackPrefs.fading) _state.value.volume else p.volume,
             sampledAt = android.os.SystemClock.elapsedRealtime(),
             track = item?.toTrack() ?: _state.value.track.takeIf { p.mediaItemCount > 0 },
             playing = p.isPlaying,

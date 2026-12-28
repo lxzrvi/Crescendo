@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.music
 
+import androidx.compose.ui.text.style.TextAlign
 import com.lxzrvi.crescendo.ui.Ios
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -176,6 +177,27 @@ fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, mod
     }
 }
 
+/** Artists as a row of faces. */
+@Composable
+fun ArtistCircles(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) -> Unit) {
+    LazyRow(modifier = Modifier.bleed(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
+        items(cards, key = { it.id }) { card ->
+            val cover = remember { CoverSpot() }
+            Column(
+                Modifier.width(96.dp).clip(RoundedCornerShape(16.dp)).clickable { cover.remember(48f); onOpen(card) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Artwork(card.thumbnail, 96.dp, colors, CircleShape, Ios.User, cover.track())
+                Text(
+                    card.title, color = colors.fg, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+    }
+}
+
 /** One song / result row – same proportions as the dock's list rows. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -313,7 +335,7 @@ fun formatDuration(seconds: Int): String {
 @Composable
 fun ExplicitMark(color: Color) {
     Box(
-        Modifier.padding(start = 5.dp).size(13.dp).background(color.copy(.28f), RoundedCornerShape(3.dp)),
+        Modifier.padding(start = 6.dp).size(15.dp).background(color.copy(color.alpha * .2f), RoundedCornerShape(3.5.dp)),
         contentAlignment = Alignment.Center,
-    ) { Text("E", color = color, fontSize = 8.5.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold) }
+    ) { Text("E", color = color.copy(color.alpha * .85f), fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold) }
 }

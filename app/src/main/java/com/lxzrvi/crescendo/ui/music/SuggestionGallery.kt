@@ -1,5 +1,13 @@
 package com.lxzrvi.crescendo.ui.music
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.luminance
+import com.lxzrvi.crescendo.ui.detail.rememberHold
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -58,10 +66,11 @@ import com.lxzrvi.crescendo.ui.detail.large
 import kotlin.math.abs
 
 private val Glide = CubicBezierEasing(.22f, 1f, .36f, 1f)
-private const val SHUT = 56f
+private const val SHUT = 48f
 private const val GAP = 10f
 
 /** Suggestions as a strip of tall cards: one is opened wide, the rest stand folded beside it. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) -> Unit) {
     val list = tracks.take(10)
@@ -79,13 +88,10 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
     val scroll by animateFloatAsState(index.toFloat(), tween(340, easing = Glide), label = "strip")
 
     Column(Modifier.fillMaxWidth()) {
-        val track = list[index]
-        Text("Suggestions", color = colors.fg, fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.8).sp)
-        Text(track.title, color = colors.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-        Text(track.artist, color = colors.muted.copy(.75f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ShelfHeader("Suggestions", colors)
 
         BoxWithConstraints(
-            Modifier.padding(top = 10.dp).bleed().height(432.dp).pointerInput(list.size) {
+            Modifier.bleed().height(342.dp).pointerInput(list.size) {
                 var total = 0f
                 val tracker = VelocityTracker()
                 detectHorizontalDragGestures(
@@ -110,14 +116,23 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
             },
         ) {
             val full = maxWidth.value
-            val wide = minOf(320f, maxOf(180f, full - 32f))
-            val side = (full - wide) / 2f
+            val wide = minOf(264f, maxOf(180f, full - 96f))
+            /* the first card opens against the left edge, the last against the right, others in the middle */
+            val middle = (full - wide) / 2f
+            val last = list.lastIndex
+            val side = when {
+                last == 0 -> 20f
+                scroll < 1f -> 20f + (middle - 20f) * scroll.coerceAtLeast(0f)
+                scroll > last - 1 -> middle + (full - wide - 20f - middle) * (scroll - (last - 1)).coerceIn(0f, 1f)
+                else -> middle
+            }
             val open = list.indices.map { i ->
                 key(i) { animateFloatAsState(if (i == index) 1f else 0f, tween(340, easing = Glide), label = "card") }
             }
             list.forEachIndexed { i, item ->
                 key(item.id) {
-                    val shape = RoundedCornerShape(28.dp)
+                    val shape = RoundedCornerShape(24.dp)
+                    val hold = rememberHold(colors.fg.luminance() > .5f)
                     Box(
                         Modifier
                             .layout { measurable, limits ->
@@ -125,12 +140,13 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                                 for (j in 0 until i) before += open[j].value
                                 val w = (SHUT + (wide - SHUT) * open[i].value).dp.roundToPx()
                                 val x = (side + (i - scroll) * (SHUT + GAP) + (wide - SHUT) * before).dp.roundToPx()
-                                val card = measurable.measure(Constraints.fixed(w.coerceAtLeast(0), 420.dp.roundToPx()))
+                                val card = measurable.measure(Constraints.fixed(w.coerceAtLeast(0), 330.dp.roundToPx()))
                                 layout(limits.maxWidth, limits.maxHeight) { card.place(x, 6.dp.roundToPx()) }
                             }
                             .clip(shape)
                             .background(Color(0xFF18181D))
-                            .clickable { if (i == index) play(item) else chosen = i }
+                            .combinedClickable(onLongClick = { hold.open(item) }) { if (i == index) play(item) else chosen = i }
+                            .then(hold.modifier)
                             .drawWithContent {
                                 drawContent()
                                 val a = open[i].value.coerceIn(0f, 1f)
@@ -143,6 +159,28 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                             ),
                     ) {
                         AsyncImage(large(item.thumbnail), item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        /* a blurred copy that fades in towards the foot, under the name */
+                        AsyncImage(
+                            large(item.thumbnail), null,
+                            Modifier.fillMaxSize()
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(Brush.verticalGradient(.55f to Color.Transparent, .88f to Color.Black), blendMode = BlendMode.DstIn)
+                                }
+                                .blur(18.dp),
+                            contentScale = ContentScale.Crop,
+                        )
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.55f to Color.Transparent, 1f to Color.Black.copy(.62f))))
+                        Column(
+                            Modifier.align(Alignment.BottomStart)
+                                .wrapContentWidth(Alignment.Start, unbounded = true).width(wide.dp)
+                                .graphicsLayer { alpha = ((open[i].value - .4f) / .6f).coerceIn(0f, 1f) }
+                                .padding(16.dp)
+                        ) {
+                            Text(item.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.artist, color = Color.White.copy(.75f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }

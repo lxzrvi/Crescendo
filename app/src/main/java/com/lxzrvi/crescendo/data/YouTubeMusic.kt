@@ -236,11 +236,10 @@ object YouTubeMusic : MusicSource {
     override suspend fun search(query: String): List<Shelf> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         coroutineScope {
-            val top = async { runCatching { innerTube.searchPage(query).items.mapNotNull { it.toCard() } }.getOrDefault(emptyList()) }
             val filtered = listOf(
                 "Songs" to SearchFilter.SONGS,
-                "Albums" to SearchFilter.ALBUMS,
                 "Artists" to SearchFilter.ARTISTS,
+                "Albums" to SearchFilter.ALBUMS,
                 "Playlists" to SearchFilter.COMMUNITY_PLAYLISTS,
                 "Videos" to SearchFilter.VIDEOS,
             ).map { (title, filter) ->
@@ -249,15 +248,18 @@ object YouTubeMusic : MusicSource {
                         .getOrDefault(emptyList())
                 }
             }
-            val shelves = ArrayList<Shelf>()
-            val topItems = top.await().take(6)
-            if (topItems.isNotEmpty()) shelves += Shelf("Top results", topItems)
-            filtered.awaitAll().forEach { (title, items) ->
+            filtered.awaitAll().mapNotNull { (title, items) ->
                 val cleaned = items.distinctBy { it::class.simpleName + it.id }.take(20)
-                if (cleaned.isNotEmpty()) shelves += Shelf(title, cleaned)
+                if (cleaned.isEmpty()) null else Shelf(title, cleaned)
             }
-            shelves
         }
+    }
+
+    /** Just the artist behind a name. */
+    suspend fun findArtist(name: String): MediaCard.Artist? = withContext(Dispatchers.IO) {
+        runCatching {
+            innerTube.searchPage(name, SearchFilter.ARTISTS).items.mapNotNull { it.toCard() }.filterIsInstance<MediaCard.Artist>().firstOrNull()
+        }.getOrNull()
     }
 
     override suspend fun likedSongs(): List<Track> {

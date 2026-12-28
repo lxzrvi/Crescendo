@@ -6,6 +6,7 @@ package com.lxzrvi.crescendo.ui.detail
  * beside it; a button gets the same menu as a popover.
  */
 
+import androidx.compose.foundation.layout.ColumnScope
 import com.lxzrvi.crescendo.data.UiPrefs
 import com.lxzrvi.crescendo.ui.Ios
 import com.lxzrvi.crescendo.data.Reque
@@ -101,7 +102,7 @@ import kotlinx.coroutines.launch
 // ------------------------------------------------------------------ holding
 
 /** The held item: its own picture and where it was on screen. */
-internal class HeldRequest(val track: Track, val bounds: Rect, val image: ImageBitmap, val dark: Boolean)
+internal class HeldRequest(val track: Track, val bounds: Rect, val image: ImageBitmap, val dark: Boolean, val source: Any)
 
 internal object SongZoom {
     var request by mutableStateOf<HeldRequest?>(null)
@@ -120,12 +121,14 @@ internal fun rememberHold(dark: Boolean): Hold {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val source = remember { Any() }
     val modifier = remember(layer) {
         Modifier
             .onGloballyPositioned { coords[0] = it }
             .drawWithContent {
                 layer.record { this@drawWithContent.drawContent() }
-                drawLayer(layer)
+                /* while it is lifted, the place it left is empty */
+                if (SongZoom.request?.source !== source) drawLayer(layer)
             }
     }
     return Hold(modifier) { track ->
@@ -134,16 +137,16 @@ internal fun rememberHold(dark: Boolean): Hold {
         val bounds = Rect(at.positionInRoot(), at.size.toSize())
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         scope.launch {
-            runCatching { layer.toImageBitmap() }.getOrNull()?.let { SongZoom.show(HeldRequest(track, bounds, it, dark)) }
+            runCatching { layer.toImageBitmap() }.getOrNull()?.let { SongZoom.show(HeldRequest(track, bounds, it, dark, source)) }
         }
     }
 }
 
 // ------------------------------------------------------------------ look
 
-private class MenuColors(val fill: Color, val rim: Color, val label: Color, val secondary: Color, val separator: Color, val pressed: Color)
+internal class MenuColors(val fill: Color, val rim: Color, val label: Color, val secondary: Color, val separator: Color, val pressed: Color)
 
-private val DarkMenu = MenuColors(
+internal val DarkMenu = MenuColors(
     Color(0xFF1C1C1E), Color.White.copy(.10f), Color.White.copy(.92f), Color.White.copy(.60f),
     Color.White.copy(.10f), Color.White.copy(.10f),
 )
@@ -303,14 +306,14 @@ private fun RowScope.QuickAction(colors: MenuColors, icon: ImageVector, label: S
 }
 
 @Composable
-private fun Separator(colors: MenuColors) {
+internal fun Separator(colors: MenuColors) {
     Box(Modifier.fillMaxWidth().height(17.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.separator))
     }
 }
 
 @Composable
-private fun MenuRow(
+internal fun MenuRow(
     colors: MenuColors,
     icon: ImageVector,
     label: String,
@@ -434,7 +437,8 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
         val plateW = (item.width.roundToInt() + pad * 2).coerceAtLeast(1)
         val plateH = (item.height.roundToInt() + pad * 2).coerceAtLeast(1)
         val card = measurables[1].measure(Constraints.fixed(plateW, plateH))
-        val liftScale = ((width - margin * 2f) / plateW).coerceAtMost(1f)
+        /* a tall card is made smaller, so the menu still has room under it */
+        val liftScale = minOf(1f, (width - margin * 2f) / plateW, height * .38f / plateH)
         val visualW = plateW * liftScale
         val visualH = plateH * liftScale
 
@@ -481,18 +485,15 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
     }
 }
 
-// ------------------------------------------------------------------ popover (the player's ⋮)
+// ------------------------------------------------------------------ popover (the player's ⋮ and the cards)
 
+/** The compact glass card: beside [anchor], or in the middle of the screen without one. */
 @Composable
-internal fun SongMenuPopover(
-    track: Track,
-    anchor: Rect,
+internal fun PopMenu(
     haze: HazeState,
-    onStartRadio: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onLyricsOffset: () -> Unit,
-    extras: List<MenuExtra>,
+    anchor: Rect?,
     onGone: () -> Unit,
+    content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -528,9 +529,7 @@ internal fun SongMenuPopover(
             Column(
                 Modifier.panel(DarkMenu, haze).pointerInput(Unit) { detectTapGestures { } }
                     .verticalScroll(rememberScrollState()).padding(vertical = 8.dp)
-            ) {
-                SongMenu(track, DarkMenu, onStartRadio, onOpenArtist, ::close, true, onLyricsOffset, extras)
-            }
+            ) { content(::close) }
         },
     ) { measurables, constraints ->
         val width = constraints.maxWidth
@@ -545,9 +544,11 @@ internal fun SongMenuPopover(
             Constraints(minWidth = menuWidth, maxWidth = menuWidth, maxHeight = (bottom - top).coerceAtLeast(0))
         )
         val scrim = measurables[0].measure(Constraints.fixed(width, height))
-        val below = anchor.bottom + gap + menu.height <= bottom
-        val x = (anchor.right.roundToInt() - menuWidth).coerceIn(margin, (width - margin - menuWidth).coerceAtLeast(margin))
-        val y = (if (below) anchor.bottom.roundToInt() + gap else anchor.top.roundToInt() - gap - menu.height)
+        val below = anchor == null || anchor.bottom + gap + menu.height <= bottom
+        val x = if (anchor == null) (width - menuWidth) / 2
+        else (anchor.right.roundToInt() - menuWidth).coerceIn(margin, (width - margin - menuWidth).coerceAtLeast(margin))
+        val y = if (anchor == null) (top + bottom - menu.height) / 2
+        else (if (below) anchor.bottom.roundToInt() + gap else anchor.top.roundToInt() - gap - menu.height)
             .coerceIn(top, (bottom - menu.height).coerceAtLeast(top))
         layout(width, height) {
             scrim.place(0, 0)
@@ -555,7 +556,24 @@ internal fun SongMenuPopover(
                 val p = progress.value
                 alpha = p.coerceIn(0f, 1f)
                 translationY = (if (below) -1f else 1f) * (1f - p) * 14.dp.toPx()
+                if (anchor == null) { scaleX = .9f + .1f * p; scaleY = scaleX }
             }
         }
+    }
+}
+
+@Composable
+internal fun SongMenuPopover(
+    track: Track,
+    anchor: Rect,
+    haze: HazeState,
+    onStartRadio: () -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onLyricsOffset: () -> Unit,
+    extras: List<MenuExtra>,
+    onGone: () -> Unit,
+) {
+    PopMenu(haze, anchor, onGone) { close ->
+        SongMenu(track, DarkMenu, onStartRadio, onOpenArtist, close, true, onLyricsOffset, extras)
     }
 }

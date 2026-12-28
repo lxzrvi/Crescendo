@@ -1,6 +1,5 @@
 package com.lxzrvi.crescendo.ui.settings
 
-import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -35,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,20 +111,8 @@ fun SizeRows(colors: MusicColors) {
 
 @Composable
 fun MotionRows(colors: MusicColors) {
-    val activity = LocalContext.current as? Activity
-    val rates = remember(activity) { activity?.let { UiPrefs.rates(it) }.orEmpty() }
-    val wanted = listOf(0, 60, 90, 120)
-    fun can(rate: Int) = rate == 0 || rates.any { abs(it - rate) <= 2 }
     Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-        Text("Animation frame rate", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Chips(listOf("Auto", "60 fps", "90 fps", "120 fps"), wanted.indexOf(UiPrefs.fps).coerceAtLeast(0), colors, { can(wanted[it]) }) { i ->
-            activity?.let { UiPrefs.fps(it, wanted[i]) }
-        }
-        Text(
-            "This screen: " + if (rates.isEmpty()) "unknown" else rates.joinToString(" / ") { "$it Hz" },
-            color = colors.muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
-        )
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Liquid effect", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text("Live blur and glass across the app", color = colors.muted, fontSize = 11.sp)

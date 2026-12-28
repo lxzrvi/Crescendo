@@ -54,6 +54,7 @@ object CRIArtworkCache {
         val app = context.applicationContext
         val dir = cacheDir ?: File(app.cacheDir, "cri_artwork").also { cacheDir = it }
         return ImageLoader.Builder(app)
+            .components { add(SharpArtwork()) }
             .memoryCache { MemoryCache.Builder().maxSizePercent(app, .2).build() }
             .diskCache {
                 DiskCache.Builder()

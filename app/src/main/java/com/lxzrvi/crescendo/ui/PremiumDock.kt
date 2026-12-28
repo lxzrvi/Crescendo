@@ -5,6 +5,11 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.ui.settings.PlaybackRows
+import com.lxzrvi.crescendo.ui.settings.EqPanelHost
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableFloatStateOf
+import com.lxzrvi.crescendo.ui.music.ArtistCircles
 import com.lxzrvi.crescendo.data.UiPrefs
 import com.lxzrvi.crescendo.ui.music.SuggestionGallery
 import com.lxzrvi.crescendo.ui.music.LibraryCard
@@ -12,7 +17,9 @@ import com.lxzrvi.crescendo.ui.music.libraryLook
 import com.lxzrvi.crescendo.ui.music.NewPlaylistLook
 import com.lxzrvi.crescendo.ui.music.SearchSuggestions
 import com.lxzrvi.crescendo.ui.settings.SettingsSection
-import com.lxzrvi.crescendo.ui.settings.SettingsExpand
+import com.lxzrvi.crescendo.ui.settings.FontCard
+import com.lxzrvi.crescendo.ui.settings.FontCardHost
+import com.lxzrvi.crescendo.ui.detail.SegmentBar
 import com.lxzrvi.crescendo.ui.settings.SizeRows
 import com.lxzrvi.crescendo.ui.settings.MotionRows
 import com.lxzrvi.crescendo.ui.settings.AccountCard
@@ -353,7 +360,9 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 .padding(start = 12.dp, end = 12.dp, bottom = 18.dp)
         )
 
-        CoverSheet()
+        CoverSheet(haze)
+        FontCardHost(haze)
+        EqPanelHost()
         SongZoomHost(vm, haze)
         PlaylistEditorHost(vm)
 
@@ -480,7 +489,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
     val quick = quickPicks(home.shelves, library.history + library.liked)
     item(key = "reque") {
         LaunchedEffect(Unit) { Reque.refresh() }
-        val picks = Reque.picks.ifEmpty { quick }
+        /* the stand-in is taken once, so the cards do not shuffle about while you listen */
+        val standIn = remember(quick.isNotEmpty()) { quick }
+        val picks = Reque.picks.ifEmpty { standIn }
         if (picks.isNotEmpty()) Box(Modifier.padding(bottom = 12.dp)) {
             SuggestionGallery(picks, LocalPalette.current.music()) { vm.playSong(it, picks) }
         }
@@ -497,6 +508,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
         key = { _, shelf -> "shelf-" + shelf.title },
     ) { i, shelf ->
         ShelfRow(shelf, LocalPalette.current.music(), onOpen = { vm.open(it) }, modifier = Modifier.padding(bottom = 12.dp).stagger(i + 1, entering))
+    }
+    if (Reque.artists.isNotEmpty()) item(key = "suggested-artists") {
+        Box(Modifier.padding(bottom = 12.dp)) {
+            ShelfRow(Shelf("Suggested artists", Reque.artists), LocalPalette.current.music(), onOpen = { vm.open(it) })
+        }
     }
     item(key = "home-more") {
         val colors = LocalPalette.current.music()
@@ -623,11 +639,18 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
     item(key = "look") {
         val colors = LocalPalette.current.music()
         SettingsSection("Personalisation", colors) {
-            SettingsExpand(Ios.Moon, "Theme", mode.name, colors) {
-                Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) { ThemeSegment(mode, onMode) }
+            Text("Theme", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 14.dp, top = 12.dp))
+            Box(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp)) { ThemeSegment(mode, onMode) }
+            Row(
+                Modifier.fillMaxWidth().clickable { FontCard.open = true }.padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Font", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Text(FontSettings.current.label, color = colors.muted, fontSize = 13.sp)
+                Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.padding(start = 6.dp).size(16.dp))
             }
-            SettingsExpand(Ios.Note, "Font", FontSettings.current.label, colors) { FontPicker() }
-            SettingsExpand(Ios.Sparkles, "Accent colour", if (Accent.argb == null) "From cover" else "Custom", colors) { AccentSettings(colors) }
+            Text("Accent colour", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 14.dp, bottom = 10.dp))
+            AccentSettings(colors)
             SizeRows(colors)
         }
     }
@@ -637,7 +660,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
     }
     item(key = "playback") {
         val colors = LocalPalette.current.music()
-        SettingsSection("Playback", colors) { ArtworkSettingsCard(colors) }
+        SettingsSection("Playback", colors) { PlaybackRows(colors); ArtworkSettingsCard(colors) }
     }
     item(key = "more") {
         SettingsSection("More", LocalPalette.current.music()) {
@@ -761,13 +784,17 @@ private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, o
                     ShelfHeader(group.title, colors)
                 }
             }
-            if (group.title == "Albums" || group.title == "Artists" || group.title == "Playlists") {
+            if (group.title == "Artists") {
+                item(key = "s-" + group.title) {
+                    ArtistCircles(group.items, colors) { RecentSearches.add(q); vm.open(it) }
+                }
+            } else if (group.title == "Albums" || group.title == "Playlists") {
                 item(key = "s-" + group.title) {
                     ShelfRow(group.copy(title = ""), colors, onOpen = { RecentSearches.add(q); vm.open(it) })
                 }
             } else {
                 items(group.items, key = { group.title + it::class.simpleName + it.id }) { card ->
-                    MediaRow(card, colors, showKind = group.title == "Top results") { RecentSearches.add(q); vm.open(card) }
+                    MediaRow(card, colors) { RecentSearches.add(q); vm.open(card) }
                 }
             }
         }
@@ -812,55 +839,16 @@ private fun RecentBox(onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun FontPicker() {
-    val p = LocalPalette.current
-    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
-        AppFont.entries.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { font ->
-                    val on = FontSettings.current == font
-                    Row(
-                        Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(14.dp))
-                            .background(if (on) p.fg else p.fill)
-                            .clickable { FontSettings.set(font) }.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Aa", color = if (on) p.bg else p.fg, fontFamily = font.family, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            font.label, color = if (on) p.bg else p.fg, fontFamily = font.family, fontSize = 12.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp)
-                        )
-                    }
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
 private fun ThemeSegment(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     val p = LocalPalette.current
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.fill).padding(4.dp)
-    ) {
-        val slot = maxWidth / 3
-        val x by animateDpAsState(slot * mode.ordinal, snappy(), label = "theme")
-        Box(
-            Modifier.width(slot).fillMaxHeight()
-                .graphicsLayer { translationX = x.toPx() }
-                .clip(CircleShape).background(p.bg)
+    val glass = rememberPrismalGlassLayer()
+    Box {
+        Box(Modifier.matchParentSize().prismalGlassLayer(glass).background(p.surface))
+        SegmentBar(
+            ThemeMode.entries.map { it.name }, mode.ordinal, glass,
+            track = p.fill, pill = p.bg.copy(.9f), pillHeld = p.bg.copy(.55f), text = p.fg,
+            select = { onMode(ThemeMode.entries[it]) },
         )
-        Row(Modifier.fillMaxSize()) {
-            ThemeMode.entries.forEach { item ->
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(CircleShape).clickable { onMode(item) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(item.name, color = if (item == mode) p.fg else p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
     }
 }
 
@@ -1145,8 +1133,45 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
         if (compact) NowPlayingSheet.nextRect = Rect.Zero
     }
 
+    /* sideways swipe: the song slides out and the next or previous one slides in */
+    val side = remember { Animatable(0f) }
+    var wideness by remember { mutableFloatStateOf(1f) }
+    val slide = Modifier.graphicsLayer {
+        translationX = side.value
+        alpha = 1f - (abs(side.value) / wideness).coerceIn(0f, 1f)
+    }
+
     Row(
         modifier
+            .onSizeChanged { wideness = it.width.toFloat().coerceAtLeast(1f) * .6f }
+            .pointerInput(track != null) {
+                if (track == null) return@pointerInput
+                var total = 0f
+                val tracker = VelocityTracker()
+                fun end() {
+                    val v = tracker.calculateVelocity().x
+                    val go = abs(total) > size.width * .2f || (abs(v) > 800f && abs(total) > 24.dp.toPx())
+                    npScope.launch {
+                        if (go) {
+                            val way = if (total < 0f) -1f else 1f
+                            side.animateTo(way * wideness, tween(130))
+                            if (way < 0f) PlayerController.next() else PlayerController.previousSong()
+                            side.snapTo(-way * wideness)
+                        }
+                        side.animateTo(0f, spring(.85f, 380f))
+                    }
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f; tracker.resetTracking() },
+                    onDragEnd = { end() },
+                    onDragCancel = { npScope.launch { side.animateTo(0f, spring(.85f, 380f)) } },
+                ) { change, dx ->
+                    change.consume()
+                    total += dx
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    npScope.launch { side.snapTo(total) }
+                }
+            }
             .pointerInput(track != null) {
                 if (track == null) return@pointerInput
                 awaitEachGesture {
@@ -1197,11 +1222,11 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
             .padding(start = 9.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val thumb = Modifier.onGloballyPositioned { NowPlayingSheet.thumb = it.boundsInRoot() }.then(own)
+        val thumb = slide.onGloballyPositioned { NowPlayingSheet.thumb = it.boundsInRoot() }.then(own)
         val art = track?.let { rememberArt(it) }
         if (art == null || art.isDefault) Artwork(null, 46.dp, p.music(), CircleShape, Ios.Note, thumb)
         else Image(art.cover, null, thumb.size(46.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp).then(slide)) {
             Row(
                 Modifier.fillMaxWidth().onGloballyPositioned { NowPlayingSheet.title = it.boundsInRoot() }.then(own),
                 verticalAlignment = Alignment.CenterVertically,
