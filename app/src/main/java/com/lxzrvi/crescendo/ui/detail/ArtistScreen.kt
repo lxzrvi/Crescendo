@@ -2,6 +2,8 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import com.lxzrvi.crescendo.ui.music.ArtRim
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.graphics.TransformOrigin
@@ -222,10 +224,11 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
 
     val pageGlass = rememberPrismalGlassLayer()     // the page colour, behind the tabs in the list
     val listGlass = rememberPrismalGlassLayer()     // the list itself, behind the tabs stuck on top
+    val frost = remember { HazeState() }
     Box(Modifier.fillMaxSize()) {
         val ground = Brush.verticalGradient(0f to tint.deep, .5f to tint.deep, 1f to PageEnd)
         /* the list is sampled on top of the page colour, so its text and buttons blur under the stuck tabs */
-        Box(Modifier.fillMaxSize().prismalGlassLayer(listGlass).background(ground)) {
+        Box(Modifier.fillMaxSize().hazeSource(frost).prismalGlassLayer(listGlass).background(ground)) {
         Box(Modifier.fillMaxSize().prismalGlassLayer(pageGlass).background(ground))
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 190.dp)) {
             item(key = "hero") {
@@ -411,6 +414,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         }
         }
 
+        StatusShade(frost, state.canScrollBackward, tint.deep)
         if (stuck) TabsBar(tab, tint, true, listGlass, ::select, Modifier.padding(top = status + 2.dp))
         if (bioOpen) BioModal(detail?.name.orEmpty(), detail?.bio.orEmpty(), tint) { bioOpen = false }
         ToastView(toaster, Modifier.align(Alignment.TopCenter))

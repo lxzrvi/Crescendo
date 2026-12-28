@@ -61,6 +61,8 @@ object NowPlayingSheet {
     var accent by mutableStateOf(Color.White)
     /** What the pill's glass is made of; the growing shape keeps blurring with it. */
     val haze = HazeState()
+    /** The open player itself, for cards that float over it from outside. */
+    val playerHaze = HazeState()
     /** The live layer the pill's glass samples; the growing shape keeps sampling it. */
     var liquid by mutableStateOf<PrismalBackdrop?>(null)
     var glass by mutableStateOf(Color(0x99232323))

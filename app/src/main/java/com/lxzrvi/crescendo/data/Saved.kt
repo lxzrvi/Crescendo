@@ -121,7 +121,7 @@ object RecentSearches {
 
     fun add(query: String) {
         val q = query.trim()
-        if (q.length < 2) return
+        if (q.length < 2 || !UiPrefs.saveSearches) return
         save((listOf(q) + items.filterNot { it.equals(q, ignoreCase = true) }).take(8))
     }
 

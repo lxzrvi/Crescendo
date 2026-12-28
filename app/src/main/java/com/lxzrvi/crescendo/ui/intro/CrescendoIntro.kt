@@ -389,10 +389,15 @@ fun CrescendoIntro(
         }
         // The logo stays on screen while the outlines are prepared.
         val morph = withContext(Dispatchers.Default) { morphFrames }
-        val start = withFrameNanos { it }
+        var last = withFrameNanos { it }
+        var clock = 0f
         while (true) {
             val now = withFrameNanos { it }
-            val t = max(0f, (now - start) / 1e9f * 1.45f - HOLD)
+            /* the still mark passes quickly, the writing at an easy pace; a late frame never makes the pen leap */
+            val step = ((now - last) / 1e9f).coerceAtMost(.034f)
+            last = now
+            clock += step * if (clock < MORPH_START) 1.6f else .92f
+            val t = max(0f, clock - HOLD)
             val k = clamp((t - .3f) / 2.05f)
             val e = easeInOutCubic((t - .3f) / 2.6f)
             val mor = smooth((k - .04f) / .58f)

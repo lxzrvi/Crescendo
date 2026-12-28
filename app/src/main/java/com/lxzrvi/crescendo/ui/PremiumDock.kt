@@ -5,6 +5,12 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.ui.settings.BackgroundRows
+import com.lxzrvi.crescendo.ui.settings.BehaviourRows
+import com.lxzrvi.crescendo.ui.settings.StorageRows
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.runtime.State
+import com.lxzrvi.crescendo.ui.detail.StatusShade
 import com.lxzrvi.crescendo.data.DeviceSongs
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -271,7 +277,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     }
     val bg by animateColorAsState(p.bg, tween(220), label = "bg")
 
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(UiPrefs.startTab) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var compact by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -318,21 +324,23 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 built = setOf(0, 1, 2)
             }
             if (tab !in built) built = built + tab
+            val at = animateFloatAsState(tab.toFloat(), tween(420, easing = CubicBezierEasing(.3f, 0f, .12f, 1f)), label = "pages")
+            val photo = vm.account.collectAsStateWithLifecycle().value?.photoUrl
+            val glow = rememberHomeGlow(photo)
             Box(Modifier.fillMaxSize().nestedScroll(scrollFold)) {
                 (0..2).filter { it in built }.forEach { page ->
                     key(page) {
-                        val shown = page == tab
-                        val enter by animateFloatAsState(if (shown) 1f else 0f, tween(if (shown) 170 else 0), label = "page")
+                        /* placed while any part of it is on screen */
+                        val shown by remember(page) { derivedStateOf { abs(at.value - page) < .999f } }
                         Box(
                             Modifier.fillMaxSize()
                                 .layout { measurable, constraints ->
                                     val placeable = measurable.measure(constraints)
                                     layout(placeable.width, placeable.height) { if (shown) placeable.place(0, 0) }
                                 }
-                                .graphicsLayer {
-                                    alpha = enter
-                                    translationY = (1f - enter) * 12.dp.toPx()
-                                }
+                                .graphicsLayer { translationX = (page - at.value) * size.width }
+                                /* outside the pull-to-reload, so the colours stay put while the list is dragged down */
+                                .then(if (page == 0 && UiPrefs.homeGlow) Modifier.homeGlow(glow, lists[0]) else Modifier)
                         ) {
                             val list = @Composable { Page(page, lists[page], mode, onMode, vm) { tab = 2; vm.closePages() } }
                             when (page) {
@@ -347,8 +355,8 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
             AnimatedVisibility(
                 visible = searching,
-                enter = slideInHorizontally(snappy()) { it / 12 } + fadeIn(tween(200)),
-                exit = slideOutHorizontally(snappy()) { it / 12 } + fadeOut(tween(140))
+                enter = slideInHorizontally(tween(420, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { -it },
+                exit = slideOutHorizontally(tween(360, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { -it }
             ) {
                 SearchPage(query, vm, searchList) { picked -> query = picked; vm.onQuery(picked) }
             }
@@ -380,7 +388,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             derivedStateOf { searching && searchList.canScrollBackward || !searching && lists[tab].canScrollBackward }
         }
         val paged = vm.pages.collectAsStateWithLifecycle().value.isNotEmpty()
-        StatusShade(haze, moved || paged, if (paged) Color.Black else p.bg)
+        StatusShade(haze, moved && !paged, p.bg)
 
         CoverSheet(haze)
         FontCardHost(haze)
@@ -399,23 +407,6 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 }
 
 // ---------------------------------------------------------------- pages
-
-@Composable
-private fun StatusShade(haze: HazeState, on: Boolean, tone: Color) {
-    val shown by animateFloatAsState(if (on) 1f else 0f, tween(220), label = "shade")
-    if (shown <= 0f) return
-    val tall = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 22.dp
-    Box(
-        Modifier.fillMaxWidth().height(tall).graphicsLayer { alpha = shown }
-            .then(
-                if (!UiPrefs.liquid) Modifier
-                else Modifier.hazeEffect(haze, HazeStyle(backgroundColor = tone, tints = emptyList(), blurRadius = 18.dp, noiseFactor = 0f, fallbackTint = HazeTint(Color.Transparent))) {
-                    progressive = HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)
-                }
-            )
-            .background(Brush.verticalGradient(0f to tone.copy(.62f), .55f to tone.copy(.3f), 1f to Color.Transparent))
-    )
-}
 
 private val pagePadding = PaddingValues(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 204.dp)
 
@@ -473,10 +464,7 @@ private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (Them
         item(key = "title") {
             val connected by vm.connected.collectAsStateWithLifecycle()
             val context = LocalContext.current
-            val account by vm.account.collectAsStateWithLifecycle()
-            Box(if (page == 0) Modifier.homeGlow(account?.photoUrl) else Modifier) {
-                AppHeader(vm) { if (connected) onProfile() else context.openYouTubeConnect() }
-            }
+            AppHeader(vm) { if (connected) onProfile() else context.openYouTubeConnect() }
         }
         when (page) {
             0 -> homeItems(vm, home, library, entering)
@@ -486,36 +474,40 @@ private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (Them
     }
 }
 
-/** Soft clouds of the profile's and the accent's colour at the top of Home, with a few sparks, fading down. */
+/**
+ * The two colours at the top of Home: the chosen accent, or else the playing cover's, or else the
+ * profile picture's. Every change melts into the next.
+ */
 @Composable
-private fun Modifier.homeGlow(photo: String?): Modifier {
-    val p = LocalPalette.current
-    val sampled = rememberTint(photo)
-    val own = Accent.argb?.let { Color(it) }
-    val first = if (photo != null) sampled.dominant else own ?: Color(0xFF7C6CFF)
-    val second = own ?: androidx.compose.ui.graphics.lerp(first, Color(0xFF4FA3FF), .5f)
-    val spark = if (p.dark) Color.White else first
-    return drawBehind {
-        val left = -20.dp.toPx()
-        val top = -64.dp.toPx()
-        val wide = size.width + 40.dp.toPx()
-        val tall = 330.dp.toPx()
-        fun cloud(color: Color, x: Float, y: Float, radius: Float) {
-            val at = Offset(left + wide * x, top + tall * y)
-            drawCircle(Brush.radialGradient(listOf(color, color.copy(0f)), at, radius), radius, at)
-        }
-        drawRect(Brush.verticalGradient(listOf(first.copy(.34f), first.copy(.12f), Color.Transparent), top, top + tall), Offset(left, top), Size(wide, tall))
-        cloud(first.copy(.45f), .08f, .08f, wide * .55f)
-        cloud(second.copy(.36f), .9f, .02f, wide * .6f)
-        cloud(second.copy(.16f), .55f, .42f, wide * .42f)
-        /* the same sparks every time */
-        for (i in 0 until 46) {
-            val x = (i * 73 % 101) / 101f
-            val y = (i * 47 % 89) / 89f
-            val fade = (1f - y) * (1f - y)
-            drawCircle(spark.copy(.5f * fade), (.6f + i % 3 * .45f).dp.toPx(), Offset(left + wide * x, top + tall * .8f * y))
-        }
+private fun rememberHomeGlow(photo: String?): Pair<State<Color>, State<Color>> {
+    val cover by produceState(PlayerController.state.value.track?.thumbnail) {
+        PlayerController.state.collect { value = it.track?.thumbnail }
     }
+    val played = rememberTint(cover)
+    val profile = rememberTint(photo)
+    val own = Accent.argb?.let { Color(it) }
+    val first = own ?: if (cover != null) played.dominant else if (photo != null) profile.dominant else Color(0xFF7C6CFF)
+    val second = own?.let { androidx.compose.ui.graphics.lerp(it, if (photo != null) profile.dominant else Color(0xFF4FA3FF), .35f) }
+        ?: androidx.compose.ui.graphics.lerp(first, if (photo != null) profile.dominant else Color(0xFF4FA3FF), .45f)
+    return animateColorAsState(first, tween(1100), label = "glowA") to animateColorAsState(second, tween(1100), label = "glowB")
+}
+
+/** Soft clouds of those colours, fading down. They leave with the title as the page scrolls. */
+private fun Modifier.homeGlow(colors: Pair<State<Color>, State<Color>>, list: LazyListState): Modifier = drawBehind {
+    if (list.firstVisibleItemIndex > 0) return@drawBehind
+    val first = colors.first.value
+    val second = colors.second.value
+    val top = -list.firstVisibleItemScrollOffset.toFloat()
+    val wide = size.width
+    val tall = 340.dp.toPx()
+    fun cloud(color: Color, x: Float, y: Float, radius: Float) {
+        val at = Offset(wide * x, top + tall * y)
+        drawCircle(Brush.radialGradient(listOf(color, color.copy(0f)), at, radius), radius, at)
+    }
+    drawRect(Brush.verticalGradient(listOf(first.copy(.34f), first.copy(.12f), Color.Transparent), top, top + tall), Offset(0f, top), Size(wide, tall))
+    cloud(first.copy(.45f), .08f, .08f, wide * .55f)
+    cloud(second.copy(.36f), .9f, .02f, wide * .6f)
+    cloud(second.copy(.16f), .55f, .42f, wide * .42f)
 }
 
 /* Same entrance as the original rows: fade + 10dp rise, staggered by index */
@@ -747,9 +739,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
 
 private enum class SettingsPage(val title: String, val detail: String, val icon: ImageVector, val tone: Color) {
     Look("Personalisation", "Theme, font, accent and sizes", Ios.Picture, Color(0xFF7C6CFF)),
-    Motion("Motion and glass", "Liquid effect", Ios.Disc, Color(0xFF2E9E6B)),
+    Motion("Motion and glass", "Liquid effect, colours, blur", Ios.Disc, Color(0xFF2E9E6B)),
     Playback("Playback and sound", "Equaliser, quality, crossfade", Ios.Speaker, Color(0xFFE0527A)),
     Artwork("Artwork", "Cover quality", Ios.PicturePlus, Color(0xFFD9822B)),
+    Behaviour("Gestures and behaviour", "Mini player, player, start-up", Ios.User, Color(0xFF3B82C4)),
+    Storage("Storage and privacy", "Search history, image cache", Ios.History, Color(0xFF8A6FD1)),
     More("More", "About and everything else", Ios.Info, Color(0xFF5B6070)),
 }
 
@@ -794,7 +788,12 @@ private fun SettingsPageHost(mode: ThemeMode, onMode: (ThemeMode) -> Unit, visib
                     }
                     SettingsSection("Accent colour", colors) { Box(Modifier.padding(top = 14.dp)) { AccentSettings(colors) } }
                 }
-                SettingsPage.Motion -> SettingsSection("Glass", colors) { MotionRows(colors) }
+                SettingsPage.Motion -> {
+                    SettingsSection("Glass", colors) { MotionRows(colors) }
+                    SettingsSection("Background", colors) { BackgroundRows(colors) }
+                }
+                SettingsPage.Behaviour -> SettingsSection("Gestures and player", colors) { BehaviourRows(colors) }
+                SettingsPage.Storage -> SettingsSection("Storage", colors) { StorageRows(colors) }
                 SettingsPage.Playback -> SettingsSection("Playback", colors) { PlaybackRows(colors) }
                 SettingsPage.Artwork -> SettingsSection("Covers", colors) { ArtworkSettingsCard(colors) }
                 SettingsPage.More -> SettingsSection("More", colors) { settingsEntries.forEachIndexed { i, entry -> Row1(entry, i) } }
@@ -867,6 +866,7 @@ private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, o
     val home by vm.home.collectAsStateWithLifecycle()
     val q = query.trim()
     var kind by rememberSaveable { mutableIntStateOf(0) }
+    val safe = with(LocalDensity.current) { (WindowInsets.statusBars.getTop(this) + 6.dp.toPx()) }
     LazyColumn(
         state = list,
         modifier = Modifier.fillMaxSize().background(p.bg),
@@ -886,16 +886,21 @@ private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, o
                 Text(count, color = p.muted, fontSize = 13.sp)
             }
         }
-        /* stays under the status bar while the results move beneath it */
-        if (q.isNotEmpty()) stickyHeader(key = "kinds") {
+        if (q.isEmpty() && RecentSearches.items.isNotEmpty()) item(key = "recent") { RecentBox(onPick) }
+        /* stops just under the status bar while the results move beneath it */
+        stickyHeader(key = "kinds") {
             SegmentBar(
                 SearchKinds, kind, null,
                 track = p.surface, pill = p.fg.copy(.14f), pillHeld = p.fg.copy(.24f), text = p.fg,
                 select = { kind = it },
+                modifier = Modifier.graphicsLayer {
+                    val info = list.layoutInfo
+                    val own = info.visibleItemsInfo.firstOrNull { it.key == "kinds" } ?: return@graphicsLayer
+                    translationY = (safe - (own.offset - info.viewportStartOffset)).coerceAtLeast(0f)
+                },
             )
         }
         if (q.isNotEmpty()) item(key = "suggest") { SearchSuggestions(q, colors, onPick) }
-        if (q.isEmpty() && RecentSearches.items.isNotEmpty()) item(key = "recent") { RecentBox(onPick) }
         if (q.isEmpty()) {
             item(key = "browse-head") { ShelfHeader("Browse", colors) }
             items(Browse.chunked(2), key = { it.first().first }) { pair ->
@@ -1019,7 +1024,7 @@ private fun rememberAccent(): Color {
     /* light enough to show on black, deep enough to show on white */
     val own = Accent.argb
     val target = if (own != null) Color(own) else if (cover == null) p.fg else androidx.compose.ui.graphics.lerp(tint.dominant, p.fg, .2f)
-    return target
+    return animateColorAsState(target, tween(900), label = "accent").value
 }
 
 /* One material and one shadow for every floating surface */
@@ -1303,8 +1308,8 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     Row(
         modifier
             .onSizeChanged { wideness = it.width.toFloat().coerceAtLeast(1f) * .6f }
-            .pointerInput(track != null) {
-                if (track == null) return@pointerInput
+            .pointerInput(track != null, UiPrefs.miniSwipe) {
+                if (track == null || !UiPrefs.miniSwipe) return@pointerInput
                 var total = 0f
                 val tracker = VelocityTracker()
                 fun end() {
@@ -1364,11 +1369,19 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                 fun end() {
                     val v = tracker.calculateVelocity().y
                     /* pulled down: the player closes and the pill goes with it */
-                    if (!rose && total > 36.dp.toPx()) PlayerController.close()
-                    else npScope.launch { NowPlayingSheet.settle(v, travel()) }
+                    if (UiPrefs.miniClose && !rose && total > 36.dp.toPx()) PlayerController.close()
+                    else npScope.launch {
+                        /* a short, quick flick is enough to open */
+                        if (rose && (total < -56.dp.toPx() && v < 300f || v < -350f)) NowPlayingSheet.expand(-v / travel())
+                        else NowPlayingSheet.settle(v, travel())
+                    }
                 }
                 detectVerticalDragGestures(
-                    onDragStart = { total = 0f; rose = false; tracker.resetTracking() },
+                    onDragStart = {
+                        total = 0f; rose = false; tracker.resetTracking()
+                        /* the press swell is let go: the contents rise from exactly where they rest, without spreading */
+                        npScope.launch { NowPlayingSheet.press.animateTo(0f, spring(1f, 700f)) }
+                    },
                     onDragEnd = { end() },
                     onDragCancel = { end() },
                 ) { change, dy ->

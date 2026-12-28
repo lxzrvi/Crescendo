@@ -2,6 +2,9 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import com.lxzrvi.crescendo.ui.Ios
 import androidx.compose.foundation.layout.navigationBarsPadding
 import com.lxzrvi.crescendo.ui.music.ArtRim
@@ -246,10 +249,12 @@ internal fun CollectionScreen(
     val coverSize = minOf(320, LocalConfiguration.current.screenWidthDp - 88).dp
     val list = rememberPrismalGlassLayer()       // the page, seen through the top buttons
     val behind = rememberPrismalGlassLayer()     // the cover's colours, seen through the action buttons
+    val scroll = rememberLazyListState()
+    val frost = remember { HazeState() }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(tint.page) }) {
         /* a tiny copy of the cover, blown up and blurred over the whole page: no edge anywhere */
         /* everything under the top buttons is sampled, on an opaque ground, so text and buttons blur too */
-        Box(Modifier.fillMaxSize().prismalGlassLayer(list).drawBehind { drawRect(tint.page) }) {
+        Box(Modifier.fillMaxSize().hazeSource(frost).prismalGlassLayer(list).drawBehind { drawRect(tint.page) }) {
         Box(Modifier.fillMaxSize().prismalGlassLayer(behind).drawBehind { drawRect(tint.page) }) {
             if (cover != null) AsyncImage(
                 ImageRequest.Builder(context).data(cover).size(40).build(), null,
@@ -258,7 +263,7 @@ internal fun CollectionScreen(
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 1f to tint.page)))
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(top = status + 70.dp, bottom = 190.dp)) {
             item(key = "hero") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (look != null) LibraryCard(
@@ -330,6 +335,8 @@ internal fun CollectionScreen(
         }
 
         }
+
+        StatusShade(frost, scroll.canScrollBackward, tint.page)
 
         /* back button and the search / sort / more pill */
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp)) {

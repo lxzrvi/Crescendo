@@ -1,5 +1,15 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import com.lxzrvi.crescendo.data.PlaybackPrefs
 import com.lxzrvi.crescendo.ui.settings.EqPanel
 import com.lxzrvi.crescendo.ui.detail.PopMenu
 import com.lxzrvi.crescendo.core.cri.CRI
@@ -256,6 +266,12 @@ fun NowPlaying(onClose: () -> Unit) {
     LaunchedEffect(Unit) { CRIPlayerManager.state.collect { model.s = it } }
     val visible = NowPlayingSheet.open
     LaunchedEffect(visible) { while (visible) { withFrameNanos { }; model.tick() } }
+    val screen = LocalView.current
+    val awake = visible && UiPrefs.keepAwake && model.playing
+    DisposableEffect(awake) {
+        screen.keepScreenOn = awake
+        onDispose { screen.keepScreenOn = false }
+    }
 
     val track = model.current ?: Track(id = "", title = "Nothing playing", artist = "Pick a song to start")
     val art = rememberArt(track)
@@ -288,7 +304,7 @@ fun NowPlaying(onClose: () -> Unit) {
     var output by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var customArt by remember { mutableStateOf(false) }
-    val menuHaze = remember { HazeState() }
+    val menuHaze = NowPlayingSheet.playerHaze
     val vm: MusicViewModel = viewModel()
     var toast by remember { mutableStateOf<String?>(null) }
     var toastId by remember { mutableIntStateOf(0) }
@@ -345,13 +361,15 @@ fun NowPlaying(onClose: () -> Unit) {
     var slideDir by remember { mutableIntStateOf(1) }
     fun skip(dir: Int) {
         slideDir = dir
-        if (dir > 0) model.next() else model.prev()
-        scope.launch { slide.snapTo(1f); slide.animateTo(0f, tween(380)) }
+        scope.launch {
+            slide.snapTo(1f)
+            if (dir > 0) model.next() else model.prev()
+            slide.animateTo(0f, tween(380))
+        }
     }
 
     /* predictive back: a sheet peeks closed first; otherwise the player sinks back towards the pill */
     var backing by remember { mutableStateOf(false) }
-    val peek = remember { Animatable(0f) }
     var touching by remember { mutableStateOf(false) }
     /* registered anew at each opening, so it outranks pages opened while the player sat closed */
     if (visible) {
@@ -360,15 +378,13 @@ fun NowPlaying(onClose: () -> Unit) {
             backing = true
             try {
                 events.collect { e ->
-                    if (from == Sheet.None) peek.snapTo(e.progress) else p.snapTo(1f - .35f * e.progress)
+                    if (from == Sheet.None) NowPlayingSheet.progress.snapTo(1f - .8f * e.progress)
+                    else p.snapTo(1f - .35f * e.progress)
                 }
                 if (from != Sheet.None) open(Sheet.None)
-                else {
-                    onClose()
-                    scope.launch { peek.animateTo(0f, tween(320)) }
-                }
+                else onClose()
             } catch (e: CancellationException) {
-                if (from == Sheet.None) scope.launch { peek.animateTo(0f, tween(220)) } else open(from)
+                if (from == Sheet.None) scope.launch { NowPlayingSheet.expand() } else open(from)
             } finally {
                 backing = false
             }
@@ -437,13 +453,9 @@ fun NowPlaying(onClose: () -> Unit) {
             .graphicsLayer {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
                 val (rect, round) = container(e, size)
-                val back = peek.value
-                shape = RectShape(rect, if (back > 0f) max(round, 36.dp.toPx() * (back * 3f + (1f - e) * 8f).coerceAtMost(1f)) else round)
-                clip = e < 1f || back > 0f
+                shape = RectShape(rect, round)
+                clip = e < 1f
                 alpha = if (e <= .001f) 0f else 1f
-                scaleX = 1f - .1f * back
-                scaleY = scaleX
-                translationY = 18.dp.toPx() * back
             }
             .drawWithContent {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
@@ -555,8 +567,7 @@ fun NowPlaying(onClose: () -> Unit) {
                                 return
                             }
                             open(
-                                if (mode == Sheet.None) { if (dy < -40.dp.toPx() || v.y < -900f) Sheet.Queue else Sheet.None }
-                                else if (dy > 70.dp.toPx()) Sheet.None else mode,
+                                if (mode == Sheet.None || dy > 70.dp.toPx()) Sheet.None else mode,
                                 -v.y / travel.coerceAtLeast(1f),
                                 released = true,
                             )
@@ -604,7 +615,6 @@ fun NowPlaying(onClose: () -> Unit) {
                         dx = now.x - start.x; dy = now.y - start.y
                         if (axis == 0) {
                             axis = if (abs(dx) > abs(dy)) 1 else 2
-                            if (axis == 2 && mode == Sheet.None) shown = Sheet.Queue
                             /* up and down is measured from where the drag was recognised, or the cover jumps by the slop */
                             if (axis == 2) { start = now; dx = 0f; dy = 0f }
                         }
@@ -614,7 +624,7 @@ fun NowPlaying(onClose: () -> Unit) {
                         }
                         if (axis == 2) scope.launch {
                             val kk = dy / travel
-                            p.snapTo(if (mode == Sheet.None) (-kk).coerceIn(0f, .84f) else 1f - kk.coerceIn(0f, .84f))
+                            p.snapTo(if (mode == Sheet.None) 0f else 1f - kk.coerceIn(0f, .84f))
                             if (mode == Sheet.None) NowPlayingSheet.drag(1f - max(0f, dy) / pillTop.coerceAtLeast(1f))
                         }
                     }
@@ -624,17 +634,20 @@ fun NowPlaying(onClose: () -> Unit) {
         /* cover – flies out of the mini player thumbnail */
         val swellPx = 16.dp.f()
         val rest = NowPlayingSheet.swollen(pill, swellPx)
-        val grown = lerp(rest, Rect(0f, 0f, w, h), e)
+        val grown = with(d) { container(e, Size(w, h)) }.first
         /* The mini player itself rides up on the growing shape, spaced exactly as it was; its parts
            only begin to open out once the shape is well on its way. */
         val part = e * e * (3f - 2f * e)
         /* they keep their places from left and right and only rise with the shape's top edge */
         fun ride(r: Rect): Rect = if (pill.isEmpty) r else r.translate(0f, grown.top - rest.top)
         fun fly(from: Float, to: Float) = lerp(from, to, part)
+        /* from the part's place in the pill to its place on the screen, both measured inside the shape */
+        fun flyX(from: Float, to: Float) = grown.left + lerp(from - grown.left, to, part)
+        fun flyY(from: Float, to: Float) = grown.top + lerp(from - grown.top, to, part)
         val thumb = ride(NowPlayingSheet.swollen(NowPlayingSheet.thumb, swellPx).takeUnless { it.isEmpty } ?: Rect(20.dp.f(), h, 66.dp.f(), h + 46.dp.f()))
         Box(
             at(
-                fly(thumb.left, lerp(bx, 20.dp.f(), v)), fly(thumb.top, lerp(by, status + 16.dp.f(), v)),
+                flyX(thumb.left, lerp(bx, 20.dp.f(), v)), flyY(thumb.top, lerp(by, status + 16.dp.f(), v)),
                 fly(thumb.width, lerp(bw, 60.dp.f(), v)), fly(thumb.height, lerp(bh, 60.dp.f(), v)),
             )
                 .graphicsLayer {
@@ -697,7 +710,7 @@ fun NowPlaying(onClose: () -> Unit) {
         val miniArtist = NowPlayingSheet.swollen(NowPlayingSheet.artist, swellPx).takeUnless { it.isEmpty }?.let(::ride) ?: miniTitle.translate(0f, miniTitle.height)
         val titleLine = lerp(26f, 21f, q)
         Row(
-            at(fly(miniTitle.left, textX), fly(miniTitle.top, textY), fly(miniTitle.width, textW), fly(miniTitle.height, titleLine.dp.f()))
+            at(flyX(miniTitle.left, textX), flyY(miniTitle.top, textY), fly(miniTitle.width, textW), fly(miniTitle.height, titleLine.dp.f()))
                 .playerGestures(false),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -720,7 +733,7 @@ fun NowPlaying(onClose: () -> Unit) {
             color = lerpColor(NowPlayingSheet.artistColor, Color.White.copy(.62f), (e / .4f).coerceAtMost(1f)),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = at(
-                fly(miniArtist.left, textX), fly(miniArtist.top, textY + titleLine.dp.f()),
+                flyX(miniArtist.left, textX), flyY(miniArtist.top, textY + titleLine.dp.f()),
                 fly(miniArtist.width, textW), fly(miniArtist.height, lerp(22f, 18f, q).dp.f())
             ).playerGestures(false)
         )
@@ -774,7 +787,8 @@ fun NowPlaying(onClose: () -> Unit) {
             object : NestedScrollConnection {
                 var run = 0f
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    if (source == NestedScrollSource.UserInput && mode != Sheet.None) {
+                    if (lyricsToolOpen) { run = 0f; hidden = false }
+                    else if (source == NestedScrollSource.UserInput && mode != Sheet.None) {
                         /* only a real change of direction counts, or the controls flicker in and out */
                         val dy = if (consumed.y != 0f) consumed.y else available.y
                         run = if (dy * run < 0f) dy else run + dy
@@ -956,11 +970,18 @@ private suspend fun loadArt(ctx: Context, track: Track, interim: (Art) -> Unit =
     cachedArt(key)?.let { return it }
     if (track.id.isBlank()) return null
     var quick: Art? = null
+    /* songs on this phone: their own picture is the answer, and "no picture" is remembered too, so nothing flickers */
+    val device = track.id.startsWith("device-")
+    fun settled(a: Art) = a.also { synchronized(artCache) { artCache[key] = it } }
+    if (device && CRIArtworkResolver.cached(track.id)?.artworkUrl == null) {
+        track.thumbnail?.let { decode(ctx, it) }?.let { return settled(prepare(it)) }
+    }
     if (CRIArtworkResolver.cached(track.id)?.artworkUrl == null) {
         EmbeddedArtwork.upscale(track.thumbnail)?.let { decode(ctx, it) }?.let { b -> quick = prepare(b).also(interim) }
     }
-    val resolved = runCatching { CRIArtworkResolver.resolve(track) }.getOrNull() ?: return quick
-    val url = EmbeddedArtwork.upscale(resolved.artwork.artworkUrl) ?: return quick
+    fun none(): Art? = quick ?: if (device) settled(defaultArt(ctx)) else null
+    val resolved = runCatching { CRIArtworkResolver.resolve(track) }.getOrNull() ?: return none()
+    val url = EmbeddedArtwork.upscale(resolved.artwork.artworkUrl) ?: return none()
     val src = resolved.bitmap ?: decode(ctx, url) ?: run { CRIArtworkResolver.invalidate(track.id); return quick }
     return prepare(src).also { synchronized(artCache) { artCache[key] = it } }
 }
@@ -1572,11 +1593,15 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
         slot(318f, 42f) {
             AnimatedContent(
                 line, Modifier.fillMaxWidth().graphicsLayer { alpha = lineAlpha },
-                transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith fadeOut() }, label = "lyric"
+                transitionSpec = {
+                    ((slideInVertically(tween(520, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(460, delayMillis = 60))) togetherWith
+                        (slideOutVertically(tween(420, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(300)))) using SizeTransform(clip = false)
+                }, label = "lyric"
             ) {
+                val soft by transition.animateFloat({ tween(460) }, label = "soft") { s -> if (s == EnterExitState.Visible) 0f else 1f }
                 Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().then(if (mode == Sheet.None) Modifier.clickable(null, null) { open(Sheet.Lyrics) } else Modifier))
+                    modifier = Modifier.fillMaxWidth().softBlur { soft * 7.dp.toPx() }.then(if (mode == Sheet.None) Modifier.clickable(null, null) { open(Sheet.Lyrics) } else Modifier))
             }
         }
         slot(282f, 24f) { Bar({ model.time / model.dur }, model::seek, atEnd = true) }
@@ -1670,11 +1695,29 @@ fun Times(model: NowPlayingModel, quality: () -> Unit) {
     val label = info?.let { list -> list.take(2).joinToString(" · ") { it.second } }
     Box(Modifier.fillMaxWidth()) {
         Text(fmt(model.time), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f), modifier = Modifier.align(Alignment.CenterStart))
-        if (label != null) Text(
+        if (PlaybackPrefs.fading) Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+            CrossfadeMark()
+            Text("Crossfading…", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.75f), modifier = Modifier.padding(start = 6.dp))
+        } else if (label != null && UiPrefs.qualityLine) Text(
             label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.55f), maxLines = 1,
             modifier = Modifier.align(Alignment.Center).clickable(null, null, onClick = quality).padding(horizontal = 8.dp),
         )
         Text("-" + fmt(model.dur - model.time), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f), modifier = Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+/** Two rings trading places: one song giving way to the next. */
+@Composable
+private fun CrossfadeMark() {
+    val t by rememberInfiniteTransition(label = "cross").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "cross"
+    )
+    Canvas(Modifier.size(20.dp, 11.dp)) {
+        val r = 4.5.dp.toPx()
+        val travel = size.width - 2 * r
+        val line = Stroke(1.5.dp.toPx())
+        drawCircle(Color.White.copy(1f - .65f * t), r, Offset(r + travel * t, center.y), style = line)
+        drawCircle(Color.White.copy(.35f + .65f * t), r, Offset(r + travel * (1f - t), center.y), style = line)
     }
 }
 
@@ -1686,7 +1729,7 @@ fun Bar(value: () -> Float, set: (Float) -> Unit, atEnd: Boolean = false) {
     val seek by rememberUpdatedState(set)
     var active by remember { mutableStateOf(false) }
     val thick by animateDpAsState(if (active) 16.dp else 8.dp, spring(.55f, 500f), label = "bar")
-    val fillAlpha by animateFloatAsState(if (active) .62f else .4f, tween(160), label = "barFill")
+    val fillAlpha by animateFloatAsState(if (active) .66f else .46f, tween(160), label = "barFill")
     Canvas(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown()
@@ -1705,9 +1748,9 @@ fun Bar(value: () -> Float, set: (Float) -> Unit, atEnd: Boolean = false) {
         val t = thick.toPx()
         val y = center.y
         fun seg(end: Float, color: Color) =
-            drawLine(color, Offset(t / 2, y), Offset(max(t / 2, end - t / 2), y), t, StrokeCap.Round)
+            drawLine(color, Offset(t / 2, y), Offset(max(t / 2, end - t / 2), y), t, StrokeCap.Round, blendMode = BlendMode.Plus)
         /* glass: the track lifts whatever colours are behind it, under a faint frost */
-        seg(size.width, Color.White.copy(.18f))
+        seg(size.width, Color.White.copy(.14f))
         val f = (held ?: value()).coerceIn(0f, 1f)
         if (f > 0f) seg(size.width * f, Color.White.copy(fillAlpha))
     }

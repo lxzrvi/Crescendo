@@ -85,7 +85,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             CrescendoTheme {
                 // Survives rotation, so the intro only plays once per launch.
-                var stage by rememberSaveable { mutableStateOf(Stage.Intro) }
+                var stage by rememberSaveable {
+                    mutableStateOf(if (UiPrefs.skipIntro && prefs.getBoolean(KEY_ONBOARDED, false)) Stage.App else Stage.Intro)
+                }
 
                 /* the two size settings scale every dp and sp in the app */
                 val base = LocalDensity.current

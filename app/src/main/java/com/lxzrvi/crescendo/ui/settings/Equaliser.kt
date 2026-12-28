@@ -70,7 +70,7 @@ private fun bands(audio: AudioManager): Pair<List<Float>, Float>? = runCatching 
 fun EqPanelHost() {
     if (!EqPanel.open) return
     /* over the open player there is no page to blur, so the card is solid there */
-    val haze = if (NowPlayingSheet.progress.value > .5f) null else NowPlayingSheet.haze
+    val haze = if (NowPlayingSheet.progress.value > .5f) NowPlayingSheet.playerHaze else NowPlayingSheet.haze
     val context = LocalContext.current
     val found = remember { bands(context.getSystemService(AudioManager::class.java)) }
     PopMenu(haze, null, onGone = { EqPanel.open = false }, wanted = 360.dp) { _ ->

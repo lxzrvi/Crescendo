@@ -17,6 +17,25 @@ object UiPrefs {
     /** Live blur and bending glass everywhere. */
     var liquid by mutableStateOf(true)
         private set
+    var homeGlow by mutableStateOf(true)
+        private set
+    var statusBlur by mutableStateOf(true)
+        private set
+    var miniSwipe by mutableStateOf(true)
+        private set
+    var miniClose by mutableStateOf(true)
+        private set
+    var qualityLine by mutableStateOf(true)
+        private set
+    var keepAwake by mutableStateOf(false)
+        private set
+    var saveSearches by mutableStateOf(true)
+        private set
+    var skipIntro by mutableStateOf(false)
+        private set
+    /** 0 = Home, 1 = Library. */
+    var startTab by mutableStateOf(0)
+        private set
     var textScale by mutableFloatStateOf(1f)
         private set
     var uiScale by mutableFloatStateOf(1f)
@@ -29,8 +48,26 @@ object UiPrefs {
         liquid = store.getBoolean("liquid", true)
         textScale = store.getFloat("text", 1f)
         uiScale = store.getFloat("scale", 1f)
+        startTab = store.getInt("startTab", 0).coerceIn(0, 1)
+        homeGlow = store.getBoolean("homeGlow", true)
+        statusBlur = store.getBoolean("statusBlur", true)
+        miniSwipe = store.getBoolean("miniSwipe", true)
+        miniClose = store.getBoolean("miniClose", true)
+        qualityLine = store.getBoolean("qualityLine", true)
+        keepAwake = store.getBoolean("keepAwake", false)
+        saveSearches = store.getBoolean("saveSearches", true)
+        skipIntro = store.getBoolean("skipIntro", false)
     }
 
+    fun homeGlow(on: Boolean) { homeGlow = on; prefs?.edit()?.putBoolean("homeGlow", on)?.apply() }
+    fun statusBlur(on: Boolean) { statusBlur = on; prefs?.edit()?.putBoolean("statusBlur", on)?.apply() }
+    fun miniSwipe(on: Boolean) { miniSwipe = on; prefs?.edit()?.putBoolean("miniSwipe", on)?.apply() }
+    fun miniClose(on: Boolean) { miniClose = on; prefs?.edit()?.putBoolean("miniClose", on)?.apply() }
+    fun qualityLine(on: Boolean) { qualityLine = on; prefs?.edit()?.putBoolean("qualityLine", on)?.apply() }
+    fun keepAwake(on: Boolean) { keepAwake = on; prefs?.edit()?.putBoolean("keepAwake", on)?.apply() }
+    fun saveSearches(on: Boolean) { saveSearches = on; prefs?.edit()?.putBoolean("saveSearches", on)?.apply() }
+    fun skipIntro(on: Boolean) { skipIntro = on; prefs?.edit()?.putBoolean("skipIntro", on)?.apply() }
+    fun startTab(tab: Int) { startTab = tab; prefs?.edit()?.putInt("startTab", tab)?.apply() }
     fun liquid(on: Boolean) { liquid = on; prefs?.edit()?.putBoolean("liquid", on)?.apply() }
     fun textScale(value: Float) { textScale = value; prefs?.edit()?.putFloat("text", value)?.apply() }
     fun uiScale(value: Float) { uiScale = value; prefs?.edit()?.putFloat("scale", value)?.apply() }

@@ -1,5 +1,14 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.ui.graphics.graphicsLayer
+import com.lxzrvi.crescendo.data.UiPrefs
+import com.styropyr0.prismal.drawPrismalGlass
+import com.styropyr0.prismal.effects.prismalLens
+import com.styropyr0.prismal.effects.vibrancy
+import com.styropyr0.prismal.shapes.PrismalCapsule
+import com.styropyr0.prismal.specular.PrismalSpecular
+import com.styropyr0.prismal.sources.prismalGlassLayer
+import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.size
 import androidx.compose.animation.animateColorAsState
@@ -87,13 +96,10 @@ internal fun SegmentBar(
                 }
             }
     ) {
-        /* the track is its own glass, beside the pill rather than around it, so nothing clips the pill */
-        Box(Modifier.fillMaxSize().liquid(glass, CircleShape, track, 14.dp, rim = false))
         val slot: Dp = (maxWidth - 8.dp) / names.size
         val slotPx = with(LocalDensity.current) { slot.toPx() }
         val fill by animateColorAsState(if (scrubbing) pillHeld else pill, tween(320), label = "segment")
-        Box(
-            Modifier.padding(4.dp).width(slot).fillMaxHeight()
+        val travel = Modifier.padding(4.dp).width(slot).fillMaxHeight()
                 .layout { measurable, constraints ->
                     val wider = (10.dp.toPx() * grow).roundToInt()
                     val taller = (10.dp.toPx() * grow).roundToInt()
@@ -104,8 +110,12 @@ internal fun SegmentBar(
                         placeable.place((position.value * slotPx).roundToInt() - wider / 2, -taller / 2)
                     }
                 }
-                .liquid(glass, CircleShape, fill, 8.dp, rim = false)
-        )
+        /* what the held pill bends: the track and the names, recorded together */
+        val seen = rememberPrismalGlassLayer()
+        /* the track is its own glass, beside the pill rather than around it, so nothing clips the pill */
+        Box(Modifier.fillMaxSize().prismalGlassLayer(seen)) {
+        Box(Modifier.fillMaxSize().liquid(glass, CircleShape, track, 14.dp, rim = false))
+        Box(travel.liquid(glass, CircleShape, fill, 8.dp, rim = false))
         Row(
             Modifier.fillMaxSize().padding(4.dp)
                 .pointerInput(slotPx) { detectTapGestures { choose((it.x / slotPx).toInt().coerceIn(0, last)) } }
@@ -138,5 +148,21 @@ internal fun SegmentBar(
                 }
             }
         }
+        }
+        /* growing, it turns into a drop of glass over the names, bending them at its edges */
+        if (UiPrefs.liquid && grow > .02f) Box(
+            travel.graphicsLayer { alpha = grow.coerceIn(0f, 1f) }.drawPrismalGlass(
+                backdrop = seen,
+                shape = { PrismalCapsule() },
+                effects = {
+                    val g = grow.coerceIn(0f, 1f)
+                    vibrancy()
+                    prismalLens(12.dp.toPx() * g, 22.dp.toPx() * g)
+                },
+                specular = { PrismalSpecular.Default },
+                depthShadow = null,
+                onDrawSurface = { drawRect(fill.copy(fill.alpha * .25f)) },
+            )
+        )
     }
 }

@@ -30,7 +30,7 @@ object PlaybackPrefs {
     var quality by mutableStateOf(2); private set
 
     /** True while two songs overlap; the player's volume is then not the user's. */
-    @Volatile var fading = false
+    var fading by mutableStateOf(false)
 
     fun init(context: Context) {
         if (prefs != null) return
