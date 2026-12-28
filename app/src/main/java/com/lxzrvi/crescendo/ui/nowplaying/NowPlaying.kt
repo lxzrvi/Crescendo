@@ -296,7 +296,7 @@ fun NowPlaying(onClose: () -> Unit) {
     fun say(s: String) { toast = s; toastId++ }
     val travelling = remember { arrayOfNulls<Job>(1) }
     val pending = remember { intArrayOf(-1) }
-    fun open(s: Sheet, fling: Float = 0f) {
+    fun open(s: Sheet, fling: Float = 0f, released: Boolean = false) {
         mode = s; hidden = false
         if (s != Sheet.None) shown = s
         /* travel from wherever the finger left it, at a pace the eye can follow: a fling must not teleport the cover */
@@ -305,7 +305,7 @@ fun NowPlaying(onClose: () -> Unit) {
         travelling[0] = scope.launch {
             val from = p.value
             val far = abs(to - from)
-            val time = .17f + .15f * far
+            val time = if (released) .34f + .24f * far else .17f + .15f * far
             /* the finger's speed is the curve's starting slope, never enough to overshoot */
             val way = if (to >= from) 1f else -1f
             val lead = (fling * way * time).coerceIn(0f, 2.6f * far) * way
@@ -438,9 +438,9 @@ fun NowPlaying(onClose: () -> Unit) {
                 val e = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
                 val (rect, round) = container(e, size)
                 val back = peek.value
-                shape = RectShape(rect, if (back > 0f) max(round, 34.dp.toPx() * (back * 3f).coerceAtMost(1f)) else round)
+                shape = RectShape(rect, if (back > 0f) max(round, 36.dp.toPx() * (back * 3f + (1f - e) * 8f).coerceAtMost(1f)) else round)
                 clip = e < 1f || back > 0f
-                alpha = if (e <= 0f) 0f else 1f
+                alpha = if (e <= .001f) 0f else 1f
                 scaleX = 1f - .1f * back
                 scaleY = scaleX
                 translationY = 18.dp.toPx() * back
@@ -508,7 +508,7 @@ fun NowPlaying(onClose: () -> Unit) {
             art.ambient,
             otherArt?.takeUnless { it.isDefault }?.ambient,
             amount = { (abs(dragX.value) / bw.coerceAtLeast(1f)).coerceIn(0f, 1f) },
-            visible = { ((NowPlayingSheet.progress.value - .06f) / .9f).coerceIn(0f, 1f) },
+            visible = { (NowPlayingSheet.progress.value / .55f).coerceIn(0f, 1f) },
         )
         /* behind the queue or lyrics the upper part is a spread of soft colour patches, not columns */
         Crossfade(art.mesh, Modifier.fillMaxSize().graphicsLayer {
@@ -529,7 +529,7 @@ fun NowPlaying(onClose: () -> Unit) {
         val rise = lerp(pillTop, 0f, e)
         val content = Modifier.graphicsLayer {
             translationY = rise
-            alpha = ((e - .15f) / .6f).coerceIn(0f, 1f)
+            alpha = ((e - .08f) / .5f).coerceIn(0f, 1f)
         }
 
         /* gestures shared by cover and title – measured in root coordinates because both nodes move while dragged */
@@ -558,6 +558,7 @@ fun NowPlaying(onClose: () -> Unit) {
                                 if (mode == Sheet.None) { if (dy < -40.dp.toPx() || v.y < -900f) Sheet.Queue else Sheet.None }
                                 else if (dy > 70.dp.toPx()) Sheet.None else mode,
                                 -v.y / travel.coerceAtLeast(1f),
+                                released = true,
                             )
                         } else if (axis == 1 && mode == Sheet.None) scope.launch {
                             val to = model.index + if (dx < 0) 1 else -1
@@ -626,10 +627,9 @@ fun NowPlaying(onClose: () -> Unit) {
         val grown = lerp(rest, Rect(0f, 0f, w, h), e)
         /* The mini player itself rides up on the growing shape, spaced exactly as it was; its parts
            only begin to open out once the shape is well on its way. */
-        val part = ((e - .14f) / .86f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-        /* they step in from the edges as the shape grows, so nothing sits stuck against the border */
-        val gap = 18.dp.f() * (e / .22f).coerceAtMost(1f)
-        fun ride(r: Rect): Rect = if (pill.isEmpty) r else r.translate(grown.left - rest.left + gap, grown.top - rest.top + gap)
+        val part = e * e * (3f - 2f * e)
+        /* they keep their places from left and right and only rise with the shape's top edge */
+        fun ride(r: Rect): Rect = if (pill.isEmpty) r else r.translate(0f, grown.top - rest.top)
         fun fly(from: Float, to: Float) = lerp(from, to, part)
         val thumb = ride(NowPlayingSheet.swollen(NowPlayingSheet.thumb, swellPx).takeUnless { it.isEmpty } ?: Rect(20.dp.f(), h, 66.dp.f(), h + 46.dp.f()))
         Box(
@@ -678,9 +678,7 @@ fun NowPlaying(onClose: () -> Unit) {
                     at(r.left, r.top, r.width, r.height).graphicsLayer {
                         val now = NowPlayingSheet.progress.value.coerceIn(0f, 1f)
                         val (rect, _) = container(now, Size(w, h))
-                        val gap = 18.dp.toPx() * (now / .22f).coerceAtMost(1f)
-                        translationX = rect.right - pill.right - gap
-                        translationY = rect.top - pill.top + gap
+                        translationY = rect.top - pill.top
                         alpha = if (now <= 0f) 0f else 1f - now / .3f
                     },
                     Alignment.Center
@@ -774,9 +772,13 @@ fun NowPlaying(onClose: () -> Unit) {
         )
         val scrollHide = remember {
             object : NestedScrollConnection {
+                var run = 0f
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                     if (source == NestedScrollSource.UserInput && mode != Sheet.None) {
-                        if (consumed.y < -3f) hidden = true else if (consumed.y > 3f || available.y > 3f) hidden = false
+                        /* only a real change of direction counts, or the controls flicker in and out */
+                        val dy = if (consumed.y != 0f) consumed.y else available.y
+                        run = if (dy * run < 0f) dy else run + dy
+                        if (run < -48f) hidden = true else if (run > 48f) hidden = false
                     }
                     return Offset.Zero
                 }
@@ -808,7 +810,6 @@ fun NowPlaying(onClose: () -> Unit) {
                 .height((350 * k).dp)
                 .then(content)
                 .graphicsLayer { translationY = hide * size.height * .55f; alpha = 1 - hide; scaleX = 1 - .06f * hide; scaleY = scaleX }
-                .blur((14 * hide).dp, BlurredEdgeTreatment.Unbounded)
         ) { Controls(model, mode, k, sx, ::skip, { output = true }, { details = true }) { open(it) } }
 
         /* grab handle – tap to close */
@@ -839,7 +840,7 @@ fun NowPlaying(onClose: () -> Unit) {
         if (output) Box(Modifier.zIndex(20f).fillMaxSize()) {
             val half = 128.dp.f()
             val footTop = h - navExtra - (65 * k + 20).dp.f()
-            OutputCard(model, menuHaze, Rect(w / 2 - half, footTop, w / 2 + half, footTop + 40.dp.f())) { output = false }
+            OutputCard(model, menuHaze, Rect(w / 2 - half, footTop, w / 2 + half, h)) { output = false }
         }
         if (details) Box(Modifier.zIndex(20f).fillMaxSize()) {
             val rows = qualityOf(track.id).orEmpty()
@@ -1271,7 +1272,7 @@ val SPEAKER_LOW = Glyph(SPK, SPK, 2.4f)
 val SPEAKER_HIGH = Glyph(SPK, SPK + "M15 9.500Q16.800 12 15 14.500M17.500 7.500Q21 12 17.500 16.500M20 5.500Q25 12 20 18.500", 1.8f)
 /** Sound staying on the phone, drawn as iOS draws its audio output. */
 val AIRPLAY = Glyph(
-    fill = "M12 14.500L17 20.500H7Z",
+    fill = "M10.700 15.100Q12 13.600 13.300 15.100L16.400 18.800Q17.800 20.700 15.500 20.700H8.500Q6.200 20.700 7.600 18.800Z",
     line = "M7 17.800A9.200 9.200 0 1 1 17 17.800M8.900 14.900A5.600 5.600 0 1 1 15.100 14.900M9.900 10.400a2.100 2.100 0 1 0 4.200 0a2.100 2.100 0 1 0-4.200 0", w = 1.7f,
 )
 val PLAY = Glyph("M7.500 5L19 12L7.500 19Z", "M7.500 5L19 12L7.500 19Z", 3.2f)
@@ -1598,7 +1599,7 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
         slot(65f, 36f, width = 40.dp) {
             val out = deviceName()
             Foot(false, device) { tint ->
-                Ico(if (out == "This device") AIRPLAY else HEADPHONES, tint, Modifier.size(24.dp))
+                Ico(if (out == "This device") AIRPLAY else HEADPHONES, tint, Modifier.offset(y = if (out == "This device") 1.dp else 0.dp).size(24.dp))
             }
         }
         slot(65f, 36f, x = 95f, width = 40.dp) {
@@ -1685,7 +1686,7 @@ fun Bar(value: () -> Float, set: (Float) -> Unit, atEnd: Boolean = false) {
     val seek by rememberUpdatedState(set)
     var active by remember { mutableStateOf(false) }
     val thick by animateDpAsState(if (active) 16.dp else 8.dp, spring(.55f, 500f), label = "bar")
-    val fillAlpha by animateFloatAsState(if (active) .9f else .55f, tween(160), label = "barFill")
+    val fillAlpha by animateFloatAsState(if (active) .62f else .4f, tween(160), label = "barFill")
     Canvas(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown()
@@ -1703,11 +1704,10 @@ fun Bar(value: () -> Float, set: (Float) -> Unit, atEnd: Boolean = false) {
     }) {
         val t = thick.toPx()
         val y = center.y
-        fun seg(end: Float, color: Color, mode: BlendMode = BlendMode.SrcOver) =
-            drawLine(color, Offset(t / 2, y), Offset(max(t / 2, end - t / 2), y), t, StrokeCap.Round, blendMode = mode)
+        fun seg(end: Float, color: Color) =
+            drawLine(color, Offset(t / 2, y), Offset(max(t / 2, end - t / 2), y), t, StrokeCap.Round)
         /* glass: the track lifts whatever colours are behind it, under a faint frost */
-        seg(size.width, Color.White.copy(.55f), BlendMode.Overlay)
-        seg(size.width, Color.White.copy(.07f))
+        seg(size.width, Color.White.copy(.18f))
         val f = (held ?: value()).coerceIn(0f, 1f)
         if (f > 0f) seg(size.width * f, Color.White.copy(fillAlpha))
     }

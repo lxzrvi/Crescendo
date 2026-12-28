@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import com.lxzrvi.crescendo.data.DeviceSongs
 import androidx.media3.common.PlaybackParameters
 import com.lxzrvi.crescendo.data.PlaybackPrefs
 import kotlinx.coroutines.MainScope
@@ -46,6 +47,7 @@ class CRIMediaSessionService : MediaSessionService() {
         YouTubeMusic.init(this)
         Downloads.init(this)
         PlaybackPrefs.init(this)
+        DeviceSongs.init(this)
 
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -122,7 +124,7 @@ class CRIMediaSessionService : MediaSessionService() {
     private fun prefetchNext(player: Player) {
         if (!player.hasNextMediaItem()) return
         val next = player.getMediaItemAt(player.nextMediaItemIndex).mediaId
-        if (next.isNotBlank()) CRI.resolver.prefetch(next)
+        if (next.isNotBlank() && !DeviceSongs.owns(next)) CRI.resolver.prefetch(next)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

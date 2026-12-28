@@ -74,7 +74,7 @@ private const val G = 240
 private const val SG = G / 300f
 private const val H = G / 2f
 private const val N = 96
-private const val HOLD = .3f
+private const val HOLD = .02f
 // The morph runs between these two animation times; its outlines are built before playback.
 private const val MORPH_START = .3f + .04f * 2.05f
 private const val MORPH_END = .3f + .62f * 2.05f
@@ -392,7 +392,7 @@ fun CrescendoIntro(
         val start = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
-            val t = max(0f, (now - start) / 1e9f * 1.05f - HOLD)
+            val t = max(0f, (now - start) / 1e9f * 1.45f - HOLD)
             val k = clamp((t - .3f) / 2.05f)
             val e = easeInOutCubic((t - .3f) / 2.6f)
             val mor = smooth((k - .04f) / .58f)
@@ -408,7 +408,7 @@ fun CrescendoIntro(
             if (w >= 1f && e >= 1f) break
         }
         played = true
-        delay(140)
+        delay(40)
         finished?.invoke()
     }
 
@@ -466,7 +466,7 @@ fun CrescendoIntro(
                 0f, 3f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "blinkAt",
             )
             Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp)
                     .graphicsLayer { alpha = waiting; scaleX = 2f - waiting; scaleY = scaleX }
                     .blur(10.dp * (1f - waiting), BlurredEdgeTreatment.Unbounded),
                 horizontalArrangement = Arrangement.spacedBy(9.dp),

@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import androidx.media3.datasource.ContentDataSource
+import com.lxzrvi.crescendo.data.DeviceSongs
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.C
@@ -51,6 +53,19 @@ class CRIDataSource(
         openedUri = dataSpec.uri
         position = dataSpec.position
         refreshed = false
+
+        /* a song that was already on the phone */
+        if (DeviceSongs.owns(videoId)) {
+            val context = DeviceSongs.app ?: throw IOException("Device songs are not ready")
+            val local = ContentDataSource(context)
+            val length = local.open(dataSpec.buildUpon().setUri(DeviceSongs.uri(videoId)).build())
+            upstream = local
+            chunked = false
+            remaining = length
+            chunkRemaining = length
+            transferStarted(dataSpec)
+            return length
+        }
 
         /* a downloaded song plays from the phone */
         Downloads.file(videoId)?.let { file ->

@@ -68,31 +68,42 @@ class CRICrossfader(
             readyFor = item.mediaId
         }
         val other = tail ?: return
-        if (left <= span && readyFor == item.mediaId && other.playbackState == Player.STATE_READY) cross(other, left)
+        if (readyFor != item.mediaId || other.playbackState != Player.STATE_READY) return
+        /* roll the second player, silent, a moment early: no seek and no gap at the cross */
+        if (left <= span + 1500 && !other.playWhenReady) {
+            other.seekTo(main.currentPosition)
+            other.playbackParameters = main.playbackParameters
+            other.play()
+        }
+        if (left > span + 2500 && other.playWhenReady) { other.pause(); return }   // the listener sought back
+        if (left <= span && other.playWhenReady) cross(other, left)
     }
 
     private fun cross(other: ExoPlayer, span: Long) {
         userVolume = main.volume
         PlaybackPrefs.fading = true
-        other.seekTo(main.currentPosition)
-        other.playbackParameters = main.playbackParameters
-        other.volume = userVolume
-        other.play()
-        ownSkip = true
-        main.volume = 0f
-        main.seekToNextMediaItem()
         fade = scope.launch {
+            /* hand the old song over in small steps */
+            for (step in 1..6) {
+                other.volume = userVolume * step / 6f
+                main.volume = userVolume * (6 - step) / 6f
+                delay(15)
+            }
+            ownSkip = true
+            main.seekToNextMediaItem()
             var gone = 0L
             var last = android.os.SystemClock.elapsedRealtime()
             while (gone < span) {
-                delay(40)
+                delay(20)
                 val now = android.os.SystemClock.elapsedRealtime()
                 /* the new song may still be loading: the old one keeps its place until it sounds */
                 if (main.isPlaying) gone += now - last
                 last = now
                 val t = (gone.toFloat() / span).coerceIn(0f, 1f) * (PI.toFloat() / 2)
-                main.volume = userVolume * sin(t)
-                other.volume = userVolume * cos(t)
+                /* a little headroom in the middle, where two loud songs would clip */
+                val room = 1f - .14f * sin(2f * t)
+                main.volume = userVolume * sin(t) * room
+                other.volume = userVolume * cos(t) * room
                 if (other.playbackState == Player.STATE_ENDED && main.isPlaying) break
             }
             fade = null

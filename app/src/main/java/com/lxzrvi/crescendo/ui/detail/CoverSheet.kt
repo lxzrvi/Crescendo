@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.music.ArtRim
+import androidx.compose.ui.geometry.Rect
 import dev.chrisbanes.haze.HazeState
 import androidx.activity.compose.BackHandler
 import com.lxzrvi.crescendo.ui.Ios
@@ -90,6 +92,8 @@ internal class CoverRequest(
     val picture: Any?,
     val tint: Tint,
     val actions: List<CoverAction>,
+    /** The button it belongs to; the card opens beside it. */
+    val anchor: Rect? = null,
 )
 
 /** What the long-pressed cover asked for. The sheet is drawn above the dock, outside the page. */
@@ -190,15 +194,15 @@ private fun Sheet(request: CoverRequest, haze: HazeState) {
         }
         return
     }
-    PopMenu(haze, null, onGone = { if (!viewing) CoverMenu.dismiss() }) { close ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Picture(request.picture, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)))
+    PopMenu(haze, request.anchor, onGone = { if (!viewing) CoverMenu.dismiss() }) { close ->
+        if (request.anchor == null) Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Picture(request.picture, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).border(.8.dp, ArtRim, RoundedCornerShape(12.dp)))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(request.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(request.subtitle, color = Color.White.copy(.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Separator(DarkMenu)
+        if (request.anchor == null) Separator(DarkMenu)
         request.actions.forEach { action ->
             MenuRow(DarkMenu, action.icon, action.label) {
                 if (action.view) viewing = true else close(action.run)

@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -198,16 +199,17 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
                         clip = true
                     }
             ) {
-                /* the header crops the photo higher than a square card does: travel between the two */
+                /* the header crops and zooms the photo: travel there. One picture, never two over each other */
                 val at = if (artist) BiasAlignment(0f, HERO_BIAS * flight.value) else Alignment.Center
-                /* the list's own picture underneath, the sharp one over it */
-                AsyncImage(entry.card.thumbnail, null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
-                /* an artist's large photo is framed a little differently: it has faded out by the time
-                   the picture lands, so the card underneath is exactly what appears */
-                AsyncImage(
-                    picture, null, Modifier.fillMaxSize().graphicsLayer { alpha = if (artist) (flight.value / .6f).coerceAtMost(1f) else 1f },
-                    alignment = at, contentScale = ContentScale.Crop,
-                )
+                val zoom = Modifier.fillMaxSize().graphicsLayer {
+                    if (artist) {
+                        val s = 1f + (HERO_ZOOM - 1f) * flight.value
+                        scaleX = s; scaleY = s
+                        transformOrigin = TransformOrigin(.5f, .3f)
+                    }
+                }
+                AsyncImage(entry.card.thumbnail, null, zoom, alignment = at, contentScale = ContentScale.Crop)
+                AsyncImage(picture, null, zoom, alignment = at, contentScale = ContentScale.Crop)
                 if (artist) Box(Modifier.fillMaxSize().graphicsLayer { alpha = flight.value }.background(heroShade(tint)))
             }
         }

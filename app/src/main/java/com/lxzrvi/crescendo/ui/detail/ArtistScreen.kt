@@ -2,6 +2,9 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.music.ArtRim
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.graphics.TransformOrigin
 import com.lxzrvi.crescendo.ui.Ios
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.platform.LocalUriHandler
@@ -160,7 +163,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         )
     }
     /* the plus and the three dots open the same compact card as everything else */
-    fun openCard(sharing: Boolean) {
+    fun openCard(sharing: Boolean, at: Rect) {
         val songs = detail?.songs.orEmpty()
         val name = detail?.name ?: card.title
         val saved = Saved.has(card.id)
@@ -169,7 +172,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                 card.id, name, detail?.audience ?: "Artist", photo, tint,
                 buildList {
                     if (sharing) add(CoverAction(Ios.Share, "Share") { share(context, name, "https://music.youtube.com/channel/${card.id}") })
-                    add(CoverAction(if (saved) Ios.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
+                    if (!sharing) add(CoverAction(if (saved) Ios.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
                         toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
                     })
                     add(CoverAction(Ios.ListEnd, "Add to queue") {
@@ -179,13 +182,14 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                         }
                     })
                 },
+                anchor = at,
             )
         )
     }
     DisposableEffect(card.id) { onDispose { CoverMenu.dismiss(card.id) } }
 
     var tab by remember { mutableIntStateOf(0) }
-    var direction by remember { mutableIntStateOf(36) }
+    var direction by remember { mutableIntStateOf(0) }
     var generation by remember { mutableIntStateOf(0) }
     var changedAt by remember { mutableStateOf(System.currentTimeMillis()) }
     var showAll by remember { mutableStateOf(false) }
@@ -210,10 +214,9 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
 
     fun select(index: Int) {
         if (index == tab) return
-        direction = if (index > tab) 36 else -36
+        /* the new list is simply there: nothing slides in again */
+        direction = 0
         tab = index
-        changedAt = System.currentTimeMillis()
-        generation++
         if (stuck) scope.launch { state.scrollToItem(1, -stickAt) }
     }
 
@@ -236,14 +239,17 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                     )
                     Row(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp), Arrangement.SpaceBetween) {
                         GlassButton(BACK, glass = heroGlass) { close() }
-                        GlassButton(MORE, glass = heroGlass) { openCard(sharing = true) }
+                        val more = remember { arrayOf(Rect.Zero) }
+                        Box(Modifier.onGloballyPositioned { more[0] = it.boundsInRoot() }) {
+                            GlassButton(MORE, glass = heroGlass) { openCard(sharing = true, at = more[0]) }
+                        }
                     }
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         detail?.audience?.let {
-                            Text(it, color = Color.White.copy(.75f), fontSize = 12.sp, modifier = Modifier.rise(generation, 0, changedAt))
+                            Text(audienceLabel(it), color = Color.White.copy(.75f), fontSize = 12.sp, modifier = Modifier.rise(generation, 0, changedAt))
                         }
                         Text(
                             detail?.name ?: card.title, color = Color.White, fontSize = 38.sp, lineHeight = 42.sp,
@@ -260,7 +266,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                                     toaster.say(if (now.shuffled) "Shuffle off" else "Shuffle enabled")
                                 },
                                 onPlay = { playOrPause(playable, now) },
-                                onAdd = { openCard(sharing = false) },
+                                onAdd = { openCard(sharing = false, at = it) },
                                 glass = heroGlass,
                             )
                         }
@@ -277,7 +283,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Picture(latest.thumbnail, spot.track().size(118.dp).clip(RoundedCornerShape(14.dp)))
+                        Picture(latest.thumbnail, spot.track().size(118.dp).clip(RoundedCornerShape(14.dp)).border(.8.dp, ArtRim, RoundedCornerShape(14.dp)))
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text("RECENT", color = androidx.compose.ui.graphics.lerp(tint.dominant, Color.White, .4f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                             Text(latest.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -363,7 +369,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Picture(playlist.thumbnail, spot.track().size(62.dp).clip(RoundedCornerShape(10.dp)))
+                            Picture(playlist.thumbnail, spot.track().size(62.dp).clip(RoundedCornerShape(10.dp)).border(.8.dp, ArtRim, RoundedCornerShape(10.dp)))
                             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                 Text(playlist.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(playlist.subtitle, color = Color.White.copy(.55f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -389,7 +395,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                     Column(Modifier.fillMaxWidth().padding(top = 22.dp).padding(horizontal = 20.dp, vertical = 18.dp)) {
                         Text("About the Artist", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         detail?.audience?.let {
-                            Text(it, color = tint.dominant, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 10.dp))
+                            Text(audienceLabel(it), color = tint.dominant, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 10.dp))
                         }
                         Text(bio, color = Color.White.copy(.7f), fontSize = 13.sp, lineHeight = 20.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
                         Text(
@@ -411,6 +417,10 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
     }
 }
 
+/** The service sends the bare number of subscribers; say what it counts. */
+private fun audienceLabel(text: String) =
+    if (text.contains("subscriber", true) || text.contains("listener", true) || text.contains("follower", true)) text else "$text subscribers"
+
 @Composable
 private fun Empty(text: String) {
     Text(text, color = Color.White.copy(.6f), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(24.dp))
@@ -419,24 +429,43 @@ private fun Empty(text: String) {
 @Composable
 private fun Square(url: String?, modifier: Modifier) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        Picture(url, modifier.size(maxWidth).clip(RoundedCornerShape(14.dp)))
+        Picture(url, modifier.size(maxWidth).clip(RoundedCornerShape(14.dp)).border(.8.dp, ArtRim, RoundedCornerShape(14.dp)))
     }
 }
 
 internal const val HERO_BIAS = -.56f
 
 internal fun heroShade(tint: Tint) = Brush.verticalGradient(
-    0f to Color.Black.copy(.18f), .18f to Color.Transparent, .5f to Color.Transparent,
-    .68f to tint.deep.copy(.45f), .86f to tint.deep.copy(.82f), 1f to tint.deep,
+    0f to Color.Black.copy(.18f), .18f to Color.Transparent, .55f to Color.Transparent,
+    .8f to tint.deep.copy(.38f), 1f to tint.deep.copy(.55f),
 )
 
-/** The photo, sharp as far as the recent card, then fading into the page colour. */
+internal const val HERO_ZOOM = 1.12f
+
+/** The photo, a little close, down to the tabs; its foot dissolves into whatever the page is there, so no edge can show. */
 @Composable
 private fun Backdrop(photo: Any?, tint: Tint, modifier: Modifier) {
     val at = BiasAlignment(0f, HERO_BIAS)
-    Box(modifier) {
-        Image(painterResource(R.drawable.cover_default_dark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (photo != null) AsyncImage(large(photo), null, Modifier.fillMaxSize(), alignment = at, contentScale = ContentScale.Crop)
+    Box(
+        modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; clip = true }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    Brush.verticalGradient(.66f to Color.Black, .86f to Color.Black.copy(.5f), 1f to Color.Transparent),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+    ) {
+        val zoom = Modifier.fillMaxSize().graphicsLayer {
+            scaleX = HERO_ZOOM; scaleY = HERO_ZOOM
+            transformOrigin = TransformOrigin(.5f, .3f)
+        }
+        if (photo == null) Image(painterResource(R.drawable.cover_default_dark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else {
+            /* the list's small picture is already there; the large one lays itself over it */
+            AsyncImage(photo, null, zoom, alignment = at, contentScale = ContentScale.Crop)
+            AsyncImage(large(photo), null, zoom, alignment = at, contentScale = ContentScale.Crop)
+        }
         Box(Modifier.fillMaxSize().background(heroShade(tint)))
     }
 }

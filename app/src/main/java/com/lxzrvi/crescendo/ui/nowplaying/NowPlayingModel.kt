@@ -52,7 +52,7 @@ class NowPlayingModel {
         get() = lyrics?.lines?.takeIf { it.isNotEmpty() }
             ?: listOf(LyricLine(if (lyricsLoading) "Loading lyrics…" else "No lyrics for this song"))
 
-    val synced: Boolean get() = lyrics?.synced == true
+    val synced: Boolean get() = lyrics?.synced == true && LyricsHub.timed
 
     /** Position in the lyrics: playback time plus the listener's own correction. */
     fun lyricTime(): Long = (time * 1000).toLong() + LyricsHub.offset(current?.id.orEmpty())

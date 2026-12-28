@@ -78,14 +78,6 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
     if (list.isEmpty()) return
     var chosen by rememberSaveable { mutableIntStateOf(0) }
     val index = chosen.coerceIn(0, list.lastIndex)
-    var dragging by remember { mutableStateOf(false) }
-    val fill = remember { Animatable(0f) }
-    LaunchedEffect(index, dragging, list.size) {
-        fill.snapTo(0f)
-        if (dragging) return@LaunchedEffect
-        fill.animateTo(1f, tween(6500, easing = LinearEasing))
-        chosen = (index + 1) % list.size
-    }
     val scroll by animateFloatAsState(index.toFloat(), tween(340, easing = Glide), label = "strip")
 
     Column(Modifier.fillMaxWidth()) {
@@ -96,10 +88,8 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                 var total = 0f
                 val tracker = VelocityTracker()
                 detectHorizontalDragGestures(
-                    onDragStart = { total = 0f; tracker.resetTracking(); dragging = true },
-                    onDragCancel = { dragging = false },
+                    onDragStart = { total = 0f; tracker.resetTracking() },
                     onDragEnd = {
-                        dragging = false
                         val speed = tracker.calculateVelocity().x
                         val far = abs(total)
                         val fast = abs(speed)
@@ -133,7 +123,7 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
             list.forEachIndexed { i, item ->
                 key(item.id) {
                     val shape = RoundedCornerShape(24.dp)
-                    val hold = rememberHold(colors.fg.luminance() > .5f)
+                    val hold = rememberHold(colors.fg.luminance() > .5f, 24.dp)
                     Box(
                         Modifier
                             .layout { measurable, limits ->
@@ -146,7 +136,7 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                             }
                             .clip(shape)
                             .background(Color(0xFF18181D))
-                            .combinedClickable(onLongClick = { hold.open(item) }) { if (i == index) play(item) else chosen = i }
+                            .combinedClickable(onLongClick = if (i == index) ({ hold.open(item) }) else null) { if (i == index) play(item) else chosen = i }
                             .then(hold.modifier)
                             .drawWithContent {
                                 drawContent()
@@ -193,10 +183,7 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                 val on = i == index
                 Box(
                     Modifier.height(6.dp).width(wide.dp).clip(CircleShape)
-                        .background(colors.fg.copy(if (on) .26f else .16f))
-                        .drawBehind {
-                            if (on) drawRoundRect(colors.fg, size = Size(size.width * fill.value, size.height), cornerRadius = CornerRadius(size.height / 2))
-                        },
+                        .background(colors.fg.copy(if (on) .9f else .16f)),
                 )
             }
         }

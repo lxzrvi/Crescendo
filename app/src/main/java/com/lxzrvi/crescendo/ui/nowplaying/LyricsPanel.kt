@@ -354,6 +354,8 @@ private fun LyricsSettings(trackId: String) {
         Choices(listOf(true, false), LyricsHub.both, { if (it) "Original + translation" else "Translation only" }) { LyricsHub.chooseBoth(it) }
         Stepper("Lyrics size", LyricsHub.size) { LyricsHub.chooseSize(it) }
         Stepper("Current line size", LyricsHub.mainSize) { LyricsHub.chooseMainSize(it) }
+        Title("Timing")
+        Choices(listOf(true, false), LyricsHub.timed, { if (it) "Synced" else "Plain" }) { LyricsHub.chooseTimed(it) }
         Title("Transition")
         Choices(LyricsEffect.entries, LyricsHub.effect, { it.label }) { LyricsHub.chooseEffect(it) }
     }

@@ -1,5 +1,9 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.music.ArtRim
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.lxzrvi.crescendo.data.UiPrefs
 import com.lxzrvi.crescendo.ui.music.ExplicitMark
 import dev.chrisbanes.haze.hazeEffect
@@ -257,7 +261,7 @@ internal fun Modifier.rise(generation: Int, index: Int, since: Long, dx: Int = 0
 
 /** Shuffle circle, PLAY / PAUSE pill and the add circle. */
 @Composable
-internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: Boolean, onShuffle: () -> Unit, onPlay: () -> Unit, onAdd: () -> Unit, glass: PrismalGlassLayer? = null) {
+internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: Boolean, onShuffle: () -> Unit, onPlay: () -> Unit, onAdd: (Rect) -> Unit, glass: PrismalGlassLayer? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
         GlassButton(SHUFFLE, 54.dp, if (shuffled) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass, onClick = onShuffle)
         Row(
@@ -270,7 +274,10 @@ internal fun ActionRow(tint: Tint, playing: Boolean, shuffled: Boolean, added: B
                 letterSpacing = 1.1.sp, modifier = Modifier.padding(start = 10.dp),
             )
         }
-        GlassButton(if (added) CHECK else PLUS, 54.dp, if (added) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass, onClick = onAdd)
+        val plus = remember { arrayOf(Rect.Zero) }
+        Box(Modifier.onGloballyPositioned { plus[0] = it.boundsInRoot() }) {
+            GlassButton(if (added) CHECK else PLUS, 54.dp, if (added) tint.dominant.copy(.5f) else Color.White.copy(.14f), glass) { onAdd(plus[0]) }
+        }
     }
 }
 
@@ -293,16 +300,23 @@ internal fun playOrPause(tracks: List<Track>, now: Now) {
 }
 
 @Composable
-internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifier, say: (String) -> Unit, onClick: () -> Unit) {
+internal fun SongRow(
+    track: Track, tint: Tint, active: Boolean, modifier: Modifier, say: (String) -> Unit,
+    /** Replaces the card a long press usually opens. */
+    onHold: (() -> Unit)? = null,
+    /** Non-null while several songs are being picked. */
+    picked: Boolean? = null,
+    onClick: () -> Unit,
+) {
     val spot = remember { CoverSpot() }
     val hold = rememberHold(true)
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp).bounce(RoundedCornerShape(14.dp), .97f, { hold.open(track) }, onClick)
+        modifier.fillMaxWidth().padding(horizontal = 12.dp).bounce(RoundedCornerShape(14.dp), .97f, { if (onHold != null) onHold() else hold.open(track) }, onClick)
             .then(hold.modifier)
-            .background(Color.White.copy(if (active) .08f else 0f)).padding(horizontal = 8.dp, vertical = 5.dp),
+            .background(Color.White.copy(if (picked == true) .18f else if (active) .08f else 0f)).padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SmallCover(track, spot.track().size(44.dp).clip(RoundedCornerShape(8.dp)))
+        SmallCover(track, spot.track().size(44.dp).clip(RoundedCornerShape(8.dp)).border(.8.dp, ArtRim, RoundedCornerShape(8.dp)))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -317,7 +331,12 @@ internal fun SongRow(track: Track, tint: Tint, active: Boolean, modifier: Modifi
                 fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Box(Modifier.size(34.dp).bounce(CircleShape, .82f) { hold.open(track) }, Alignment.Center) {
+        if (picked != null) Box(
+            Modifier.padding(horizontal = 6.dp).size(22.dp).clip(CircleShape)
+                .background(if (picked) Color.White else Color.Transparent).border(1.5.dp, Color.White.copy(.6f), CircleShape),
+            Alignment.Center,
+        ) { if (picked) Ico(CHECK, Color.Black, Modifier.size(14.dp)) }
+        else Box(Modifier.size(34.dp).bounce(CircleShape, .82f) { hold.open(track) }, Alignment.Center) {
             Ico(MORE, Color.White.copy(.7f), Modifier.size(17.dp))
         }
     }

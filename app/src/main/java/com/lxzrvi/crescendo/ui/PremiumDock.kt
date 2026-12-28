@@ -5,8 +5,22 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.data.DeviceSongs
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import dev.chrisbanes.haze.HazeProgressive
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import com.lxzrvi.crescendo.ui.settings.AccentPickerHost
+import androidx.compose.runtime.rememberUpdatedState
 import com.lxzrvi.crescendo.ui.settings.PlaybackRows
-import com.lxzrvi.crescendo.ui.settings.EqPanelHost
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableFloatStateOf
 import com.lxzrvi.crescendo.ui.music.ArtistCircles
@@ -339,6 +353,8 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 SearchPage(query, vm, searchList) { picked -> query = picked; vm.onQuery(picked) }
             }
 
+            SettingsPageHost(mode, onMode, visible = tab == 2 && !searching)
+
             /* artist / album / playlist pages sit over the tabs, under the dock */
             DetailHost(vm)
         }
@@ -360,9 +376,15 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                 .padding(start = 12.dp, end = 12.dp, bottom = 18.dp)
         )
 
+        val moved by remember {
+            derivedStateOf { searching && searchList.canScrollBackward || !searching && lists[tab].canScrollBackward }
+        }
+        val paged = vm.pages.collectAsStateWithLifecycle().value.isNotEmpty()
+        StatusShade(haze, moved || paged, if (paged) Color.Black else p.bg)
+
         CoverSheet(haze)
         FontCardHost(haze)
-        EqPanelHost()
+        AccentPickerHost()
         SongZoomHost(vm, haze)
         PlaylistEditorHost(vm)
 
@@ -377,6 +399,23 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 }
 
 // ---------------------------------------------------------------- pages
+
+@Composable
+private fun StatusShade(haze: HazeState, on: Boolean, tone: Color) {
+    val shown by animateFloatAsState(if (on) 1f else 0f, tween(220), label = "shade")
+    if (shown <= 0f) return
+    val tall = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 22.dp
+    Box(
+        Modifier.fillMaxWidth().height(tall).graphicsLayer { alpha = shown }
+            .then(
+                if (!UiPrefs.liquid) Modifier
+                else Modifier.hazeEffect(haze, HazeStyle(backgroundColor = tone, tints = emptyList(), blurRadius = 18.dp, noiseFactor = 0f, fallbackTint = HazeTint(Color.Transparent))) {
+                    progressive = HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)
+                }
+            )
+            .background(Brush.verticalGradient(0f to tone.copy(.62f), .55f to tone.copy(.3f), 1f to Color.Transparent))
+    )
+}
 
 private val pagePadding = PaddingValues(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 204.dp)
 
@@ -434,12 +473,47 @@ private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (Them
         item(key = "title") {
             val connected by vm.connected.collectAsStateWithLifecycle()
             val context = LocalContext.current
-            AppHeader(vm) { if (connected) onProfile() else context.openYouTubeConnect() }
+            val account by vm.account.collectAsStateWithLifecycle()
+            Box(if (page == 0) Modifier.homeGlow(account?.photoUrl) else Modifier) {
+                AppHeader(vm) { if (connected) onProfile() else context.openYouTubeConnect() }
+            }
         }
         when (page) {
             0 -> homeItems(vm, home, library, entering)
             1 -> libraryItems(vm, library, entering)
             else -> settingsItems(vm, mode, onMode, entering)
+        }
+    }
+}
+
+/** Soft clouds of the profile's and the accent's colour at the top of Home, with a few sparks, fading down. */
+@Composable
+private fun Modifier.homeGlow(photo: String?): Modifier {
+    val p = LocalPalette.current
+    val sampled = rememberTint(photo)
+    val own = Accent.argb?.let { Color(it) }
+    val first = if (photo != null) sampled.dominant else own ?: Color(0xFF7C6CFF)
+    val second = own ?: androidx.compose.ui.graphics.lerp(first, Color(0xFF4FA3FF), .5f)
+    val spark = if (p.dark) Color.White else first
+    return drawBehind {
+        val left = -20.dp.toPx()
+        val top = -64.dp.toPx()
+        val wide = size.width + 40.dp.toPx()
+        val tall = 330.dp.toPx()
+        fun cloud(color: Color, x: Float, y: Float, radius: Float) {
+            val at = Offset(left + wide * x, top + tall * y)
+            drawCircle(Brush.radialGradient(listOf(color, color.copy(0f)), at, radius), radius, at)
+        }
+        drawRect(Brush.verticalGradient(listOf(first.copy(.34f), first.copy(.12f), Color.Transparent), top, top + tall), Offset(left, top), Size(wide, tall))
+        cloud(first.copy(.45f), .08f, .08f, wide * .55f)
+        cloud(second.copy(.36f), .9f, .02f, wide * .6f)
+        cloud(second.copy(.16f), .55f, .42f, wide * .42f)
+        /* the same sparks every time */
+        for (i in 0 until 46) {
+            val x = (i * 73 % 101) / 101f
+            val y = (i * 47 % 89) / 89f
+            val fade = (1f - y) * (1f - y)
+            drawCircle(spark.copy(.5f * fade), (.6f + i % 3 * .45f).dp.toPx(), Offset(left + wide * x, top + tall * .8f * y))
         }
     }
 }
@@ -568,6 +642,19 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(
                     PlaylistEditor.id = LocalStore.create().id
                 }
             }
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val here = DeviceSongs.tracks
+            fun show() = scope.launch {
+                DeviceSongs.load(context)
+                open("local:device", "Offline", DeviceSongs.tracks.size)
+            }
+            val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) show() }
+            LaunchedEffect(Unit) { DeviceSongs.load(context) }
+            LibraryCard(
+                libraryLook("local:device")!!, "Offline", if (here.isEmpty()) "Songs on this phone" else "${here.size} songs on this phone",
+                Modifier.fillMaxWidth(), ratio = 3f,
+            ) { if (DeviceSongs.allowed(context)) show() else ask.launch(DeviceSongs.permission) }
         }
     }
     item(key = "lib-state") {
@@ -636,35 +723,82 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
             else Icon(Ios.ChevronRight, null, tint = colors.fg, modifier = Modifier.size(18.dp))
         }
     }
-    item(key = "look") {
+    item(key = "groups") {
         val colors = LocalPalette.current.music()
-        SettingsSection("Personalisation", colors) {
-            Text("Theme", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 14.dp, top = 12.dp))
-            Box(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp)) { ThemeSegment(mode, onMode) }
-            Row(
-                Modifier.fillMaxWidth().clickable { FontCard.open = true }.padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Font", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                Text(FontSettings.current.label, color = colors.muted, fontSize = 13.sp)
-                Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+        Column(Modifier.stagger(1, entering).padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.surface).padding(vertical = 4.dp)) {
+            SettingsPage.entries.forEach { page ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { SettingsNav.open = page }.padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(page.tone), Alignment.Center) {
+                        Icon(page.icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(page.title, color = colors.fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(page.detail, color = colors.muted, fontSize = 11.5.sp, maxLines = 1)
+                    }
+                    Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(16.dp))
+                }
             }
-            Text("Accent colour", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 14.dp, bottom = 10.dp))
-            AccentSettings(colors)
-            SizeRows(colors)
         }
     }
-    item(key = "motion") {
-        val colors = LocalPalette.current.music()
-        SettingsSection("Motion and glass", colors) { MotionRows(colors) }
-    }
-    item(key = "playback") {
-        val colors = LocalPalette.current.music()
-        SettingsSection("Playback", colors) { PlaybackRows(colors); ArtworkSettingsCard(colors) }
-    }
-    item(key = "more") {
-        SettingsSection("More", LocalPalette.current.music()) {
-            settingsEntries.forEachIndexed { i, entry -> Row1(entry, i) }
+}
+
+private enum class SettingsPage(val title: String, val detail: String, val icon: ImageVector, val tone: Color) {
+    Look("Personalisation", "Theme, font, accent and sizes", Ios.Picture, Color(0xFF7C6CFF)),
+    Motion("Motion and glass", "Liquid effect", Ios.Disc, Color(0xFF2E9E6B)),
+    Playback("Playback and sound", "Equaliser, quality, crossfade", Ios.Speaker, Color(0xFFE0527A)),
+    Artwork("Artwork", "Cover quality", Ios.PicturePlus, Color(0xFFD9822B)),
+    More("More", "About and everything else", Ios.Info, Color(0xFF5B6070)),
+}
+
+private object SettingsNav {
+    var open by mutableStateOf<SettingsPage?>(null)
+}
+
+@Composable
+private fun SettingsPageHost(mode: ThemeMode, onMode: (ThemeMode) -> Unit, visible: Boolean) {
+    val target = SettingsNav.open.takeIf { visible }
+    var last by remember { mutableStateOf(SettingsPage.Look) }
+    if (target != null) last = target
+    BackHandler(target != null) { SettingsNav.open = null }
+    AnimatedVisibility(
+        visible = target != null,
+        enter = slideInHorizontally(tween(300)) { it / 3 } + fadeIn(tween(200)),
+        exit = slideOutHorizontally(tween(260)) { it / 3 } + fadeOut(tween(180)),
+    ) {
+        val p = LocalPalette.current
+        val colors = p.music()
+        Column(
+            Modifier.fillMaxSize().background(p.bg).pointerInput(Unit) {}.verticalScroll(rememberScrollState()).padding(pagePadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RoundButton(Ios.ChevronLeft, "Back") { SettingsNav.open = null }
+                Text(last.title, color = p.fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 10.dp))
+            }
+            when (last) {
+                SettingsPage.Look -> {
+                    SettingsSection("Theme", colors) { Box(Modifier.padding(14.dp)) { ThemeSegment(mode, onMode) } }
+                    SettingsSection("Text", colors) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { FontCard.open = true }.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Font", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Text(FontSettings.current.label, color = colors.muted, fontSize = 13.sp)
+                            Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+                        }
+                        SizeRows(colors)
+                    }
+                    SettingsSection("Accent colour", colors) { Box(Modifier.padding(top = 14.dp)) { AccentSettings(colors) } }
+                }
+                SettingsPage.Motion -> SettingsSection("Glass", colors) { MotionRows(colors) }
+                SettingsPage.Playback -> SettingsSection("Playback", colors) { PlaybackRows(colors) }
+                SettingsPage.Artwork -> SettingsSection("Covers", colors) { ArtworkSettingsCard(colors) }
+                SettingsPage.More -> SettingsSection("More", colors) { settingsEntries.forEachIndexed { i, entry -> Row1(entry, i) } }
+            }
         }
     }
 }
@@ -722,6 +856,9 @@ private val Browse = listOf(
     "Devotional" to Color(0xFFB58A23), "English pop" to Color(0xFF2E9E6B), "K-pop" to Color(0xFF6E58C7),
 )
 
+private val SearchKinds = listOf("All", "Songs", "Artists", "Albums", "Playlists", "Videos")
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, onPick: (String) -> Unit) {
     val p = LocalPalette.current
@@ -729,6 +866,7 @@ private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, o
     val state by vm.search.collectAsStateWithLifecycle()
     val home by vm.home.collectAsStateWithLifecycle()
     val q = query.trim()
+    var kind by rememberSaveable { mutableIntStateOf(0) }
     LazyColumn(
         state = list,
         modifier = Modifier.fillMaxSize().background(p.bg),
@@ -747,6 +885,14 @@ private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, o
                 Text("Search", color = p.fg, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
                 Text(count, color = p.muted, fontSize = 13.sp)
             }
+        }
+        /* stays under the status bar while the results move beneath it */
+        if (q.isNotEmpty()) stickyHeader(key = "kinds") {
+            SegmentBar(
+                SearchKinds, kind, null,
+                track = p.surface, pill = p.fg.copy(.14f), pillHeld = p.fg.copy(.24f), text = p.fg,
+                select = { kind = it },
+            )
         }
         if (q.isNotEmpty()) item(key = "suggest") { SearchSuggestions(q, colors, onPick) }
         if (q.isEmpty() && RecentSearches.items.isNotEmpty()) item(key = "recent") { RecentBox(onPick) }
@@ -777,7 +923,7 @@ private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, o
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp), Alignment.Center) { SpinningLoader(p.fg) }
             }
         }
-        if (q.isNotEmpty()) state.groups.forEach { group ->
+        if (q.isNotEmpty()) state.groups.filter { kind == 0 || it.title == SearchKinds[kind] }.forEach { group ->
             item(key = "h-" + group.title) {
                 Column {
                     Spacer(Modifier.height(6.dp))
@@ -933,9 +1079,10 @@ private fun Dock(
         if (playingSomething || arrive > .01f) Box(
             Modifier.place(miniX, miniY, miniW)
                 .onGloballyPositioned { NowPlayingSheet.pill = it.boundsInRoot() }
+                /* once the player is growing out of the pill, that shape is the only one: the pill is not drawn at all */
+                .drawWithContent { if (NowPlayingSheet.progress.value <= .001f) drawContent() }
                 .graphicsLayer {
-                    /* once the player is growing out of the pill, that shape is the only one */
-                    alpha = if (NowPlayingSheet.progress.value > .001f) 0f else arrive.coerceIn(0f, 1f)
+                    alpha = arrive.coerceIn(0f, 1f)
                     translationY = (1f - arrive) * 24.dp.toPx()
                 }
         ) {
@@ -1136,9 +1283,21 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     /* sideways swipe: the song slides out and the next or previous one slides in */
     val side = remember { Animatable(0f) }
     var wideness by remember { mutableFloatStateOf(1f) }
+    /* nothing that way: the contents only give a little and stretch */
+    fun blocked(x: Float) = if (x < 0f) !state.hasNext else x > 0f && !state.hasPrevious
+    val canNext by rememberUpdatedState(state.hasNext)
+    val canPrevious by rememberUpdatedState(state.hasPrevious)
     val slide = Modifier.graphicsLayer {
-        translationX = side.value
-        alpha = 1f - (abs(side.value) / wideness).coerceIn(0f, 1f)
+        val x = side.value
+        val part = (abs(x) / wideness).coerceIn(0f, 1f)
+        if (blocked(x)) {
+            translationX = x * .07f
+            scaleX = 1f + part * .09f
+            transformOrigin = TransformOrigin(if (x < 0f) 1f else 0f, .5f)
+        } else {
+            translationX = x
+            alpha = 1f - part
+        }
     }
 
     Row(
@@ -1150,7 +1309,8 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
                 val tracker = VelocityTracker()
                 fun end() {
                     val v = tracker.calculateVelocity().x
-                    val go = abs(total) > size.width * .2f || (abs(v) > 800f && abs(total) > 24.dp.toPx())
+                    val there = if (total < 0f) canNext else canPrevious
+                    val go = there && (abs(total) > size.width * .2f || (abs(v) > 800f && abs(total) > 24.dp.toPx()))
                     npScope.launch {
                         if (go) {
                             val way = if (total < 0f) -1f else 1f

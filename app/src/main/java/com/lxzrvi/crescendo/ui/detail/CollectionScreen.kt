@@ -2,6 +2,9 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import com.lxzrvi.crescendo.ui.music.ArtRim
+import androidx.compose.ui.layout.boundsInRoot
 import com.lxzrvi.crescendo.ui.music.LibraryCard
 import com.lxzrvi.crescendo.ui.music.libraryLook
 import androidx.compose.ui.graphics.lerp
@@ -180,6 +183,10 @@ internal fun CollectionScreen(
         if (uri != null) toaster.say(if (CustomCovers.set(context, card.id, uri)) "Cover updated" else "Couldn't use that picture")
     }
     BackHandler(searching) { searching = false; query = "" }
+    val own = card.id.startsWith("local:pl:")
+    var chosen by remember { mutableStateOf<Set<String>>(emptySet()) }
+    BackHandler(chosen.isNotEmpty()) { chosen = emptySet() }
+    fun toggle(id: String) { chosen = if (id in chosen) chosen - id else chosen + id }
     val haptic = LocalHapticFeedback.current
     val local = card.id.startsWith("local:")
     fun openMenu() {
@@ -201,6 +208,34 @@ internal fun CollectionScreen(
                     change = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     say = toaster::say,
                 ),
+            )
+        )
+    }
+    /* plus: library and queue. Three dots: share and queue. Both open beside their button */
+    fun openCard(share: Boolean, at: Rect) {
+        val name = detail?.title ?: card.title
+        val url = if (isList) "https://music.youtube.com/playlist?list=${card.id.removePrefix("VL")}"
+        else "https://music.youtube.com/browse/${card.id}"
+        CoverMenu.show(
+            CoverRequest(
+                card.id, name, card.subtitle, cover, tint,
+                buildList {
+                    if (share && !local) add(CoverAction(Ios.Share, "Share") { share(context, name, url) })
+                    if (share && card.id.startsWith("local:pl:")) add(CoverAction(Ios.Picture, "Edit playlist") { PlaylistEditor.id = card.id })
+                    if (!share && !local) {
+                        val saved = Saved.has(card.id)
+                        add(CoverAction(if (saved) Ios.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
+                            toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
+                        })
+                    }
+                    add(CoverAction(Ios.ListEnd, "Add to queue") {
+                        if (sorted.isEmpty()) toaster.say("Songs are still loading") else {
+                            CRIPlayerManager.enqueue(sorted)
+                            toaster.say("Added ${sorted.size} songs")
+                        }
+                    })
+                },
+                anchor = at,
             )
         )
     }
@@ -234,6 +269,7 @@ internal fun CollectionScreen(
                             .onGloballyPositioned { report(it.fullBounds(), large(cover)) }
                             .graphicsLayer { alpha = if (hideCover()) 0f else 1f }
                             .clip(RoundedCornerShape(14.dp))
+                            .border(.8.dp, ArtRim, RoundedCornerShape(14.dp))
                             .combinedClickable(null, null, onLongClick = ::openMenu) {},
                     )
                     Text(
@@ -258,9 +294,7 @@ internal fun CollectionScreen(
                                 toaster.say(if (now.shuffled) "Shuffle off" else "Shuffle enabled")
                             },
                             onPlay = { playOrPause(sorted, now) },
-                            onAdd = {
-                                toaster.say(if (local) "Already in your library" else if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
-                            },
+                            onAdd = { openCard(share = false, at = it) },
                             glass = behind,
                         )
                     }
@@ -287,7 +321,9 @@ internal fun CollectionScreen(
                         track, tint, track.id == now.id,
                         Modifier.animateItem(placementSpec = spring(.82f, 260f)).rise(0, i + 3, loadedAt),
                         toaster::say,
-                    ) { vm.playSong(track, sorted) }
+                        onHold = if (own) ({ toggle(track.id) }) else null,
+                        picked = if (chosen.isEmpty()) null else track.id in chosen,
+                    ) { if (chosen.isEmpty()) vm.playSong(track, sorted) else toggle(track.id) }
                 }
             }
         }
@@ -329,28 +365,48 @@ internal fun CollectionScreen(
                     }.background(Color.White.copy(if (order > 0) .16f else 0f)),
                     Alignment.Center,
                 ) { if (extra > 8.dp) Ico(SORT, Color.White, Modifier.size(19.dp)) }
-                var menu by remember { mutableStateOf(false) }
-                Box(Modifier.width(extra).height(46.dp).press { menu = true }, Alignment.Center) {
-                    if (extra > 8.dp) Ico(MORE, Color.White, Modifier.size(20.dp))
-                    DropdownMenu(menu, { menu = false }) {
-                        if (!local) DropdownMenuItem(text = { Text("Share") }, onClick = {
-                            menu = false
-                            val url = if (isList) "https://music.youtube.com/playlist?list=${card.id.removePrefix("VL")}"
-                            else "https://music.youtube.com/browse/${card.id}"
-                            share(context, detail?.title ?: card.title, url)
-                        })
-                        if (card.id.startsWith("local:pl:")) DropdownMenuItem(text = { Text("Edit playlist") }, onClick = {
-                            menu = false
-                            PlaylistEditor.id = card.id
-                        })
-                        DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
-                            menu = false
-                            CRIPlayerManager.enqueue(sorted)
-                            toaster.say("Added ${sorted.size} songs")
-                        })
-                    }
-                }
+                val more = remember { arrayOf(Rect.Zero) }
+                Box(
+                    Modifier.width(extra).height(46.dp).onGloballyPositioned { more[0] = it.boundsInRoot() }
+                        .press { openCard(share = true, at = more[0]) },
+                    Alignment.Center,
+                ) { if (extra > 8.dp) Ico(MORE, Color.White, Modifier.size(20.dp)) }
             }
+        }
+        if (chosen.isNotEmpty()) Row(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 160.dp)
+                .fillMaxWidth().clip(CircleShape).background(Color(0xFF1C1C1E)).padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            @Composable
+            fun act(label: String, color: Color, run: () -> Unit) = Text(
+                label, color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = run).padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+            Text("${chosen.size} selected", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            fun picked() = all.filter { it.id in chosen }
+            act("Move", Color.White) {
+                val songs = picked()
+                val others = LocalStore.playlists.filter { it.id != card.id }
+                if (others.isEmpty()) toaster.say("Make another playlist first") else CoverMenu.show(
+                    CoverRequest(
+                        card.id, "Move ${songs.size} songs to", "", cover, tint,
+                        others.map { other ->
+                            CoverAction(Ios.ListPlus, other.name) {
+                                songs.forEach { LocalStore.add(other.id, it); LocalStore.drop(card.id, it.id) }
+                                chosen = emptySet()
+                                toaster.say("Moved to ${other.name}")
+                            }
+                        },
+                    )
+                )
+            }
+            act("Remove", Color(0xFFFF5C6E)) {
+                picked().forEach { LocalStore.drop(card.id, it.id) }
+                chosen = emptySet()
+                toaster.say("Removed")
+            }
+            act("Done", Color.White.copy(.7f)) { chosen = emptySet() }
         }
         ToastView(toaster, Modifier.align(Alignment.TopCenter))
     }

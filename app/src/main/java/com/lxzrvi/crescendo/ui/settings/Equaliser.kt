@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.settings
 
+import com.lxzrvi.crescendo.ui.detail.PopMenu
+import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
 import android.media.AudioManager
 import android.media.audiofx.Equalizer
 import androidx.compose.foundation.background
@@ -42,7 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.lxzrvi.crescendo.data.PlaybackPrefs
 import kotlin.math.roundToInt
 
@@ -68,13 +69,12 @@ private fun bands(audio: AudioManager): Pair<List<Float>, Float>? = runCatching 
 @Composable
 fun EqPanelHost() {
     if (!EqPanel.open) return
+    /* over the open player there is no page to blur, so the card is solid there */
+    val haze = if (NowPlayingSheet.progress.value > .5f) null else NowPlayingSheet.haze
     val context = LocalContext.current
     val found = remember { bands(context.getSystemService(AudioManager::class.java)) }
-    Dialog(onDismissRequest = { EqPanel.open = false }) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Ink)
-                .verticalScroll(rememberScrollState()).padding(18.dp)
-        ) {
+    PopMenu(haze, null, onGone = { EqPanel.open = false }, wanted = 360.dp) { _ ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Equaliser", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Switch(

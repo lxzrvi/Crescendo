@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.music
 
+import com.lxzrvi.crescendo.data.DeviceSongs
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lxzrvi.crescendo.data.ArtistDetail
@@ -213,6 +214,7 @@ class MusicViewModel(
             LocalStore.LIKED -> (LocalStore.liked + library.value.liked).distinctBy { it.id }
             LocalStore.HISTORY -> (LocalStore.history + library.value.history).distinctBy { it.id }
             LocalStore.DOWNLOADS -> Downloads.tracks
+            "local:device" -> DeviceSongs.tracks
             else -> LocalStore.playlist(card.id)?.tracks.orEmpty()
         }
         val name = LocalStore.playlist(card.id)?.name ?: card.title

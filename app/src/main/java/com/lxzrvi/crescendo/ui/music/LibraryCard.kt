@@ -33,6 +33,7 @@ fun libraryLook(id: String): LibraryLook? = when (id) {
     LocalStore.LIKED -> LibraryLook(Ios.Heart, Color(0xFFE0527A))
     LocalStore.HISTORY -> LibraryLook(Ios.History, Color(0xFF7A6BE0))
     LocalStore.DOWNLOADS -> LibraryLook(Ios.Download, Color(0xFF2E9E6B))
+    "local:device" -> LibraryLook(Ios.Note, Color(0xFF2F7FC4))
     else -> null
 }
 
@@ -40,9 +41,9 @@ val NewPlaylistLook by lazy { LibraryLook(Ios.Plus, Color(0xFFD9822B)) }
 
 /** A square card in its own colour; the same one heads the list's page. */
 @Composable
-fun LibraryCard(look: LibraryLook, name: String, detail: String, modifier: Modifier, onClick: (() -> Unit)? = null) {
+fun LibraryCard(look: LibraryLook, name: String, detail: String, modifier: Modifier, ratio: Float = 1.45f, onClick: (() -> Unit)? = null) {
     Box(
-        modifier.aspectRatio(1.45f).clip(RoundedCornerShape(24.dp))
+        modifier.aspectRatio(ratio).clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(listOf(lerp(look.accent, Color.White, .22f), look.accent, lerp(look.accent, Color.Black, .5f))))
             .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
     ) {

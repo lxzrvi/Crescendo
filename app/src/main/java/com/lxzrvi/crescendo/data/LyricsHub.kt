@@ -45,6 +45,11 @@ object LyricsHub {
         private set
     var effect by mutableStateOf(LyricsEffect.SCALE)
         private set
+    /** False shows timed lyrics as a plain page too. */
+    var timed by mutableStateOf(true)
+        private set
+    fun chooseTimed(on: Boolean) { timed = on; prefs?.edit()?.putBoolean("timed", on)?.apply() }
+
     /** Target language code; blank = no translation. */
     var language by mutableStateOf("")
         private set
@@ -72,6 +77,7 @@ object LyricsHub {
         val p = context.applicationContext.getSharedPreferences("lyrics", Context.MODE_PRIVATE)
         prefs = p
         folder = File(context.applicationContext.filesDir, "lyrics")
+        timed = p.getBoolean("timed", true)
         provider = LyricsProvider.entries.firstOrNull { it.name == p.getString("provider", null) } ?: LyricsProvider.AUTO
         effect = LyricsEffect.entries.firstOrNull { it.name == p.getString("effect", null) } ?: LyricsEffect.SCALE
         language = p.getString("language", "").orEmpty()

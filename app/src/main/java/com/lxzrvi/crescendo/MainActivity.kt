@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo
 
+import com.lxzrvi.crescendo.ui.settings.EqPanelHost
 import com.lxzrvi.crescendo.data.UiPrefs
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
@@ -119,6 +120,8 @@ class MainActivity : ComponentActivity() {
                         Stage.App -> Box(Modifier.fillMaxSize()) {
                             PremiumDockApp()
                             NowPlayingHost()
+                            /* above the player, which also opens it */
+                            EqPanelHost()
                         }
                     }
                 }

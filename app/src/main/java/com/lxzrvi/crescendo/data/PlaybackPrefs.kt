@@ -26,6 +26,8 @@ object PlaybackPrefs {
     var pauseOnUnplug by mutableStateOf(true); private set
     var pauseForOthers by mutableStateOf(true); private set
     var stopOnClose by mutableStateOf(false); private set
+    /** 0 = data saver, 1 = normal, 2 = best. */
+    var quality by mutableStateOf(2); private set
 
     /** True while two songs overlap; the player's volume is then not the user's. */
     @Volatile var fading = false
@@ -46,6 +48,7 @@ object PlaybackPrefs {
         pauseOnUnplug = s.getBoolean("unplug", true)
         pauseForOthers = s.getBoolean("focus", true)
         stopOnClose = s.getBoolean("stop", false)
+        quality = s.getInt("quality", 2)
     }
 
     fun watch(listener: () -> Unit) { listeners += listener }
@@ -68,6 +71,8 @@ object PlaybackPrefs {
     fun pauseOnUnplug(on: Boolean) { pauseOnUnplug = on; put { putBoolean("unplug", on) } }
     fun pauseForOthers(on: Boolean) { pauseForOthers = on; put { putBoolean("focus", on) } }
     fun stopOnClose(on: Boolean) { stopOnClose = on; put { putBoolean("stop", on) } }
+
+    fun quality(level: Int) { quality = level; put { putInt("quality", level) } }
 
     val presets = listOf("Flat", "Bass", "Treble", "Vocal", "Rock", "Pop")
 

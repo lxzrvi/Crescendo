@@ -34,6 +34,7 @@ fun PlaybackRows(colors: MusicColors) {
             Text(if (PlaybackPrefs.eq) "On" else "Off", color = colors.muted, fontSize = 13.sp)
             Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.padding(start = 6.dp).size(16.dp))
         }
+        Choice(colors, "Audio quality (from the next song)", listOf(0, 1, 2), PlaybackPrefs.quality, { listOf("Data saver", "Normal", "Best")[it] }) { PlaybackPrefs.quality(it) }
         Choice(colors, "Crossfade", listOf(0, 3, 6, 9, 12), PlaybackPrefs.crossfade, { if (it == 0) "Off" else "${it}s" }) { PlaybackPrefs.crossfade(it) }
         Choice(colors, "Speed", listOf(.75f, 1f, 1.25f, 1.5f, 2f), PlaybackPrefs.speed, { "${it}x" }) { PlaybackPrefs.speed(it) }
         Choice(colors, "Pitch", listOf(.9f, .95f, 1f, 1.05f, 1.1f), PlaybackPrefs.pitch, { "${it}x" }) { PlaybackPrefs.pitch(it) }

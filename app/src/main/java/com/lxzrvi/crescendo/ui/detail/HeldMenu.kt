@@ -6,6 +6,7 @@ package com.lxzrvi.crescendo.ui.detail
  * beside it; a button gets the same menu as a popover.
  */
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.ColumnScope
 import com.lxzrvi.crescendo.data.UiPrefs
 import com.lxzrvi.crescendo.ui.Ios
@@ -102,7 +103,7 @@ import kotlinx.coroutines.launch
 // ------------------------------------------------------------------ holding
 
 /** The held item: its own picture and where it was on screen. */
-internal class HeldRequest(val track: Track, val bounds: Rect, val image: ImageBitmap, val dark: Boolean, val source: Any)
+internal class HeldRequest(val track: Track, val bounds: Rect, val image: ImageBitmap, val dark: Boolean, val source: Any, val corner: Dp? = null)
 
 internal object SongZoom {
     var request by mutableStateOf<HeldRequest?>(null)
@@ -116,7 +117,7 @@ internal class Hold(val modifier: Modifier, val open: (Track) -> Unit)
 
 /** Put [Hold.modifier] after the clickable of the whole item and call [Hold.open] from its long press. */
 @Composable
-internal fun rememberHold(dark: Boolean): Hold {
+internal fun rememberHold(dark: Boolean, corner: Dp? = null): Hold {
     val layer = rememberGraphicsLayer()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -137,7 +138,7 @@ internal fun rememberHold(dark: Boolean): Hold {
         val bounds = Rect(at.positionInRoot(), at.size.toSize())
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         scope.launch {
-            runCatching { layer.toImageBitmap() }.getOrNull()?.let { SongZoom.show(HeldRequest(track, bounds, it, dark, source)) }
+            runCatching { layer.toImageBitmap() }.getOrNull()?.let { SongZoom.show(HeldRequest(track, bounds, it, dark, source, corner)) }
         }
     }
 }
@@ -150,7 +151,7 @@ internal val DarkMenu = MenuColors(
     Color(0xFF1C1C1E), Color.White.copy(.10f), Color.White.copy(.92f), Color.White.copy(.60f),
     Color.White.copy(.10f), Color.White.copy(.10f),
 )
-private val LightMenu = MenuColors(
+internal val LightMenu = MenuColors(
     Color(0xFFF6F6F7), Color.Black.copy(.06f), Color(0xFF1A1A1A), Color(0xFF1A1A1A).copy(.55f),
     Color.Black.copy(.09f), Color.Black.copy(.07f),
 )
@@ -163,12 +164,12 @@ private val Accent = Color(0xFFFF5C7A)
 private fun Modifier.panel(colors: MenuColors, haze: HazeState?): Modifier =
     clip(PanelShape)
         .then(
-            if (haze == null) Modifier.background(colors.fill.copy(.96f))
+            if (haze == null || !UiPrefs.liquid) Modifier.background(colors.fill)
             else Modifier.hazeEffect(
                 haze,
                 HazeStyle(
                     backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.62f))),
-                    blurRadius = if (UiPrefs.liquid) 24.dp else 0.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
+                    blurRadius = 24.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
                 )
             )
         )
@@ -389,11 +390,14 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
-                    .hazeEffect(
-                        haze,
-                        HazeStyle(
-                            backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.35f))),
-                            blurRadius = if (UiPrefs.liquid) 20.dp else 0.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.6f)),
+                    .then(
+                        if (!UiPrefs.liquid) Modifier
+                        else Modifier.hazeEffect(
+                            haze,
+                            HazeStyle(
+                                backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.35f))),
+                                blurRadius = 20.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.6f)),
+                            )
                         )
                     )
                     .background(Color.Black.copy(if (request.dark) .30f else .10f))
@@ -401,14 +405,22 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
             )
             Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) {
                 /* the plate is the menu's own glass; it comes in around the item, which never fades */
-                Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }.clip(cardShape).hazeEffect(
-                    haze,
-                    HazeStyle(
-                        backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.62f))),
-                        blurRadius = if (UiPrefs.liquid) 24.dp else 0.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
+                if (request.corner == null) Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }.clip(cardShape).then(
+                    if (!UiPrefs.liquid) Modifier.background(colors.fill)
+                    else Modifier.hazeEffect(
+                        haze,
+                        HazeStyle(
+                            backgroundColor = colors.fill, tints = listOf(HazeTint(colors.fill.copy(.62f))),
+                            blurRadius = 24.dp, noiseFactor = 0f, fallbackTint = HazeTint(colors.fill.copy(.95f)),
+                        )
                     )
                 ).border(0.5.dp, colors.rim, cardShape))
-                Image(request.image, null, Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillBounds)
+                Image(
+                    request.image, null,
+                    if (request.corner == null) Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(12.dp))
+                    else Modifier.fillMaxSize().clip(RoundedCornerShape(request.corner)),
+                    contentScale = ContentScale.FillBounds,
+                )
             }
             Column(
                 Modifier.panel(colors, haze).pointerInput(Unit) { detectTapGestures { } }
@@ -490,9 +502,11 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
 /** The compact glass card: beside [anchor], or in the middle of the screen without one. */
 @Composable
 internal fun PopMenu(
-    haze: HazeState,
+    haze: HazeState?,
     anchor: Rect?,
     onGone: () -> Unit,
+    colors: MenuColors = DarkMenu,
+    wanted: Dp = PanelWidth,
     content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
@@ -518,16 +532,19 @@ internal fun PopMenu(
         content = {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
-                    .hazeEffect(
-                        haze,
-                        HazeStyle(
-                            backgroundColor = Color.Black, tints = listOf(HazeTint(Color.Black.copy(.28f))),
-                            blurRadius = if (UiPrefs.liquid) 8.dp else 0.dp, noiseFactor = 0f, fallbackTint = HazeTint(Color.Black.copy(.5f)),
+                    .then(
+                        if (haze == null || !UiPrefs.liquid) Modifier.background(Color.Black.copy(.6f))
+                        else Modifier.hazeEffect(
+                            haze,
+                            HazeStyle(
+                                backgroundColor = Color.Black, tints = listOf(HazeTint(Color.Black.copy(.28f))),
+                                blurRadius = 8.dp, noiseFactor = 0f, fallbackTint = HazeTint(Color.Black.copy(.5f)),
+                            )
                         )
                     )
             )
             Column(
-                Modifier.panel(DarkMenu, haze).pointerInput(Unit) { detectTapGestures { } }
+                Modifier.panel(colors, haze).pointerInput(Unit) { detectTapGestures { } }
                     .verticalScroll(rememberScrollState()).padding(vertical = 8.dp)
             ) { content(::close) }
         },
@@ -538,7 +555,7 @@ internal fun PopMenu(
         val gap = 8.dp.roundToPx()
         val top = statusTop.getTop(this) + gap
         val bottom = height - navBars.getBottom(this) - gap
-        val menuWidth = (width - margin * 2).coerceAtMost(PanelWidth.roundToPx())
+        val menuWidth = (width - margin * 2).coerceAtMost(wanted.roundToPx())
         /* the whole menu shows whenever the screen can hold it */
         val menu = measurables[1].measure(
             Constraints(minWidth = menuWidth, maxWidth = menuWidth, maxHeight = (bottom - top).coerceAtLeast(0))

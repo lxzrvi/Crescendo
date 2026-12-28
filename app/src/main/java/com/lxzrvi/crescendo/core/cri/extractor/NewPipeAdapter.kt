@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.core.cri.extractor
 
+import com.lxzrvi.crescendo.data.PlaybackPrefs
 import android.util.Log
 import com.lxzrvi.crescendo.core.cri.model.CRIAudioStream
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +58,14 @@ class NewPipeAdapter(
         val audio = info.audioStreams
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && !it.content.isNullOrBlank() }
             .filter { it.format == null || it.format in PLAYABLE }
-            .maxWithOrNull(compareBy<AudioStream> { formatRank(it.format) }.thenBy { it.averageBitrate })
+            .let { found ->
+                val best = compareBy<AudioStream> { formatRank(it.format) }.thenBy { it.averageBitrate }
+                when (PlaybackPrefs.quality) {
+                    0 -> found.minByOrNull { it.averageBitrate.takeIf { b -> b > 0 } ?: Int.MAX_VALUE }
+                    1 -> found.filter { it.averageBitrate <= 140 }.maxWithOrNull(best) ?: found.maxWithOrNull(best)
+                    else -> found.maxWithOrNull(best)
+                }
+            }
             ?: throw IllegalStateException("NewPipe returned no progressive audio stream")
 
         val url = audio.content

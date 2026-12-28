@@ -1,9 +1,13 @@
 package com.lxzrvi.crescendo.ui.settings
 
+import com.lxzrvi.crescendo.ui.detail.PopMenu
+import com.lxzrvi.crescendo.ui.detail.DarkMenu
+import com.lxzrvi.crescendo.ui.detail.LightMenu
+import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,7 +55,6 @@ private val Hues = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Colo
 fun AccentSettings(colors: MusicColors) {
     val chosen = Accent.argb
     val own = chosen != null && Choices.none { it.toArgb() == chosen }
-    var picking by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -63,11 +66,21 @@ fun AccentSettings(colors: MusicColors) {
         Choices.forEach { c ->
             Swatch(SolidColor(c), chosen == c.toArgb(), colors.fg) { Accent.set(c.toArgb()) }
         }
-        Swatch(Brush.sweepGradient(Hues), own, colors.fg) { picking = true }
+        Swatch(Brush.sweepGradient(Hues), own, colors.fg) { AccentPick.colors = colors }
     }
-    if (picking) ColorPicker(chosen ?: Choices[0].toArgb(), colors) { picked ->
+}
+
+/** The open picker, drawn at the top of the screen so that it can blur the page. */
+object AccentPick {
+    var colors by mutableStateOf<MusicColors?>(null)
+}
+
+@Composable
+fun AccentPickerHost() {
+    val colors = AccentPick.colors ?: return
+    ColorPicker(Accent.argb ?: Choices[0].toArgb(), colors) { picked ->
         if (picked != null) Accent.set(picked)
-        picking = false
+        AccentPick.colors = null
     }
 }
 
@@ -79,8 +92,8 @@ private fun ColorPicker(start: Int, colors: MusicColors, done: (Int?) -> Unit) {
     var sat by remember { mutableFloatStateOf(first[1]) }
     var light by remember { mutableFloatStateOf(first[2]) }
     val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, light))
-    Dialog(onDismissRequest = { done(null) }) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(colors.surface).padding(18.dp)) {
+    PopMenu(NowPlayingSheet.haze, null, onGone = { done(null) }, colors = if (colors.bg.luminance() < .5f) DarkMenu else LightMenu, wanted = 340.dp) { _ ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
             Text("Custom colour", color = colors.fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Canvas(
                 Modifier.padding(top = 14.dp).fillMaxWidth().height(200.dp).clip(RoundedCornerShape(18.dp))

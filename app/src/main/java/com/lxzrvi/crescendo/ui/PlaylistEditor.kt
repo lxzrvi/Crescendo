@@ -1,5 +1,9 @@
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.ui.detail.PopMenu
+import com.lxzrvi.crescendo.ui.detail.DarkMenu
+import com.lxzrvi.crescendo.ui.detail.LightMenu
+import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
 import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -43,7 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import com.lxzrvi.crescendo.data.CustomCovers
 import com.lxzrvi.crescendo.data.LocalStore
@@ -91,11 +94,8 @@ private fun Editor(vm: MusicViewModel, id: String, close: () -> Unit) {
     }
     val cover: Any? = CustomCovers.get(id) ?: playlist.tracks.firstOrNull()?.thumbnail
 
-    Dialog(onDismissRequest = close) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(bg)
-                .border(0.7.dp, fg.copy(.12f), RoundedCornerShape(28.dp)).padding(18.dp),
-        ) {
+    PopMenu(NowPlayingSheet.haze, null, onGone = close, colors = if (dark) DarkMenu else LightMenu, wanted = 360.dp) { _ ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(84.dp).clip(RoundedCornerShape(16.dp)).background(fill)

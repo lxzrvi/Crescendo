@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.music
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextAlign
 import com.lxzrvi.crescendo.ui.Ios
 import androidx.compose.foundation.Image
@@ -49,7 +51,6 @@ import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.ui.SpinningLoader
 import com.lxzrvi.crescendo.ui.detail.CoverSpot
 import com.lxzrvi.crescendo.ui.detail.rememberHold
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.remember
 
 /** Minimal colour contract so these components work inside the dock's monochrome palette. */
@@ -61,6 +62,9 @@ data class MusicColors(
     val muted: Color,
 )
 
+/** The rim the suggestion cards wear. */
+val ArtRim = Brush.linearGradient(listOf(Color.White.copy(.30f), Color.White.copy(.08f), Color.White.copy(.24f)))
+
 @Composable
 fun Artwork(
     url: String?,
@@ -71,7 +75,7 @@ fun Artwork(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier.size(size).clip(shape).background(colors.fill),
+        modifier.size(size).clip(shape).background(colors.fill).border(.8.dp, ArtRim, shape),
         contentAlignment = Alignment.Center,
     ) {
         if (fallback == Lucide.Youtube) {
