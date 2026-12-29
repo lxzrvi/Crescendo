@@ -484,14 +484,10 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
                 translationX = lerp(fromX, 0f, p)
                 translationY = lerp(fromY, 0f, p)
             }
-            menu.placeWithLayer(menuX, menuY) {
-                val p = progress.value
-                alpha = ((p - .1f) / .9f).coerceIn(0f, 1f)
-                transformOrigin = TransformOrigin(if (alignEnd) 1f else 0f, if (below) 0f else 1f)
-                scaleX = lerp(.55f, 1f, p)
-                scaleY = scaleX
-                translationX = lerp(fromX, 0f, p)
-                translationY = lerp(fromY, 0f, p)
+            /* moved by placement, not by a layer: the blur behind then stays exactly under the card */
+            val q = progress.value
+            menu.placeWithLayer((menuX + fromX * (1f - q)).roundToInt(), (menuY + fromY * (1f - q)).roundToInt()) {
+                alpha = ((progress.value - .1f) / .9f).coerceIn(0f, 1f)
             }
         }
     }
@@ -569,12 +565,8 @@ internal fun PopMenu(
             .coerceIn(top, (bottom - menu.height).coerceAtLeast(top))
         layout(width, height) {
             scrim.place(0, 0)
-            menu.placeWithLayer(x, y) {
-                val p = progress.value
-                alpha = p.coerceIn(0f, 1f)
-                translationY = (if (below) -1f else 1f) * (1f - p) * 14.dp.toPx()
-                if (anchor == null) { scaleX = .9f + .1f * p; scaleY = scaleX }
-            }
+            val slide = (if (below) -1f else 1f) * (1f - progress.value) * 14.dp.toPx()
+            menu.placeWithLayer(x, y + slide.roundToInt()) { alpha = progress.value.coerceIn(0f, 1f) }
         }
     }
 }

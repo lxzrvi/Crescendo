@@ -140,7 +140,7 @@ fun Lyrics(model: NowPlayingModel, height: Dp, shown: Boolean = true) {
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 2 },
             ) { Timing(trackId) }
             androidx.compose.animation.AnimatedVisibility(
-                tool == Tool.Settings, Modifier.fillMaxWidth(),
+                tool == Tool.Settings, Modifier.fillMaxSize(),
                 enter = fadeIn(tween(240)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 10 },
                 exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 10 },
             ) { LyricsSettings(trackId) }
@@ -312,7 +312,7 @@ private fun swell(word: LyricWord, now: Long): Float {
 /** Each word lifts as it is sung; with [sweep] clear white also flows across its letters. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Words(line: LyricLine, nextStart: Long?, on: Boolean, size: Float, sweep: Boolean, now: () -> Long) {
+internal fun Words(line: LyricLine, nextStart: Long?, on: Boolean, size: Float, sweep: Boolean, now: () -> Long) {
     val words = remember(line, nextStart) { timing(line, nextStart) }
     FlowRow(Modifier.fillMaxWidth()) {
         words.forEach { word ->
@@ -370,12 +370,12 @@ private fun LyricsSettings(trackId: String) {
     fun browse() = pick.launch(arrayOf("*/*"))
 
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+        Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(.34f))
             .border(0.7.dp, Brush.verticalGradient(listOf(Color.White.copy(.34f), Color.White.copy(.06f))), RoundedCornerShape(22.dp))
             .pointerInput(Unit) { detectTapGestures { } }
             .verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Choices("Source", LyricsProvider.entries, LyricsHub.provider, { it.label }) {
             LyricsHub.chooseProvider(it)
@@ -414,13 +414,14 @@ private fun Title(text: String) = Text(
 )
 
 /* the chips scroll beside their name and come and go at the card's edge */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> Choices(title: String, all: List<T>, picked: T?, label: (T) -> String, pick: (T) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Title(title)
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 4.dp, end = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        FlowRow(
+            Modifier.weight(1f).padding(start = 4.dp, end = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             all.forEach { item -> Chip(label(item), item == picked) { pick(item) } }
         }

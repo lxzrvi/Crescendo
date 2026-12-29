@@ -76,6 +76,8 @@ class MainActivity : ComponentActivity() {
         com.lxzrvi.crescendo.data.Reque.init(this)
         com.lxzrvi.crescendo.data.Accent.init(this)
         UiPrefs.init(this)
+        com.lxzrvi.crescendo.data.Options.init(this)
+        clearOldCache()
         com.lxzrvi.crescendo.data.PlaybackPrefs.init(this)
         UiPrefs.applyFps(this)
         askNotificationPermission()
@@ -143,5 +145,17 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    /** Empties the cover cache when the period chosen in Settings has passed. */
+    private fun clearOldCache() {
+        val options = com.lxzrvi.crescendo.data.Options
+        val days = options.int("clearDays")
+        if (days == 0) return
+        val now = (System.currentTimeMillis() / 86_400_000L).toInt()
+        if (now - options.int("clearedOn") < days) return
+        options.set("clearedOn", now)
+        val app = applicationContext
+        Thread { coil3.SingletonImageLoader.get(app).diskCache?.clear() }.start()
     }
 }

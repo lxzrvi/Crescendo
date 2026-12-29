@@ -54,6 +54,9 @@ object PlaybackPrefs {
     fun watch(listener: () -> Unit) { listeners += listener }
     fun unwatch(listener: () -> Unit) { listeners -= listener }
 
+    /** A setting kept elsewhere changed; whoever plays should look again. */
+    fun changed() { listeners.toList().forEach { it() } }
+
     private fun put(change: SharedPreferences.Editor.() -> Unit) {
         prefs?.edit()?.apply(change)?.apply()
         listeners.toList().forEach { it() }

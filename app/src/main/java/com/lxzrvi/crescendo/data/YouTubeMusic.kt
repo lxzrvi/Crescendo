@@ -236,24 +236,41 @@ object YouTubeMusic : MusicSource {
     override suspend fun search(query: String): List<Shelf> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         coroutineScope {
+            /* what the words were probably meant to be: it catches spellings the song search misses */
+            val guess = async {
+                runCatching { completions(query) }.getOrDefault(emptyList())
+                    .firstOrNull { SearchRank.clean(it) != SearchRank.clean(query) }
+            }
+            val again = async {
+                val other = guess.await() ?: return@async emptyList<MediaCard>()
+                listOf(SearchFilter.SONGS, SearchFilter.ARTISTS)
+                    .map { filter -> async { find(other, filter) } }.awaitAll().flatten()
+            }
             val filtered = listOf(
                 "Songs" to SearchFilter.SONGS,
                 "Artists" to SearchFilter.ARTISTS,
                 "Albums" to SearchFilter.ALBUMS,
                 "Playlists" to SearchFilter.COMMUNITY_PLAYLISTS,
                 "Videos" to SearchFilter.VIDEOS,
-            ).map { (title, filter) ->
-                async {
-                    title to runCatching { innerTube.searchPage(query, filter).items.mapNotNull { it.toCard() } }
-                        .getOrDefault(emptyList())
+            ).map { (title, filter) -> async { title to find(query, filter) } }.awaitAll()
+            val extra = again.await()
+            filtered.mapNotNull { (title, items) ->
+                var all = items
+                if (title == "Songs") {
+                    val kept = (LocalStore.liked + LocalStore.history + Downloads.tracks + DeviceSongs.tracks)
+                        .filter { SearchRank.score(query, it.title, it.artist) >= 2f }.distinctBy { it.id }.take(8)
+                        .map { MediaCard.Song(it) }
+                    all = kept + all + extra.filterIsInstance<MediaCard.Song>()
                 }
-            }
-            filtered.awaitAll().mapNotNull { (title, items) ->
-                val cleaned = items.distinctBy { it::class.simpleName + it.id }.take(20)
+                if (title == "Artists") all = all + extra.filterIsInstance<MediaCard.Artist>()
+                val cleaned = SearchRank.sort(query, all.distinctBy { it.id }, { it.title }, { it.subtitle }).take(if (title == "Songs") 50 else 24)
                 if (cleaned.isEmpty()) null else Shelf(title, cleaned)
             }
         }
     }
+
+    private suspend fun find(query: String, filter: SearchFilter): List<MediaCard> =
+        runCatching { innerTube.searchPage(query, filter).items.mapNotNull { it.toCard() } }.getOrDefault(emptyList())
 
     /** Just the artist behind a name. */
     suspend fun findArtist(name: String): MediaCard.Artist? = withContext(Dispatchers.IO) {

@@ -49,6 +49,7 @@ object Ios {
     val Sparkles by lazy { filled("Sparkles", "M10 3c.8 5 2.5 6.700 7.500 7.500-5 .8-6.700 2.5-7.500 7.500-.8-5-2.5-6.700-7.500-7.500C7.500 9.700 9.200 8 10 3zM18.500 14.500c.4 2.1 1.1 2.800 3.2 3.2-2.1.4-2.8 1.1-3.2 3.200-.4-2.1-1.1-2.8-3.2-3.200 2.1-.4 2.8-1.1 3.2-3.200z") }
     val ThumbsDown by lazy { filled("ThumbsDown", "M7 3h9.5a3 3 0 0 1 2.9 2.4l1.5 7.5a2.5 2.5 0 0 1-2.5 3h-3.9l.8 3.5c.3 1.5-.6 2.6-1.9 2.6-.7 0-1.3-.4-1.6-1L8.500 14.500H7zM3.8 3H5.400v11.500H3.800A1.3 1.3 0 0 1 2.5 13.200V4.300A1.3 1.3 0 0 1 3.8 3z") }
     val Timer by lazy { filled("Timer", "M9.5 1.5h5a1 1 0 0 1 0 2h-5a1 1 0 0 1 0-2zM12 5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17zM11 8.5a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0z") }
+    val ArrowUpRight by lazy { bold("ArrowUpRight", "M7 17L17 7M9 7H17V15", 2.4f) }
     val ArrowLeft by lazy { bold("ArrowLeft", "M20 12H4.5M11 5.5L4.5 12L11 18.5", 2.6f) }
     val ArrowRight by lazy { bold("ArrowRight", "M4 12H19.5M13 5.5L19.5 12L13 18.5", 2.6f) }
     val ChevronLeft by lazy { bold("ChevronLeft", "M15 5L8 12L15 19", 2.8f) }

@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import androidx.media3.common.PlaybackParameters
+import kotlin.math.abs
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -27,6 +29,7 @@ class CRICrossfader(
     private var tail: ExoPlayer? = null
     private var readyFor: String? = null
     private var fade: Job? = null
+    private var align: Job? = null
     private var userVolume = 1f
     private var ownSkip = false
 
@@ -57,7 +60,7 @@ class CRICrossfader(
         val left = length - main.currentPosition
         val item = main.currentMediaItem ?: return
         val span = seconds * 1000L
-        if (left <= span + 7000 && readyFor != item.mediaId) {
+        if (left <= span + 9000 && readyFor != item.mediaId) {
             /* have the last seconds loaded before they are needed */
             val other = tail ?: makeTail().also { tail = it }
             runCatching { other.setAudioSessionId(main.audioSessionId) }
@@ -69,14 +72,29 @@ class CRICrossfader(
         }
         val other = tail ?: return
         if (readyFor != item.mediaId || other.playbackState != Player.STATE_READY) return
-        /* roll the second player, silent, a moment early: no seek and no gap at the cross */
-        if (left <= span + 1500 && !other.playWhenReady) {
+        /* roll the second player, silent, early enough to be brought exactly in step */
+        if (left <= span + 4000 && align?.isActive != true) {
             other.seekTo(main.currentPosition)
             other.playbackParameters = main.playbackParameters
             other.play()
+            align = scope.launch { keepStep(other, span) }
         }
-        if (left > span + 2500 && other.playWhenReady) { other.pause(); return }   // the listener sought back
-        if (left <= span && other.playWhenReady) cross(other, left)
+    }
+
+    /** It cannot be heard yet, so its speed is bent until both are on the same instant: nothing repeats or skips. */
+    private suspend fun keepStep(other: ExoPlayer, span: Long) {
+        while (fade == null && main.isPlaying) {
+            val left = main.duration - main.currentPosition
+            if (left > span + 5000) break                       // the listener sought back
+            if (left <= span) { cross(other, left); return }
+            val drift = main.currentPosition - other.currentPosition
+            val own = main.playbackParameters
+            val bend = if (left < 450 || abs(drift) < 18) 1f else 1f + (drift / 600f).coerceIn(-.4f, .6f)
+            val wanted = own.speed * bend
+            if (abs(other.playbackParameters.speed - wanted) > .02f) other.playbackParameters = PlaybackParameters(wanted, own.pitch)
+            delay(40)
+        }
+        other.pause()
     }
 
     private fun cross(other: ExoPlayer, span: Long) {
@@ -94,7 +112,7 @@ class CRICrossfader(
             var gone = 0L
             var last = android.os.SystemClock.elapsedRealtime()
             while (gone < span) {
-                delay(20)
+                delay(10)
                 val now = android.os.SystemClock.elapsedRealtime()
                 /* the new song may still be loading: the old one keeps its place until it sounds */
                 if (main.isPlaying) gone += now - last
@@ -112,6 +130,8 @@ class CRICrossfader(
     }
 
     private fun stop() {
+        align?.cancel()
+        align = null
         fade?.cancel()
         fade = null
         readyFor = null

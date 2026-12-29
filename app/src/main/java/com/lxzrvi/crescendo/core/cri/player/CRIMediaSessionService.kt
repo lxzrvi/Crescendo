@@ -1,5 +1,16 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.lxzrvi.crescendo.data.Options
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.lxzrvi.crescendo.data.DeviceSongs
 import androidx.media3.common.PlaybackParameters
 import com.lxzrvi.crescendo.data.PlaybackPrefs
@@ -41,12 +52,29 @@ class CRIMediaSessionService : MediaSessionService() {
     private val effects = CRIEffects()
     private var crossfader: CRICrossfader? = null
     private var applied: (() -> Unit)? = null
+    private var devices: AudioDeviceCallback? = null
+    private var fading: Job? = null
+    /** The listener's own volume while a fade has lowered it. */
+    private var full = 1f
+
+    private fun fadeIn(player: ExoPlayer) {
+        if (fading?.isActive != true) full = player.volume.takeIf { it > .05f } ?: full
+        fading?.cancel()
+        fading = scope.launch {
+            val steps = (Options.float("fadeIn", 2f) * 25).toInt().coerceAtLeast(1)
+            for (i in 0..steps) {
+                player.volume = full * i / steps
+                delay(40)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         YouTubeMusic.init(this)
         Downloads.init(this)
         PlaybackPrefs.init(this)
+        Options.init(this)
         DeviceSongs.init(this)
 
         val okHttp = OkHttpClient.Builder()
@@ -60,7 +88,15 @@ class CRIMediaSessionService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        fun build(focus: Boolean) = ExoPlayer.Builder(this)
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                    .setAudioProcessors(arrayOf(CRIStereo()))
+                    .build()
+        }
+        fun build(focus: Boolean) = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(this)
                     .setDataSourceFactory(dataSourceFactory)
@@ -89,6 +125,48 @@ class CRIMediaSessionService : MediaSessionService() {
             /* the audio session appears once something plays */
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) effects.apply(player) }
         })
+
+        /* fades: in when playback starts or a song begins, out over the last seconds of a song */
+        player.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady && Options.flag("fade") && Options.flag("fadeStart", true)) fadeIn(player)
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (player.playWhenReady && Options.flag("fade") && PlaybackPrefs.crossfade == 0) fadeIn(player)
+            }
+        })
+        scope.launch {
+            var lowered = false
+            while (true) {
+                delay(100)
+                val out = Options.float("fadeOut", 3f) * 1000f
+                val left = player.duration - player.currentPosition
+                val near = Options.flag("fade") && Options.flag("fadeStop", true) && PlaybackPrefs.crossfade == 0 &&
+                    player.isPlaying && player.duration > out * 2 && left < out
+                if (near) {
+                    if (!lowered) full = player.volume
+                    lowered = true
+                    player.volume = full * (left / out).coerceIn(0f, 1f)
+                } else if (lowered) {
+                    lowered = false
+                    player.volume = full
+                }
+            }
+        }
+
+        /* starts again when a Bluetooth speaker or headset connects, if asked to */
+        val watcher = object : AudioDeviceCallback() {
+            private var first = true
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                if (first) { first = false; return }   // the devices already there
+                if (Options.flag("btPlay") && player.mediaItemCount > 0 && added.any { it.isSink && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }) {
+                    player.prepare()
+                    player.play()
+                }
+            }
+        }
+        devices = watcher
+        getSystemService(AudioManager::class.java).registerAudioDeviceCallback(watcher, null)
 
         // Warm the resolver cache for the upcoming song so skips feel instant.
         player.addListener(object : Player.Listener {
@@ -139,6 +217,7 @@ class CRIMediaSessionService : MediaSessionService() {
 
     override fun onDestroy() {
         applied?.let { PlaybackPrefs.unwatch(it) }
+        devices?.let { getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(it) }
         crossfader?.release()
         effects.release()
         scope.cancel()

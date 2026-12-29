@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.core.cri.extractor
 
+import com.lxzrvi.crescendo.data.Options
 import com.lxzrvi.crescendo.data.PlaybackPrefs
 import android.util.Log
 import com.lxzrvi.crescendo.core.cri.model.CRIAudioStream
@@ -60,7 +61,8 @@ class NewPipeAdapter(
             .filter { it.format == null || it.format in PLAYABLE }
             .let { found ->
                 val best = compareBy<AudioStream> { formatRank(it.format) }.thenBy { it.averageBitrate }
-                when (PlaybackPrefs.quality) {
+                val wanted = if (Options.flag("dataSaver") && Options.metered()) 0 else PlaybackPrefs.quality
+                when (wanted) {
                     0 -> found.minByOrNull { it.averageBitrate.takeIf { b -> b > 0 } ?: Int.MAX_VALUE }
                     1 -> found.filter { it.averageBitrate <= 140 }.maxWithOrNull(best) ?: found.maxWithOrNull(best)
                     else -> found.maxWithOrNull(best)

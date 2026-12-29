@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.lxzrvi.crescendo.data.LyricsEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.EnterExitState
@@ -378,7 +380,11 @@ fun NowPlaying(onClose: () -> Unit) {
             backing = true
             try {
                 events.collect { e ->
-                    if (from == Sheet.None) NowPlayingSheet.progress.snapTo(1f - .8f * e.progress)
+                    /* only a small, eased step towards closing is previewed; letting go completes it */
+                    if (from == Sheet.None) scope.launch {
+                        val step = 1f - (1f - e.progress) * (1f - e.progress)
+                        NowPlayingSheet.progress.animateTo(1f - .1f * step, spring(1f, 700f))
+                    }
                     else p.snapTo(1f - .35f * e.progress)
                 }
                 if (from != Sheet.None) open(Sheet.None)
@@ -1574,7 +1580,7 @@ fun RowScope.Pill(icon: Glyph, on: Boolean, click: () -> Unit) {
 @Composable
 fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (Int) -> Unit, device: () -> Unit, quality: () -> Unit, open: (Sheet) -> Unit) {
     val ctx = LocalContext.current
-    val line by remember { derivedStateOf { model.lines[model.lineAt()].text } }
+    val at by remember { derivedStateOf { model.lineAt() } }
     val lineAlpha by animateFloatAsState(if (mode != Sheet.None) 0f else .72f, label = "line")
     val dim = Color.White.copy(.55f)
 
@@ -1590,22 +1596,28 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
             )
         }
 
-        slot(318f, 42f) {
+        slot(321f, 46f) {
             AnimatedContent(
-                line, Modifier.fillMaxWidth().graphicsLayer { alpha = lineAlpha },
+                model.lines.getOrNull(at), Modifier.fillMaxWidth().graphicsLayer { alpha = lineAlpha },
                 transitionSpec = {
                     ((slideInVertically(tween(520, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(460, delayMillis = 60))) togetherWith
                         (slideOutVertically(tween(420, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(300)))) using SizeTransform(clip = false)
                 }, label = "lyric"
-            ) {
+            ) { item ->
                 val soft by transition.animateFloat({ tween(460) }, label = "soft") { s -> if (s == EnterExitState.Visible) 0f else 1f }
-                Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().softBlur { soft * 7.dp.toPx() }.then(if (mode == Sheet.None) Modifier.clickable(null, null) { open(Sheet.Lyrics) } else Modifier))
+                val box = Modifier.fillMaxWidth().softBlur { soft * 7.dp.toPx() }
+                    .then(if (mode == Sheet.None) Modifier.clickable(null, null) { open(Sheet.Lyrics) } else Modifier)
+                if (item != null && model.synced) Box(box) {
+                    val next = model.lines.getOrNull(model.lines.indexOf(item) + 1)?.startMs
+                    Words(item, next, true, 16f, LyricsHub.effect != LyricsEffect.WORDS) { model.lyricTime() }
+                } else Text(
+                    item?.text.orEmpty(), color = Color.White, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = box,
+                )
             }
         }
         slot(282f, 24f) { Bar({ model.time / model.dur }, model::seek, atEnd = true) }
-        slot(268f, 16f) { Times(model, quality) }
+        slot(263f, 22f) { Times(model, quality) }
         slot(192f, 72f, x = -100f, width = 72.dp) { Skip(true, model.index > 0) { skip(-1) } }
         slot(192f, 76f, width = 76.dp) { PlayPause(model.playing, model.buffering) { model.toggle() } }
         slot(192f, 72f, x = 100f, width = 72.dp) { Skip(false, model.index < model.queue.lastIndex || model.repeat == 1) { skip(1) } }
@@ -1693,13 +1705,13 @@ fun Times(model: NowPlayingModel, quality: () -> Unit) {
     }
     val info = rememberQuality(model.queue.getOrNull(model.index)?.id.orEmpty())
     val label = info?.let { list -> list.take(2).joinToString(" · ") { it.second } }
-    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().fillMaxHeight()) {
         Text(fmt(model.time), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f), modifier = Modifier.align(Alignment.CenterStart))
         if (PlaybackPrefs.fading) Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
             CrossfadeMark()
-            Text("Crossfading…", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.75f), modifier = Modifier.padding(start = 6.dp))
+            Text("Crossfading…", fontSize = 10.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.75f), modifier = Modifier.padding(start = 6.dp))
         } else if (label != null && UiPrefs.qualityLine) Text(
-            label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.55f), maxLines = 1,
+            label, fontSize = 10.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.55f), maxLines = 1,
             modifier = Modifier.align(Alignment.Center).clickable(null, null, onClick = quality).padding(horizontal = 8.dp),
         )
         Text("-" + fmt(model.dur - model.time), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f), modifier = Modifier.align(Alignment.CenterEnd))

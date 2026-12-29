@@ -5,9 +5,20 @@
  */
 package com.lxzrvi.crescendo.ui
 
-import com.lxzrvi.crescendo.ui.settings.BackgroundRows
-import com.lxzrvi.crescendo.ui.settings.BehaviourRows
-import com.lxzrvi.crescendo.ui.settings.StorageRows
+import com.lxzrvi.crescendo.ui.settings.SettingsHome
+import com.lxzrvi.crescendo.ui.settings.SettingsSubPage
+import com.lxzrvi.crescendo.ui.settings.homeOrder
+import com.lxzrvi.crescendo.ui.settings.rememberTick
+import com.lxzrvi.crescendo.data.Options
+import androidx.compose.runtime.mutableStateMapOf
+import com.lxzrvi.crescendo.ui.music.SearchPage
+import com.lxzrvi.crescendo.ui.music.SearchUi
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.State
 import com.lxzrvi.crescendo.ui.detail.StatusShade
@@ -26,7 +37,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import com.lxzrvi.crescendo.ui.settings.AccentPickerHost
 import androidx.compose.runtime.rememberUpdatedState
-import com.lxzrvi.crescendo.ui.settings.PlaybackRows
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableFloatStateOf
 import com.lxzrvi.crescendo.ui.music.ArtistCircles
@@ -36,13 +46,9 @@ import com.lxzrvi.crescendo.ui.music.LibraryCard
 import com.lxzrvi.crescendo.ui.music.libraryLook
 import com.lxzrvi.crescendo.ui.music.NewPlaylistLook
 import com.lxzrvi.crescendo.ui.music.SearchSuggestions
-import com.lxzrvi.crescendo.ui.settings.SettingsSection
 import com.lxzrvi.crescendo.ui.settings.FontCard
 import com.lxzrvi.crescendo.ui.settings.FontCardHost
 import com.lxzrvi.crescendo.ui.detail.SegmentBar
-import com.lxzrvi.crescendo.ui.settings.SizeRows
-import com.lxzrvi.crescendo.ui.settings.MotionRows
-import com.lxzrvi.crescendo.ui.settings.AccountCard
 import androidx.compose.ui.text.style.TextAlign
 import com.lxzrvi.crescendo.data.Reque
 import com.lxzrvi.crescendo.ui.nowplaying.PlayGlyph
@@ -56,7 +62,6 @@ import coil3.compose.AsyncImage
 import com.lxzrvi.crescendo.data.Downloads
 import com.lxzrvi.crescendo.data.LocalStore
 import com.lxzrvi.crescendo.data.Accent
-import com.lxzrvi.crescendo.ui.settings.AccentSettings
 import com.lxzrvi.crescendo.ui.detail.SongZoomHost
 import com.lxzrvi.crescendo.ui.detail.rememberTint
 import java.util.Calendar
@@ -189,7 +194,6 @@ import com.lxzrvi.crescendo.data.Shelf
 import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
 import com.lxzrvi.crescendo.ui.nowplaying.isDefault
 import com.lxzrvi.crescendo.ui.nowplaying.rememberArt
-import com.lxzrvi.crescendo.ui.settings.ArtworkSettingsCard
 import com.lxzrvi.crescendo.ui.theme.Inter
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -231,38 +235,28 @@ private enum class ThemeMode { System, Light, Dark }
 
 // ---------------------------------------------------------------- data
 
-private data class Entry(val title: String, val meta: String, val icon: ImageVector)
 
 private val tabTitles = listOf("Home", "Library", "Settings")
-
-private val settingsEntries = listOf(
-    Entry("Notifications", "Alerts and sounds", Ios.Bell),
-    Entry("Privacy", "Permissions", Ios.Lock),
-    Entry("Language", "English", Ios.Globe),
-    Entry("Storage", "Cache and downloads", Ios.HardDrive),
-    Entry("Audio", "Equalizer and output", Ios.Speaker),
-    Entry("Accessibility", "Motion and text", Ios.Accessibility),
-    Entry("Backup", "Sync your data", Ios.Cloud),
-    Entry("About", "Version 0.1", Ios.Info)
-)
 
 // ---------------------------------------------------------------- app
 
 @Composable
 fun PremiumDockApp() {
-    var mode by rememberSaveable { mutableStateOf(ThemeMode.System) }
+    val mode = ThemeMode.entries[Options.int("theme").coerceIn(0, 2)]
     val dark = when (mode) {
         ThemeMode.System -> isSystemInDarkTheme()
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
     }
-    CompositionLocalProvider(LocalPalette provides if (dark) Dark else Light) {
-        Screen(mode, onMode = { mode = it })
+    val base = if (dark) Dark else Light
+    val ground = Options.int(if (dark) "groundDark" else "groundLight")
+    CompositionLocalProvider(LocalPalette provides if (ground == 0) base else base.copy(bg = Color(ground))) {
+        Screen()
     }
 }
 
 @Composable
-private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
+private fun Screen() {
     val p = LocalPalette.current
     val haze = NowPlayingSheet.haze
     val glass = rememberPrismalGlassLayer()
@@ -287,7 +281,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
     fun closeSearch() {
         searching = false
-        RecentSearches.add(query)   // the text and the results stay for next time
+        if (SearchUi.submitted) RecentSearches.add(query)   // the text and the results stay for next time
     }
     BackHandler(enabled = searching) { closeSearch() }
 
@@ -342,7 +336,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
                                 /* outside the pull-to-reload, so the colours stay put while the list is dragged down */
                                 .then(if (page == 0 && UiPrefs.homeGlow) Modifier.homeGlow(glow, lists[0]) else Modifier)
                         ) {
-                            val list = @Composable { Page(page, lists[page], mode, onMode, vm) { tab = 2; vm.closePages() } }
+                            val list = @Composable { Page(page, lists[page], vm) { tab = 2; vm.closePages() } }
                             when (page) {
                                 0 -> PullReload(p.fg, { vm.refreshHome(); vm.home.first { !it.loading } }, content = list)
                                 1 -> PullReload(p.fg, { vm.refreshLibrary(force = true); vm.library.first { !it.loading } }, content = list)
@@ -355,13 +349,13 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
 
             AnimatedVisibility(
                 visible = searching,
-                enter = slideInHorizontally(tween(420, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { -it },
+                enter = slideInHorizontally(tween(460, delayMillis = 40, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { -it },
                 exit = slideOutHorizontally(tween(360, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { -it }
             ) {
-                SearchPage(query, vm, searchList) { picked -> query = picked; vm.onQuery(picked) }
+                SearchPage(query, vm, searchList, p.music()) { picked -> query = picked; vm.onQuery(picked) }
             }
 
-            SettingsPageHost(mode, onMode, visible = tab == 2 && !searching)
+            SettingsSubPage(p.music(), visible = tab == 2 && !searching)
 
             /* artist / album / playlist pages sit over the tabs, under the dock */
             DetailHost(vm)
@@ -373,7 +367,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             searching = searching,
             compact = compact && !searching,
             query = query,
-            onQuery = { query = it; vm.onQuery(it) },
+            onQuery = { query = it; SearchUi.submitted = false; vm.onQuery(it) },
             onTab = { tab = it; compact = false; vm.closePages() },
             onExpand = { compact = false },
             onSearch = { searching = true; compact = false; vm.closePages() },
@@ -388,7 +382,7 @@ private fun Screen(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
             derivedStateOf { searching && searchList.canScrollBackward || !searching && lists[tab].canScrollBackward }
         }
         val paged = vm.pages.collectAsStateWithLifecycle().value.isNotEmpty()
-        StatusShade(haze, moved && !paged, p.bg)
+        StatusShade(haze, if (searching) searchList else lists[tab], moved && !paged && !searching, p.bg)
 
         CoverSheet(haze)
         FontCardHost(haze)
@@ -445,7 +439,7 @@ private fun AppHeader(vm: MusicViewModel, onProfile: () -> Unit) {
 }
 
 @Composable
-private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (ThemeMode) -> Unit, vm: MusicViewModel, onProfile: () -> Unit) {
+private fun Page(page: Int, state: LazyListState, vm: MusicViewModel, onProfile: () -> Unit) {
     /* Stagger plays when the page enters, not again while scrolling */
     var entering by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
@@ -461,7 +455,8 @@ private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (Them
         contentPadding = pagePadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "title") {
+        /* Settings starts straight at its cards */
+        if (page != 2) item(key = "title") {
             val connected by vm.connected.collectAsStateWithLifecycle()
             val context = LocalContext.current
             AppHeader(vm) { if (connected) onProfile() else context.openYouTubeConnect() }
@@ -469,7 +464,7 @@ private fun Page(page: Int, state: LazyListState, mode: ThemeMode, onMode: (Them
         when (page) {
             0 -> homeItems(vm, home, library, entering)
             1 -> libraryItems(vm, library, entering)
-            else -> settingsItems(vm, mode, onMode, entering)
+            else -> item(key = "settings") { SettingsHome(vm, LocalPalette.current.music()) }
         }
     }
 }
@@ -553,37 +548,72 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
         }
     }
     val quick = quickPicks(home.shelves, library.history + library.liked)
-    item(key = "reque") {
-        LaunchedEffect(Unit) { Reque.refresh() }
-        /* the stand-in is taken once, so the cards do not shuffle about while you listen */
-        val standIn = remember(quick.isNotEmpty()) { quick }
-        val picks = Reque.picks.ifEmpty { standIn }
-        if (picks.isNotEmpty()) Box(Modifier.padding(bottom = 12.dp)) {
-            SuggestionGallery(picks, LocalPalette.current.music()) { vm.playSong(it, picks) }
+    item(key = "taste") { TasteShelf(vm) }
+    homeOrder().forEach { section -> when (section) {
+        "reque" -> {
+            item(key = "reque") {
+                LaunchedEffect(Unit) { Reque.refresh() }
+                /* the stand-in is taken once, so the cards do not shuffle about while you listen */
+                val standIn = remember(quick.isNotEmpty()) { quick }
+                val picks = Reque.picks.ifEmpty { standIn }
+                if (picks.isNotEmpty() && Options.flag("personal", true)) Box(Modifier.padding(bottom = 12.dp)) {
+                    SuggestionGallery(picks, LocalPalette.current.music()) { vm.playSong(it, picks) }
+                }
+            }
         }
-    }
-    if (quick.isNotEmpty()) item(key = "quick-picks") {
-        Box(Modifier.padding(bottom = 12.dp)) { QuickPicks(quick, LocalPalette.current.music()) { vm.playSong(it, quick) } }
-    }
-    val top = topPicks(home.shelves)
-    if (top.isNotEmpty()) item(key = "top-picks") {
-        Box(Modifier.padding(bottom = 12.dp)) { TopPicks(top, LocalPalette.current.music()) { vm.open(it) } }
-    }
-    itemsIndexed(
-        home.shelves.filterNot { it.title.equals("Quick picks", ignoreCase = true) }.distinctBy { it.title },
-        key = { _, shelf -> "shelf-" + shelf.title },
-    ) { i, shelf ->
-        ShelfRow(shelf, LocalPalette.current.music(), onOpen = { vm.open(it) }, modifier = Modifier.padding(bottom = 12.dp).stagger(i + 1, entering))
-    }
-    if (Reque.artists.isNotEmpty()) item(key = "suggested-artists") {
-        Box(Modifier.padding(bottom = 12.dp)) {
-            ShelfRow(Shelf("Suggested artists", Reque.artists), LocalPalette.current.music(), onOpen = { vm.open(it) })
+        "quick" -> {
+            if (quick.isNotEmpty()) item(key = "quick-picks") {
+                Box(Modifier.padding(bottom = 12.dp)) { QuickPicks(quick, LocalPalette.current.music()) { vm.playSong(it, quick) } }
+            }
         }
-    }
+        "top" -> {
+            val top = topPicks(home.shelves)
+            if (top.isNotEmpty()) item(key = "top-picks") {
+                Box(Modifier.padding(bottom = 12.dp)) { TopPicks(top, LocalPalette.current.music()) { vm.open(it) } }
+            }
+        }
+        "shelves" -> {
+            itemsIndexed(
+                home.shelves.filterNot { it.title.equals("Quick picks", ignoreCase = true) }.distinctBy { it.title },
+                key = { _, shelf -> "shelf-" + shelf.title },
+            ) { i, shelf ->
+                ShelfRow(shelf, LocalPalette.current.music(), onOpen = { vm.open(it) }, modifier = Modifier.padding(bottom = 12.dp).stagger(i + 1, entering))
+            }
+        }
+        "artists" -> {
+            if (Reque.artists.isNotEmpty() && Options.flag("personal", true)) item(key = "suggested-artists") {
+                Box(Modifier.padding(bottom = 12.dp)) {
+                    ShelfRow(Shelf("Suggested artists", Reque.artists), LocalPalette.current.music(), onOpen = { vm.open(it) })
+                }
+            }
+        }
+    } }
     item(key = "home-more") {
         val colors = LocalPalette.current.music()
         if (home.loadingMore) StatusRow("Loading more sections…", colors, loading = true)
         else if (home.shelves.isNotEmpty()) StatusRow("${home.shelves.size} sections • tap to refresh", colors) { vm.refreshHome() }
+    }
+}
+
+/* songs for the languages and genres chosen in Settings, fetched once per choice */
+private val tasteFound = mutableStateMapOf<String, List<Track>>()
+
+@Composable
+private fun TasteShelf(vm: MusicViewModel) {
+    val words = (Options.text("langs") + "," + Options.text("genres")).split(',').filter { it.isNotBlank() }.take(4)
+    if (words.isEmpty()) return
+    val key = words.joinToString(",")
+    LaunchedEffect(key) {
+        if (tasteFound[key] == null) {
+            val found = words.flatMap { runCatching { vm.searchSongs("$it hit songs") }.getOrDefault(emptyList()).take(8) }.distinctBy { it.id }
+            if (found.isNotEmpty()) tasteFound[key] = found
+        }
+    }
+    val songs = tasteFound[key] ?: return
+    Box(Modifier.padding(bottom = 12.dp)) {
+        ShelfRow(Shelf("For your taste", songs.map { MediaCard.Song(it) }), LocalPalette.current.music(), onOpen = { card ->
+            if (card is MediaCard.Song) vm.playSong(card.track, songs)
+        })
     }
 }
 
@@ -694,314 +724,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(
     songs("history", "History", history, localCard(LocalStore.HISTORY, "History", history.size))
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
-    vm: MusicViewModel,
-    mode: ThemeMode,
-    onMode: (ThemeMode) -> Unit,
-    entering: Boolean
-) {
-    item(key = "yt-account") {
-        val account by vm.account.collectAsStateWithLifecycle()
-        val connected by vm.connected.collectAsStateWithLifecycle()
-        val context = LocalContext.current
-        val colors = LocalPalette.current.music()
-        AccountCard(
-            if (connected) account?.name ?: "YouTube Music" else "Sign in",
-            if (connected) account?.email ?: account?.handle ?: "Connected" else "YouTube Music: your mixes, likes and playlists",
-            account?.photoUrl?.takeIf { connected }, colors,
-            Modifier.stagger(0, entering).then(if (connected) Modifier else Modifier.clickable { context.openYouTubeConnect() }),
-        ) {
-            if (connected) RoundButton(Ios.Unlink, "Disconnect YouTube Music") { vm.disconnectYouTube() }
-            else Icon(Ios.ChevronRight, null, tint = colors.fg, modifier = Modifier.size(18.dp))
-        }
-    }
-    item(key = "groups") {
-        val colors = LocalPalette.current.music()
-        Column(Modifier.stagger(1, entering).padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.surface).padding(vertical = 4.dp)) {
-            SettingsPage.entries.forEach { page ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { SettingsNav.open = page }.padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(page.tone), Alignment.Center) {
-                        Icon(page.icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(page.title, color = colors.fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(page.detail, color = colors.muted, fontSize = 11.5.sp, maxLines = 1)
-                    }
-                    Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-    }
-}
-
-private enum class SettingsPage(val title: String, val detail: String, val icon: ImageVector, val tone: Color) {
-    Look("Personalisation", "Theme, font, accent and sizes", Ios.Picture, Color(0xFF7C6CFF)),
-    Motion("Motion and glass", "Liquid effect, colours, blur", Ios.Disc, Color(0xFF2E9E6B)),
-    Playback("Playback and sound", "Equaliser, quality, crossfade", Ios.Speaker, Color(0xFFE0527A)),
-    Artwork("Artwork", "Cover quality", Ios.PicturePlus, Color(0xFFD9822B)),
-    Behaviour("Gestures and behaviour", "Mini player, player, start-up", Ios.User, Color(0xFF3B82C4)),
-    Storage("Storage and privacy", "Search history, image cache", Ios.History, Color(0xFF8A6FD1)),
-    More("More", "About and everything else", Ios.Info, Color(0xFF5B6070)),
-}
-
-private object SettingsNav {
-    var open by mutableStateOf<SettingsPage?>(null)
-}
-
-@Composable
-private fun SettingsPageHost(mode: ThemeMode, onMode: (ThemeMode) -> Unit, visible: Boolean) {
-    val target = SettingsNav.open.takeIf { visible }
-    var last by remember { mutableStateOf(SettingsPage.Look) }
-    if (target != null) last = target
-    BackHandler(target != null) { SettingsNav.open = null }
-    AnimatedVisibility(
-        visible = target != null,
-        enter = slideInHorizontally(tween(300)) { it / 3 } + fadeIn(tween(200)),
-        exit = slideOutHorizontally(tween(260)) { it / 3 } + fadeOut(tween(180)),
-    ) {
-        val p = LocalPalette.current
-        val colors = p.music()
-        Column(
-            Modifier.fillMaxSize().background(p.bg).pointerInput(Unit) {}.verticalScroll(rememberScrollState()).padding(pagePadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RoundButton(Ios.ChevronLeft, "Back") { SettingsNav.open = null }
-                Text(last.title, color = p.fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 10.dp))
-            }
-            when (last) {
-                SettingsPage.Look -> {
-                    SettingsSection("Theme", colors) { Box(Modifier.padding(14.dp)) { ThemeSegment(mode, onMode) } }
-                    SettingsSection("Text", colors) {
-                        Row(
-                            Modifier.fillMaxWidth().clickable { FontCard.open = true }.padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Font", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                            Text(FontSettings.current.label, color = colors.muted, fontSize = 13.sp)
-                            Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.padding(start = 6.dp).size(16.dp))
-                        }
-                        SizeRows(colors)
-                    }
-                    SettingsSection("Accent colour", colors) { Box(Modifier.padding(top = 14.dp)) { AccentSettings(colors) } }
-                }
-                SettingsPage.Motion -> {
-                    SettingsSection("Glass", colors) { MotionRows(colors) }
-                    SettingsSection("Background", colors) { BackgroundRows(colors) }
-                }
-                SettingsPage.Behaviour -> SettingsSection("Gestures and player", colors) { BehaviourRows(colors) }
-                SettingsPage.Storage -> SettingsSection("Storage", colors) { StorageRows(colors) }
-                SettingsPage.Playback -> SettingsSection("Playback", colors) { PlaybackRows(colors) }
-                SettingsPage.Artwork -> SettingsSection("Covers", colors) { ArtworkSettingsCard(colors) }
-                SettingsPage.More -> SettingsSection("More", colors) { settingsEntries.forEachIndexed { i, entry -> Row1(entry, i) } }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Row1(
-    entry: Entry,
-    index: Int,
-    modifier: Modifier = Modifier,
-    query: String = "",
-    onClick: (() -> Unit)? = null
-) {
-    val p = LocalPalette.current
-    val tile = when (index % 3) {
-        0 -> p.fg
-        1 -> p.muted
-        else -> p.fill
-    }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tile),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(entry.icon, null, tint = if (index % 3 == 2) p.fg else p.surface, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.width(14.dp))
-        Column {
-            Text(highlight(entry.title, query, p.fill), color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(highlight(entry.meta, query, p.fill), color = p.muted, fontSize = 12.sp)
-        }
-    }
-}
-
-private fun highlight(text: String, query: String, mark: Color) = buildAnnotatedString {
-    val at = if (query.isBlank()) -1 else text.indexOf(query, ignoreCase = true)
-    if (at < 0) {
-        append(text)
-    } else {
-        append(text.substring(0, at))
-        withStyle(SpanStyle(background = mark)) { append(text.substring(at, at + query.length)) }
-        append(text.substring(at + query.length))
-    }
-}
-
-private val Browse = listOf(
-    "Bollywood hits" to Color(0xFFD9486E), "Punjabi" to Color(0xFFD9822B), "Romantic" to Color(0xFFB8417F),
-    "Lofi chill" to Color(0xFF5662C9), "Party" to Color(0xFF8A49C4), "Sad songs" to Color(0xFF3B6EA8),
-    "Hip hop" to Color(0xFF9A5B3A), "Workout" to Color(0xFFC4453B), "90s classics" to Color(0xFF2E8E8A),
-    "Devotional" to Color(0xFFB58A23), "English pop" to Color(0xFF2E9E6B), "K-pop" to Color(0xFF6E58C7),
-)
-
-private val SearchKinds = listOf("All", "Songs", "Artists", "Albums", "Playlists", "Videos")
-
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, onPick: (String) -> Unit) {
-    val p = LocalPalette.current
-    val colors = p.music()
-    val state by vm.search.collectAsStateWithLifecycle()
-    val home by vm.home.collectAsStateWithLifecycle()
-    val q = query.trim()
-    var kind by rememberSaveable { mutableIntStateOf(0) }
-    val safe = with(LocalDensity.current) { (WindowInsets.statusBars.getTop(this) + 6.dp.toPx()) }
-    LazyColumn(
-        state = list,
-        modifier = Modifier.fillMaxSize().background(p.bg),
-        contentPadding = pagePadding,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            val count = when {
-                q.isEmpty() -> "Songs, albums, artists, playlists, videos"
-                state.loading && state.groups.isEmpty() -> "Searching…"
-                state.error != null -> "Search failed: ${state.error}"
-                state.groups.isEmpty() -> "Nothing found"
-                else -> "${state.resultCount} results"
-            }
-            Column(Modifier.padding(bottom = 4.dp)) {
-                Text("Search", color = p.fg, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
-                Text(count, color = p.muted, fontSize = 13.sp)
-            }
-        }
-        if (q.isEmpty() && RecentSearches.items.isNotEmpty()) item(key = "recent") { RecentBox(onPick) }
-        /* stops just under the status bar while the results move beneath it */
-        stickyHeader(key = "kinds") {
-            SegmentBar(
-                SearchKinds, kind, null,
-                track = p.surface, pill = p.fg.copy(.14f), pillHeld = p.fg.copy(.24f), text = p.fg,
-                select = { kind = it },
-                modifier = Modifier.graphicsLayer {
-                    val info = list.layoutInfo
-                    val own = info.visibleItemsInfo.firstOrNull { it.key == "kinds" } ?: return@graphicsLayer
-                    translationY = (safe - (own.offset - info.viewportStartOffset)).coerceAtLeast(0f)
-                },
-            )
-        }
-        if (q.isNotEmpty()) item(key = "suggest") { SearchSuggestions(q, colors, onPick) }
-        if (q.isEmpty()) {
-            item(key = "browse-head") { ShelfHeader("Browse", colors) }
-            items(Browse.chunked(2), key = { it.first().first }) { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    pair.forEach { (name, tone) ->
-                        Box(
-                            Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(14.dp))
-                                .background(Brush.linearGradient(listOf(tone, androidx.compose.ui.graphics.lerp(tone, Color.Black, .45f))))
-                                .clickable { onPick(name) }.padding(12.dp),
-                            Alignment.BottomStart,
-                        ) { Text(name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
-                    }
-                }
-            }
-            val songs = quickPicks(home.shelves, emptyList())
-            if (songs.isNotEmpty()) {
-                item(key = "trend-head") { Box(Modifier.padding(top = 12.dp)) { ShelfHeader("Trending now", colors) } }
-                items(songs.take(8), key = { "trend-" + it.id }) { track ->
-                    TrackRow(track, colors) { vm.playSong(track, songs) }
-                }
-            }
-        }
-        if (state.loading && state.groups.isEmpty() && q.isNotEmpty()) {
-            item(key = "loading") {
-                Box(Modifier.fillMaxWidth().padding(top = 48.dp), Alignment.Center) { SpinningLoader(p.fg) }
-            }
-        }
-        if (q.isNotEmpty()) state.groups.filter { kind == 0 || it.title == SearchKinds[kind] }.forEach { group ->
-            item(key = "h-" + group.title) {
-                Column {
-                    Spacer(Modifier.height(6.dp))
-                    ShelfHeader(group.title, colors)
-                }
-            }
-            if (group.title == "Artists") {
-                item(key = "s-" + group.title) {
-                    ArtistCircles(group.items, colors) { RecentSearches.add(q); vm.open(it) }
-                }
-            } else if (group.title == "Albums" || group.title == "Playlists") {
-                item(key = "s-" + group.title) {
-                    ShelfRow(group.copy(title = ""), colors, onOpen = { RecentSearches.add(q); vm.open(it) })
-                }
-            } else {
-                items(group.items, key = { group.title + it::class.simpleName + it.id }) { card ->
-                    MediaRow(card, colors) { RecentSearches.add(q); vm.open(card) }
-                }
-            }
-        }
-    }
-}
-
-/** Recent searches, one under another. */
-@Composable
-private fun RecentBox(onPick: (String) -> Unit) {
-    val p = LocalPalette.current
-    var all by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface).padding(vertical = 10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Recent searches", color = p.fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(
-                "Clear", color = p.muted, fontSize = 12.sp,
-                modifier = Modifier.clip(CircleShape).clickable { RecentSearches.clear() }.padding(horizontal = 8.dp, vertical = 2.dp)
-            )
-        }
-        /* four rows and no taller; the rest wait behind "All" */
-        RecentSearches.items.take(if (all) RecentSearches.items.size else 4).forEach { text ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onPick(text) }.padding(start = 14.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Ios.History, null, tint = p.muted, modifier = Modifier.size(17.dp))
-                Text(
-                    text, color = p.fg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp)
-                )
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable { RecentSearches.remove(text) }, Alignment.Center) {
-                    Icon(Ios.Close, "Remove", tint = p.muted, modifier = Modifier.size(15.dp))
-                }
-            }
-        }
-        if (RecentSearches.items.size > 4) Text(
-            if (all) "Show less" else "All (${RecentSearches.items.size})",
-            color = p.fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().clickable { all = !all }.padding(vertical = 10.dp),
-        )
-    }
-}
-
-@Composable
-private fun ThemeSegment(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
-    val p = LocalPalette.current
-    val glass = rememberPrismalGlassLayer()
-    Box {
-        Box(Modifier.matchParentSize().prismalGlassLayer(glass).background(p.surface))
-        SegmentBar(
-            ThemeMode.entries.map { it.name }, mode.ordinal, glass,
-            track = p.fill, pill = p.bg.copy(.9f), pillHeld = p.bg.copy(.55f), text = p.fg,
-            select = { onMode(ThemeMode.entries[it]) },
-        )
-    }
-}
 
 // ---------------------------------------------------------------- dock
 
@@ -1130,7 +852,8 @@ private fun NavPill(
     val p = LocalPalette.current
     val current = rememberUpdatedState(selected)
     val select = remember { { current.value } }
-    val pick by rememberUpdatedState(onTab)
+    val tick = rememberTick()
+    val pick by rememberUpdatedState { i: Int -> tick(); onTab(i) }
     val open by animateFloatAsState(if (folded) 0f else 1f, tween(220), label = "navOpen")
     Box(modifier) {
         if (open > 0f) Box(
@@ -1201,6 +924,8 @@ private fun SearchShell(
     modifier: Modifier
 ) {
     val p = LocalPalette.current
+    val focus = LocalFocusManager.current
+    val accent = rememberAccent()
     Box(modifier) {
         AnimatedVisibility(
             visible = searching,
@@ -1219,7 +944,14 @@ private fun SearchShell(
                     singleLine = true,
                     textStyle = TextStyle(color = p.fg, fontSize = 16.sp, fontFamily = Inter),
                     cursorBrush = SolidColor(p.fg),
-                    modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        if (query.isNotBlank()) { SearchUi.submitted = true; RecentSearches.add(query) }
+                        focus.clearFocus()
+                    }),
+                    modifier = Modifier.weight(1f).onFocusChanged {
+                        if (it.isFocused) { SearchUi.opened = true; SearchUi.submitted = false }
+                    },
                     decorationBox = { field ->
                         if (query.isEmpty()) Text("Search...", color = p.muted, fontSize = 16.sp)
                         field()
@@ -1231,7 +963,16 @@ private fun SearchShell(
             }
         }
         Box(Modifier.align(Alignment.CenterEnd).size(64.dp), contentAlignment = Alignment.Center) {
-            RoundButton(Ios.Search, "Search") { onSearch() }
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(accent)
+                    .clickable(remember { MutableInteractionSource() }, null) {
+                        if (searching && query.isNotBlank()) { SearchUi.submitted = true; RecentSearches.add(query); focus.clearFocus() }
+                        else onSearch()
+                    },
+                Alignment.Center,
+            ) {
+                Icon(Ios.Search, "Search", tint = if (accent.luminance() > .55f) Color.Black else Color.White, modifier = Modifier.size(21.dp))
+            }
         }
     }
 }

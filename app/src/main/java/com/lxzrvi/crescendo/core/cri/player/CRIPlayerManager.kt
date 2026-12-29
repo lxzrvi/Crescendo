@@ -1,5 +1,9 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import com.lxzrvi.crescendo.data.Options
+import com.lxzrvi.crescendo.data.tracks
+import com.lxzrvi.crescendo.data.toJsonArray
+import org.json.JSONArray
 import com.lxzrvi.crescendo.data.PlaybackPrefs
 import com.lxzrvi.crescendo.data.Reque
 import android.content.ComponentName
@@ -111,6 +115,9 @@ object CRIPlayerManager {
             c.addListener(listener)
             sync(c, queueChanged = true)
             startTicker()
+            if (Options.flag("autoplay") && !_state.value.endless) toggleEndless()
+            if (pending.isEmpty() && c.mediaItemCount == 0) restore(context.applicationContext, c)
+            app = context.applicationContext
             while (pending.isNotEmpty()) pending.removeFirst().invoke(c)
         }, MoreExecutors.directExecutor())
     }
@@ -130,7 +137,11 @@ object CRIPlayerManager {
 
     // ------------------------------------------------------------------ commands
 
-    fun play(tracks: List<Track>, startIndex: Int = 0) {
+    fun play(all: List<Track>, start: Int = 0) {
+        /* with the explicit filter on, such songs are left out unless one was picked by hand */
+        val picked = all.getOrNull(start)
+        val tracks = if (Options.flag("clean")) all.filter { !it.explicit || it === picked } else all
+        val startIndex = if (picked == null) start else tracks.indexOfFirst { it === picked }.coerceAtLeast(0)
         if (tracks.isEmpty()) return
         _state.value = _state.value.copy(track = tracks[startIndex.coerceIn(tracks.indices)], buffering = true, error = null, canRetry = false)
         withController { c ->
@@ -158,9 +169,54 @@ object CRIPlayerManager {
         c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount), track.toMediaItem())
     }
 
+    private var app: Context? = null
+    private var softening: Job? = null
+    private var keptAt = 0L
+
+    private fun soften(c: MediaController) {
+        if (!Options.flag("fade") || !Options.flag("fadeStop", true)) { c.pause(); return }
+        if (softening?.isActive == true) return
+        softening = scope.launch {
+            val own = c.volume
+            PlaybackPrefs.fading = true
+            try {
+                for (i in 9 downTo 0) { c.volume = own * i / 10f; delay(45) }
+                c.pause()
+                delay(60)
+            } finally {
+                c.volume = own
+                PlaybackPrefs.fading = false
+            }
+        }
+    }
+
+    /** The queue and place of last time, ready but not playing. */
+    private fun restore(context: Context, c: MediaController) {
+        if (!Options.flag("remember", true)) return
+        val store = context.getSharedPreferences("last", Context.MODE_PRIVATE)
+        val tracks = runCatching { JSONArray(store.getString("queue", "[]")).tracks() }.getOrDefault(emptyList())
+        if (tracks.isEmpty()) return
+        c.setMediaItems(tracks.map { it.toMediaItem() }, store.getInt("index", 0).coerceIn(tracks.indices), store.getLong("at", 0L))
+    }
+
+    private fun keep() {
+        val context = app ?: return
+        val s = _state.value
+        if (s.queue.isEmpty() || !Options.flag("remember", true)) return
+        /* while playing the place is noted every few seconds, not on every tick */
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (s.playing && now - keptAt < 5000) return
+        keptAt = now
+        context.getSharedPreferences("last", Context.MODE_PRIVATE).edit()
+            .putString("queue", s.queue.take(200).toJsonArray().toString())
+            .putInt("index", s.index.coerceAtLeast(0))
+            .putLong("at", s.positionMs)
+            .apply()
+    }
+
     fun toggle() = withController { c ->
         if (_state.value.canRetry || c.playerError != null) { retry(); return@withController }
-        if (c.isPlaying) c.pause() else {
+        if (c.isPlaying) soften(c) else {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
             if (c.playbackState == Player.STATE_ENDED) c.seekTo(0)
             c.play()
@@ -176,7 +232,7 @@ object CRIPlayerManager {
         c.play()
     }
 
-    fun pause() = withController { it.pause() }
+    fun pause() = withController { soften(it) }
     fun play() = withController { c -> if (c.playerError != null) retry() else { if (c.playbackState == Player.STATE_IDLE) c.prepare(); c.play() } }
     fun seekToMs(positionMs: Long) = withController { it.seekTo(positionMs.coerceAtLeast(0)) }
 
@@ -246,6 +302,7 @@ object CRIPlayerManager {
 
     fun toggleEndless() {
         _state.value = _state.value.copy(endless = !_state.value.endless)
+        Options.set("autoplay", _state.value.endless)
         if (_state.value.endless) refillIfNeeded()
     }
 
@@ -275,7 +332,7 @@ object CRIPlayerManager {
                 val have = s.queue.map { it.id }.toSet()
                 val more = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.radio(seed) } }
                     .getOrDefault(emptyList()).filter { it.id !in have }
-                    .let { Reque.forQueue(it) }.take(20)
+                    .let { Reque.forQueue(it) }.filter { !Options.flag("clean") || !it.explicit }.take(20)
                 if (more.isNotEmpty()) enqueue(more)
             } finally {
                 refilling = false
@@ -307,6 +364,7 @@ object CRIPlayerManager {
             error = if (p.playerError == null) null else _state.value.error,
             canRetry = p.playerError != null && _state.value.canRetry,
         )
+        keep()
     }
 
     private fun startTicker() {
@@ -315,6 +373,7 @@ object CRIPlayerManager {
             while (isActive) {
                 controller?.let { c ->
                     if (c.isPlaying) {
+                        keep()
                         _state.value = _state.value.copy(
                             positionMs = c.currentPosition.coerceAtLeast(0),
                             durationMs = c.duration.takeIf { it > 0 } ?: _state.value.durationMs,

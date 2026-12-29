@@ -205,7 +205,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
 
     val state = rememberLazyListState()
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val stickAt = with(LocalDensity.current) { (status + 10.dp).roundToPx() }
+    val stickAt = with(LocalDensity.current) { (status + 2.dp).roundToPx() }
     val stuck by remember {
         derivedStateOf {
             val info = state.layoutInfo
@@ -414,7 +414,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         }
         }
 
-        StatusShade(frost, state.canScrollBackward, tint.deep)
+        StatusShade(frost, state, true, tint.deep)
         if (stuck) TabsBar(tab, tint, true, listGlass, ::select, Modifier.padding(top = status + 2.dp))
         if (bioOpen) BioModal(detail?.name.orEmpty(), detail?.bio.orEmpty(), tint) { bioOpen = false }
         ToastView(toaster, Modifier.align(Alignment.TopCenter))
@@ -479,7 +479,7 @@ private fun Backdrop(photo: Any?, tint: Tint, modifier: Modifier) {
 private fun TabsBar(selected: Int, tint: Tint, stuck: Boolean, glass: PrismalGlassLayer, select: (Int) -> Unit, modifier: Modifier) {
     SegmentBar(
         Tabs, selected, glass,
-        track = if (stuck) tint.deep.copy(.55f) else Color.White.copy(.07f),
+        track = tint.deep.copy(.55f),
         pill = Color.White.copy(.16f), pillHeld = tint.dominant.copy(.34f), text = Color.White,
         select = select,
         modifier = modifier.padding(horizontal = 12.dp, vertical = 8.dp),

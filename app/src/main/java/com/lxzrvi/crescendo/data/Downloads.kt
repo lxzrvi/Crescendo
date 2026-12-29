@@ -48,6 +48,7 @@ object Downloads {
     fun download(track: Track, say: (String) -> Unit) {
         if (has(track.id)) return say("Already downloaded")
         if (track.id in busy) return say("Downloading…")
+        if (Options.flag("wifiOnly") && Options.metered()) return say("Waiting for Wi-Fi: downloads are set to Wi-Fi only")
         val out = target(track.id) ?: return say("Couldn't download")
         busy = busy + track.id
         say("Downloading…")

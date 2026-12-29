@@ -336,7 +336,7 @@ internal fun CollectionScreen(
 
         }
 
-        StatusShade(frost, scroll.canScrollBackward, tint.page)
+        StatusShade(frost, scroll, true, tint.page)
 
         /* back button and the search / sort / more pill */
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = status + 12.dp, start = 16.dp, end = 16.dp)) {
