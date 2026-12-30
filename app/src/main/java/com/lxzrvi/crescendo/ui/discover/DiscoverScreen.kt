@@ -53,6 +53,7 @@ import com.lxzrvi.crescendo.ui.SpinningLoader
 import com.lxzrvi.crescendo.ui.WallpaperLayer
 import com.lxzrvi.crescendo.ui.music.MusicColors
 import com.lxzrvi.crescendo.ui.music.MusicViewModel
+import com.lxzrvi.crescendo.ui.settings.dark
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
