@@ -1,5 +1,10 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import com.lxzrvi.crescendo.ui.detail.rememberTint
+import com.lxzrvi.crescendo.data.Options
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import com.lxzrvi.crescendo.ui.motion.MotionClip
 import androidx.compose.foundation.layout.fillMaxHeight
 import com.lxzrvi.crescendo.data.LyricsEffect
@@ -501,11 +506,16 @@ fun NowPlaying(onClose: () -> Unit) {
         val ctrlH = (314 * k).dp.f() + navExtra
         val titleY = if (wide) max(status, h - ctrlH - 78.dp.f()) else h - navExtra - (373 * k + 24).dp.f()
         val side = min(h - 40.dp.f(), w / 2 - 40.dp.f())
-        val bx = if (wide) (cw - side) / 2 else 0f
-        val by = if (wide) (h - side) / 2 else 0f
-        val bw = if (wide) side else w
+        /* Material style: a rounded square in the space above the song's name */
+        val m3 = expressive() && !wide
+        val square = max(120.dp.f(), min(w - 48.dp.f(), titleY - status - 56.dp.f()))
+        val bx = when { wide -> (cw - side) / 2; m3 -> (w - square) / 2; else -> 0f }
+        val by = when { wide -> (h - side) / 2; m3 -> status + 32.dp.f() + (titleY - status - 44.dp.f() - square) / 2; else -> 0f }
+        val bw = when { wide -> side; m3 -> square; else -> w }
         /* the cover runs from the very top down to the song name; it is cropped from the sides, never the top */
-        val bh = if (wide) side else max(120.dp.f(), titleY + 16.dp.f())
+        val bh = when { wide -> side; m3 -> square; else -> max(120.dp.f(), titleY + 16.dp.f()) }
+        /* how far apart two covers travel: in Material style they come in from the edge of the screen */
+        val apart = if (m3) w else bw
         /* how far the cover's foot moves when a sheet opens: the finger and the cover stay together */
         val travel = max(320.dp.f(), bh - status - 76.dp.f())
         val v = p.value
@@ -558,7 +568,7 @@ fun NowPlaying(onClose: () -> Unit) {
             return this
                 .onGloballyPositioned { coords[0] = it }
                 .pointerInput(w, h) { detectTapGestures { if (mode != Sheet.None) open(Sheet.None) else if (isCover) open(Sheet.Lyrics) } }
-                .pointerInput(w, h, pillTop, travel) {
+                .pointerInput(w, h, pillTop, travel, apart) {
                     var start = Offset.Zero; var dx = 0f; var dy = 0f; var axis = 0
                     val tracker = VelocityTracker()
                     fun root(o: Offset) = coords[0]?.takeIf { it.isAttached }?.localToRoot(o) ?: o
@@ -584,7 +594,7 @@ fun NowPlaying(onClose: () -> Unit) {
                             if (next != null && (abs(dx) > bw * .25f || abs(v.x) > 900f)) {
                                 swipeTo = next
                                 pending[0] = to
-                                dragX.animateTo(if (dx < 0) -bw else bw, spring(1f, 700f), v.x)
+                                dragX.animateTo(if (dx < 0) -apart else apart, spring(1f, 700f), v.x)
                                 pending[0] = -1
                                 model.go(to)
                                 withTimeoutOrNull(600) { snapshotFlow { model.index }.first { it == to } }
@@ -658,17 +668,24 @@ fun NowPlaying(onClose: () -> Unit) {
                 fly(thumb.width, lerp(bw, 60.dp.f(), v)), fly(thumb.height, lerp(bh, 60.dp.f(), v)),
             )
                 .graphicsLayer {
-                    val own = lerp(if (wide) 18.dp.toPx() else 0f, 10.dp.toPx(), q)
+                    /* resting in Material style, nothing clips the box: each cover carries its own corners */
+                    if (m3 && e > .999f && v < .001f) return@graphicsLayer
+                    val open = if (wide) 18.dp.toPx() else if (m3) 28.dp.toPx() else 0f
+                    val own = lerp(open, 10.dp.toPx(), q)
                     shape = RoundedCornerShape(lerp(thumb.width / 2f, own, part))
                     clip = true
                     compositingStrategy = CompositingStrategy.Offscreen
                 }
                 .drawWithContent {
                     drawContent()
-                    if (!wide) meltBottom((1f - q) * e)
+                    if (!wide && !m3) meltBottom((1f - q) * e)
                 }
                 .playerGestures(true)
         ) {
+            val card = if (!m3) Modifier else Modifier.graphicsLayer {
+                shape = RoundedCornerShape(lerp(28.dp.toPx(), 10.dp.toPx(), q))
+                clip = true
+            }
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
                     val d = dragX.value
@@ -679,20 +696,23 @@ fun NowPlaying(onClose: () -> Unit) {
                     }
                     translationX = (if (nothing) 0f else d) + slide.value * slideDir * 40.dp.toPx()
                     alpha = 1f - slide.value
-                }
-            ) { key(track.id) { Cover(art, Modifier.fillMaxSize()) { if (wide) 0f else (1f - q) * e } } }
+                }.then(card)
+            ) { key(track.id) { Cover(art, Modifier.fillMaxSize()) { if (wide || m3) 0f else (1f - q) * e } } }
             /* a moving cover, only while the player rests open on the picture itself */
             val resting by remember {
                 derivedStateOf { NowPlayingSheet.target && NowPlayingSheet.progress.value > .995f && dragX.value == 0f }
             }
             if (resting && mode == Sheet.None) key(track.id) {
-                MotionClip(track.id, track.title, track.artist, Modifier.fillMaxSize())
+                MotionClip(track.title, track.artist, track.album, Modifier.fillMaxSize().then(card))
             }
             if (otherArt != null) {
                 Cover(
                     otherArt,
-                    Modifier.fillMaxSize().graphicsLayer { translationX = dragX.value + if (dragX.value < 0) size.width else -size.width }
-                ) { if (wide) 0f else (1f - q) * e }
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val gap = if (m3) w else size.width
+                        translationX = dragX.value + if (dragX.value < 0) gap else -gap
+                    }.then(card)
+                ) { if (wide || m3) 0f else (1f - q) * e }
             }
         }
 
@@ -812,6 +832,15 @@ fun NowPlaying(onClose: () -> Unit) {
                 }
             }
         }
+        if (m3 && q > .01f) {
+            val tone = rememberTint(track.thumbnail)
+            Box(
+                at(0f, sheetTop - 6.dp.f(), cw, h - sheetTop + 6.dp.f())
+                    .graphicsLayer { alpha = q * e; translationY = (1 - q) * 120.dp.toPx() + rise }
+                    .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
+                    .background(lerpColor(tone.deep, Color.Black, .25f).copy(.82f))
+            )
+        }
         /* the list is built while the player rests, so the first swipe up never stalls on it */
         val ready = NowPlayingSheet.open && !growing
         listOf(Sheet.Lyrics, Sheet.Queue).forEach { sheet ->
@@ -858,7 +887,6 @@ fun NowPlaying(onClose: () -> Unit) {
                 onOpenArtist = { onClose(); vm.openArtist(it) },
                 onLyricsOffset = { model.wantTiming = true; open(Sheet.Lyrics) },
                 extras = listOfNotNull(
-                    if (CRIArtworkSettings.manualReplacement) MenuExtra(Ios.PicturePlus, "Custom artwork…") { customArt = true } else null,
                     MenuExtra(Ios.Speaker, "Equaliser") { EqPanel.open = true },
                     MenuExtra(Ios.ChevronDown, "Close player") { onClose() },
                 ),
@@ -1604,31 +1632,64 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
             )
         }
 
-        slot(321f, 46f) {
+        slot(321f, 52f) {
+            /* the single line moves the way the full lyrics do, as chosen in Lyrics settings */
+            val motion = LyricsHub.effect
             AnimatedContent(
                 model.lines.getOrNull(at), Modifier.fillMaxWidth().graphicsLayer { alpha = lineAlpha },
                 transitionSpec = {
-                    ((slideInVertically(tween(520, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(460, delayMillis = 60))) togetherWith
-                        (slideOutVertically(tween(420, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(300)))) using SizeTransform(clip = false)
+                    val soft = tween<Float>(420, delayMillis = 60, easing = FastOutSlowInEasing)
+                    val move = tween<IntOffset>(520, easing = FastOutSlowInEasing)
+                    val (arrive, leave) = when (motion) {
+                        LyricsEffect.SLIDE -> (slideInVertically(move) { it } + fadeIn(soft)) to (slideOutVertically(move) { -it } + fadeOut(tween(240)))
+                        LyricsEffect.SCALE -> (scaleIn(soft, initialScale = .7f) + fadeIn(soft)) to (scaleOut(tween(300), targetScale = 1.12f) + fadeOut(tween(260)))
+                        LyricsEffect.BOUNCE -> (scaleIn(spring(.38f, 320f), initialScale = .72f) + fadeIn(tween(160))) to (scaleOut(tween(220), targetScale = .9f) + fadeOut(tween(200)))
+                        LyricsEffect.FOCUS, LyricsEffect.FLIP -> fadeIn(soft) to fadeOut(tween(300))
+                        else -> (slideInVertically(move) { it / 3 } + fadeIn(soft)) to (slideOutVertically(move) { -it / 3 } + fadeOut(tween(300)))
+                    }
+                    (arrive togetherWith leave) using SizeTransform(clip = false)
                 }, label = "lyric"
             ) { item ->
-                val soft by transition.animateFloat({ tween(460) }, label = "soft") { s -> if (s == EnterExitState.Visible) 0f else 1f }
-                val box = Modifier.fillMaxWidth().softBlur { soft * 7.dp.toPx() }
+                /* 1 while out of place, 0 once settled */
+                val away by transition.animateFloat({ tween(520, easing = FastOutSlowInEasing) }, label = "away") { s ->
+                    when (s) { EnterExitState.PreEnter -> 1f; EnterExitState.Visible -> 0f; EnterExitState.PostExit -> -1f }
+                }
+                val blur = if (motion == LyricsEffect.FOCUS) 14.dp else 6.dp
+                val box = Modifier.fillMaxWidth()
+                    .graphicsLayer {
+                        if (motion == LyricsEffect.FLIP) { rotationX = -90f * away; cameraDistance = 14f * density }
+                    }
+                    .softBlur { abs(away) * blur.toPx() }
+                    .padding(vertical = 4.dp)
                     .then(if (mode == Sheet.None) Modifier.clickable(null, null) { open(Sheet.Lyrics) } else Modifier)
-                if (item != null && model.synced) Box(box) {
+                if (item != null && model.synced && (motion == LyricsEffect.WORDS || motion == LyricsEffect.SWEEP)) Box(box) {
                     val next = model.lines.getOrNull(model.lines.indexOf(item) + 1)?.startMs
-                    Words(item, next, true, 16f, LyricsHub.effect != LyricsEffect.WORDS) { model.lyricTime() }
-                } else Text(
-                    item?.text.orEmpty(), color = Color.White, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = box,
-                )
+                    Words(item, next, true, 16f, motion == LyricsEffect.SWEEP) { model.lyricTime() }
+                } else {
+                    val words = item?.text.orEmpty()
+                    Text(
+                        words, color = Color.White, fontSize = 15.sp, lineHeight = leading(words, 15f), style = unclipped(),
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = box,
+                    )
+                }
             }
         }
-        slot(282f, 24f) { Bar({ model.time / model.dur }, model::seek, atEnd = true) }
+        val m3 = expressive()
+        val tint = rememberTint(model.current?.thumbnail)
+        val accent = lerpColor(tint.dominant, Color.White, .62f)
+        val onAccent = lerpColor(tint.deep, Color.Black, .35f)
+        slot(282f, 24f) {
+            if (m3) WavyBar({ model.time / model.dur }, model.playing, accent, model::seek)
+            else Bar({ model.time / model.dur }, model::seek, atEnd = true)
+        }
         slot(263f, 22f) { Times(model, quality) }
-        slot(192f, 72f, x = -100f, width = 72.dp) { Skip(true, model.index > 0) { skip(-1) } }
-        slot(192f, 76f, width = 76.dp) { PlayPause(model.playing, model.buffering) { model.toggle() } }
-        slot(192f, 72f, x = 100f, width = 72.dp) { Skip(false, model.index < model.queue.lastIndex || model.repeat == 1) { skip(1) } }
+        if (m3) slot(192f, 80f) {
+            ExpressiveTransport(model, accent, onAccent, skip)
+        } else {
+            slot(192f, 72f, x = -100f, width = 72.dp) { Skip(true, model.index > 0) { skip(-1) } }
+            slot(192f, 76f, width = 76.dp) { PlayPause(model.playing, model.buffering) { model.toggle() } }
+            slot(192f, 72f, x = 100f, width = 72.dp) { Skip(false, model.index < model.queue.lastIndex || model.repeat == 1) { skip(1) } }
+        }
         slot(123f, 24f) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Ico(SPEAKER_LOW, dim, Modifier.size(18.dp))
@@ -1636,30 +1697,34 @@ fun Controls(model: NowPlayingModel, mode: Sheet, k: Float, sx: Float, skip: (In
                 Ico(SPEAKER_HIGH, dim, Modifier.size(18.dp))
             }
         }
-        slot(65f, 36f, x = -96f, width = 40.dp) {
-            Foot(mode == Sheet.Lyrics, { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }) { tint ->
-                Ico(QUOTE, tint, Modifier.size(25.dp))
+        if (m3) slot(65f, 46f) {
+            ExpressiveFoot(mode, accent, onAccent, deviceName(), open, device)
+        } else {
+            slot(65f, 36f, x = -96f, width = 40.dp) {
+                Foot(mode == Sheet.Lyrics, { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }) { tint ->
+                    Ico(QUOTE, tint, Modifier.size(25.dp))
+                }
+            }
+            slot(65f, 36f, width = 40.dp) {
+                val out = deviceName()
+                Foot(false, device) { tint ->
+                    Ico(if (out == "This device") AIRPLAY else HEADPHONES, tint, Modifier.offset(y = if (out == "This device") 1.dp else 0.dp).size(24.dp))
+                }
+            }
+            slot(65f, 36f, x = 95f, width = 40.dp) {
+                val badge = when {
+                    model.shuffle -> SHUFFLE
+                    model.repeat == 2 -> REPEAT_ONE
+                    model.repeat == 1 -> REPEAT
+                    model.endless -> ENDLESS
+                    else -> null
+                }
+                Foot(mode == Sheet.Queue, { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }, badge) { tint ->
+                    Ico(LIST, tint, Modifier.size(25.dp))
+                }
             }
         }
-        slot(65f, 36f, width = 40.dp) {
-            val out = deviceName()
-            Foot(false, device) { tint ->
-                Ico(if (out == "This device") AIRPLAY else HEADPHONES, tint, Modifier.offset(y = if (out == "This device") 1.dp else 0.dp).size(24.dp))
-            }
-        }
-        slot(65f, 36f, x = 95f, width = 40.dp) {
-            val badge = when {
-                model.shuffle -> SHUFFLE
-                model.repeat == 2 -> REPEAT_ONE
-                model.repeat == 1 -> REPEAT
-                model.endless -> ENDLESS
-                else -> null
-            }
-            Foot(mode == Sheet.Queue, { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }, badge) { tint ->
-                Ico(LIST, tint, Modifier.size(25.dp))
-            }
-        }
-        slot(37f, 16f) {
+        if (!m3) slot(37f, 16f) {
             Text(deviceName(), color = dim, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -1901,5 +1966,123 @@ fun NextGlyph(color: Color) {
     Canvas(Modifier.size(26.dp, 22.dp)) {
         roundTriangle(2.dp.toPx(), 10.dp.toPx(), 13.dp.toPx(), color)
         roundTriangle(13.dp.toPx(), 10.dp.toPx(), 13.dp.toPx(), color)
+    }
+}
+
+// ------------------------------------------------------------------ Material 3 expressive style
+
+/** The player's look, chosen in Settings: 0 is the iOS one, 1 is Material 3 expressive. */
+private fun expressive() = Options.int("npStyle") == 1
+
+/** What has played runs as a wave while the music does; it lies flat when paused or held. */
+@Composable
+private fun WavyBar(value: () -> Float, playing: Boolean, tone: Color, set: (Float) -> Unit) {
+    var held by remember { mutableStateOf<Float?>(null) }
+    val seek by rememberUpdatedState(set)
+    val wave by animateFloatAsState(if (playing && held == null) 1f else 0f, spring(.8f, 200f), label = "wave")
+    val phase by rememberInfiniteTransition(label = "flow").animateFloat(
+        0f, (2 * Math.PI).toFloat(), infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "flow",
+    )
+    val path = remember { Path() }
+    Canvas(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            fun at(x: Float) { held = (x / size.width).coerceIn(0f, 1f) }
+            at(down.position.x)
+            val lifted = drag(down.id) { it.consume(); at(it.position.x) }
+            if (lifted) held?.let { seek(it) }
+            held = null
+        }
+    }) {
+        val thick = 5.dp.toPx()
+        val tall = 3.5.dp.toPx() * wave
+        val long = 34.dp.toPx()
+        val f = (held ?: value()).coerceIn(0f, 1f)
+        val end = (size.width * f).coerceIn(thick / 2, size.width - thick / 2)
+        fun y(x: Float) = center.y + tall * kotlin.math.sin(x / long * 2 * Math.PI.toFloat() - phase)
+        path.reset()
+        path.moveTo(thick / 2, y(thick / 2))
+        var x = thick / 2
+        while (x < end) {
+            x = min(end, x + 3.dp.toPx())
+            path.lineTo(x, y(x))
+        }
+        val rest = end + 9.dp.toPx()
+        if (rest < size.width - thick / 2) {
+            drawLine(Color.White.copy(.2f), Offset(rest, center.y), Offset(size.width - thick / 2, center.y), thick, StrokeCap.Round)
+        }
+        drawPath(path, tone, style = Stroke(thick, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+/** Three shapes in a row: the one under the finger grows and its neighbours make room. */
+@Composable
+private fun ExpressiveTransport(model: NowPlayingModel, accent: Color, onAccent: Color, skip: (Int) -> Unit) {
+    val sources = remember { List(3) { MutableInteractionSource() } }
+    val pressed = sources.map { it.collectIsPressedAsState().value }
+    val wide = listOf(.75f, 1.35f, .75f).mapIndexed { i, rest ->
+        animateFloatAsState(
+            rest * if (pressed[i]) 1.25f else if (pressed.any { it }) .9f else 1f, spring(.62f, 420f), label = "wide",
+        ).value
+    }
+    val corner by animateDpAsState(if (model.playing) 24.dp else 38.dp, spring(.55f, 380f), label = "corner")
+    Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        @Composable
+        fun RowScope.key3(i: Int, shape: Shape, fill: Color, enabled: Boolean, click: () -> Unit, glyph: @Composable () -> Unit) {
+            val shade by animateFloatAsState(if (enabled) 1f else .35f, tween(200), label = "enabled")
+            Box(
+                Modifier.weight(wide[i]).fillMaxHeight().graphicsLayer { alpha = shade }.clip(shape).background(fill)
+                    .clickable(sources[i], indication = null, enabled = enabled, onClick = click),
+                Alignment.Center,
+            ) { glyph() }
+        }
+        val back = model.index > 0
+        val next = model.index < model.queue.lastIndex || model.repeat == 1
+        key3(0, CircleShape, Color.White.copy(.15f), back, { skip(-1) }) {
+            Canvas(Modifier.size(30.dp, 26.dp).graphicsLayer { scaleX = -1f }) { triangle(0f, 1f); triangle(13.dp.toPx(), 1f) }
+        }
+        key3(1, RoundedCornerShape(corner), accent, true, { model.toggle() }) {
+            if (model.buffering) SpinningLoader(onAccent, Modifier.size(38.dp))
+            else Crossfade(model.playing, animationSpec = tween(180), label = "pp") { playing ->
+                Ico(if (playing) PAUSE else PLAY, onAccent, Modifier.size(42.dp))
+            }
+        }
+        key3(2, CircleShape, Color.White.copy(.15f), next, { skip(1) }) {
+            Canvas(Modifier.size(30.dp, 26.dp)) { triangle(0f, 1f); triangle(13.dp.toPx(), 1f) }
+        }
+    }
+}
+
+/** Lyrics, output and queue as one joined group; the open one rounds out and fills. */
+@Composable
+private fun ExpressiveFoot(mode: Sheet, accent: Color, onAccent: Color, output: String, open: (Sheet) -> Unit, device: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(46.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        @Composable
+        fun RowScope.part(on: Boolean, first: Boolean, last: Boolean, weight: Float, click: () -> Unit, content: @Composable (Color) -> Unit) {
+            val start by animateDpAsState(if (on || first) 23.dp else 8.dp, spring(.6f, 400f), label = "start")
+            val end by animateDpAsState(if (on || last) 23.dp else 8.dp, spring(.6f, 400f), label = "end")
+            val fill by animateColorAsState(if (on) accent else Color.White.copy(.13f), label = "fill")
+            Box(
+                Modifier.weight(weight).fillMaxHeight()
+                    .clip(RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end))
+                    .background(fill).clickable(onClick = click),
+                Alignment.Center,
+            ) { content(if (on) onAccent else Color.White.copy(.85f)) }
+        }
+        part(mode == Sheet.Lyrics, true, false, 1f, { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }) {
+            Ico(QUOTE, it, Modifier.size(23.dp))
+        }
+        part(false, false, false, 1.5f, device) { tone ->
+            Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ico(if (output == "This device") AIRPLAY else HEADPHONES, tone, Modifier.size(20.dp))
+                Text(
+                    output, color = tone, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp),
+                )
+            }
+        }
+        part(mode == Sheet.Queue, false, true, 1f, { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }) {
+            Ico(LIST, it, Modifier.size(23.dp))
+        }
     }
 }

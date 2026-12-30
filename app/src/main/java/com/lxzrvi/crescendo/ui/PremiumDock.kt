@@ -5,6 +5,14 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.ui.discover.Discover
+import com.lxzrvi.crescendo.ui.discover.DiscoverScreen
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import com.lxzrvi.crescendo.ui.detail.DismissalHost
+import com.lxzrvi.crescendo.ui.settings.SettingsSearchBar
+import com.lxzrvi.crescendo.ui.settings.SettingsNav
 import com.lxzrvi.crescendo.data.Online
 import com.lxzrvi.crescendo.ui.music.OfflineBanner
 import com.lxzrvi.crescendo.ui.music.AllowDeviceSongs
@@ -255,7 +263,10 @@ fun PremiumDockApp() {
     }
     val base = if (dark) Dark else Light
     val ground = Options.int(if (dark) "groundDark" else "groundLight")
-    CompositionLocalProvider(LocalPalette provides if (ground == 0) base else base.copy(bg = Color(ground))) {
+    val grounded = if (ground == 0) base else base.copy(bg = Color(ground))
+    /* over a picture the cards let some of it through */
+    val palette = if (!Wallpaper.on) grounded else grounded.copy(surface = grounded.surface.copy(alpha = Wallpaper.cardAlpha))
+    CompositionLocalProvider(LocalPalette provides palette) {
         Screen()
     }
 }
@@ -291,6 +302,8 @@ private fun Screen() {
     /* registered first, so every other back step is taken before the app offers to leave */
     var leaving by remember { mutableStateOf(false) }
     BackHandler(enabled = !leaving) { leaving = true }
+    /* from Library or Settings, back leads home first */
+    BackHandler(enabled = tab != 0 && !leaving) { tab = 0; compact = false }
     BackHandler(enabled = searching) { closeSearch() }
 
     /* Fold only after 40dp of deliberate travel in one direction */
@@ -319,6 +332,7 @@ private fun Screen() {
     Box(Modifier.fillMaxSize().background(bg)) {
         /* Everything inside this box is what the glass blurs */
         Box(Modifier.fillMaxSize().hazeSource(haze).prismalGlassLayer(glass).background(bg)) {
+            WallpaperLayer(p.dark)
             /* every tab stays composed once built, so a switch only has to place it */
             var built by remember { mutableStateOf(setOf(tab)) }
             LaunchedEffect(Unit) {
@@ -365,6 +379,15 @@ private fun Screen() {
 
             SettingsSubPage(p.music(), visible = tab == 2 && !searching)
 
+            AnimatedVisibility(
+                visible = Discover.open,
+                enter = slideInHorizontally(tween(440, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { it },
+                exit = slideOutHorizontally(tween(340, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { it }
+            ) {
+                val saved = vm.library.collectAsStateWithLifecycle().value.artists
+                DiscoverScreen(vm, p.music(), saved)
+            }
+
             /* artist / album / playlist pages sit over the tabs, under the dock */
             DetailHost(vm)
         }
@@ -376,9 +399,9 @@ private fun Screen() {
             compact = compact && !searching,
             query = query,
             onQuery = { query = it; SearchUi.submitted = false; vm.onQuery(it) },
-            onTab = { tab = it; compact = false; vm.closePages() },
+            onTab = { tab = it; compact = false; Discover.open = false; vm.closePages() },
             onExpand = { compact = false },
-            onSearch = { searching = true; compact = false; vm.closePages() },
+            onSearch = { searching = true; compact = false; Discover.open = false; vm.closePages() },
             onCloseSearch = { closeSearch() },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -390,12 +413,18 @@ private fun Screen() {
             derivedStateOf { searching && searchList.canScrollBackward || !searching && lists[tab].canScrollBackward }
         }
         val paged = vm.pages.collectAsStateWithLifecycle().value.isNotEmpty()
-        StatusShade(haze, if (searching) searchList else lists[tab], moved && !paged && !searching, p.bg)
+        StatusShade(haze, if (searching) searchList else lists[tab], moved && !paged && !searching && !Discover.open && !(tab == 2 && SettingsNav.open != null), p.bg)
+
+        /* the settings search stays where it is, clear of the clock and above the header blur */
+        AnimatedVisibility(tab == 2 && !searching && !paged && !Discover.open && SettingsNav.open == null, enter = fadeIn(tween(220)), exit = fadeOut(tween(140))) {
+            SettingsSearchBar(p.music(), haze)
+        }
 
         CoverSheet(haze)
         FontCardHost(haze)
         AccentPickerHost()
         SongZoomHost(vm, haze)
+        DismissalHost(haze)
         PlaylistEditorHost(vm)
         ExitCard(leaving, haze) { leaving = false }
 
@@ -461,7 +490,8 @@ private fun Page(page: Int, state: LazyListState, vm: MusicViewModel, onProfile:
     LazyColumn(
         state = state,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = pagePadding,
+        /* settings cards sit close to the edges, under their pinned search */
+        contentPadding = if (page == 2) PaddingValues(start = 10.dp, end = 10.dp, top = 116.dp, bottom = 204.dp) else pagePadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         /* Settings starts straight at its cards */
@@ -553,7 +583,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
         if (!connected) {
             ConnectYouTubeCard(
                 LocalPalette.current.music(),
-                "See your own mixes, liked songs, playlists and history",
+                "See your mixes, liked songs, playlists and history, all in one place",
                 modifier = Modifier.stagger(0, entering),
             ) { context.openYouTubeConnect() }
         }
@@ -563,7 +593,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
         LaunchedEffect(Unit) { if (home.error != null) vm.refreshHome() }   // the internet is back
         when {
             home.loading && home.shelves.isEmpty() -> StatusRow("Loading your music…", colors, loading = true)
-            home.error != null && home.shelves.isEmpty() -> StatusRow("Couldn't load: ${home.error}. Tap to retry", colors) { vm.refreshHome() }
+            home.error != null && home.shelves.isEmpty() -> StatusRow("${home.error}. Tap to retry", colors) { vm.refreshHome() }
             else -> {}
         }
     }
@@ -571,7 +601,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
         offlineItems(vm)
         return
     }
-    val quick = quickPicks(home.shelves, library.history + library.liked)
+    /* whatever was marked "not interested" stays off Home; search still finds it */
+    val shelves = home.shelves.map { s -> s.copy(items = s.items.filterNot { Reque.isBlocked(it.id) }) }.filter { it.items.isNotEmpty() }
+    val quick = quickPicks(shelves, library.history + library.liked).filterNot { Reque.isBlocked(it.id) }
     item(key = "taste") { TasteShelf(vm) }
     homeOrder().forEach { section -> when (section) {
         "reque" -> {
@@ -579,7 +611,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
                 LaunchedEffect(Unit) { Reque.refresh() }
                 /* the stand-in is taken once, so the cards do not shuffle about while you listen */
                 val standIn = remember(quick.isNotEmpty()) { quick }
-                val picks = Reque.picks.ifEmpty { standIn }
+                val picks = Reque.picks.ifEmpty { standIn }.filterNot { Reque.isBlocked(it.id) }
                 if (picks.isNotEmpty() && Options.flag("personal", true)) Box(Modifier.padding(bottom = 12.dp)) {
                     SuggestionGallery(picks, LocalPalette.current.music()) { vm.playSong(it, picks) }
                 }
@@ -591,31 +623,85 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
             }
         }
         "top" -> {
-            val top = topPicks(home.shelves)
+            val top = topPicks(shelves)
             if (top.isNotEmpty()) item(key = "top-picks") {
                 Box(Modifier.padding(bottom = 12.dp)) { TopPicks(top, LocalPalette.current.music()) { vm.open(it) } }
             }
         }
         "shelves" -> {
             itemsIndexed(
-                home.shelves.filterNot { it.title.equals("Quick picks", ignoreCase = true) }.distinctBy { it.title },
+                shelves.filterNot { it.title.equals("Quick picks", ignoreCase = true) }.distinctBy { it.title },
                 key = { _, shelf -> "shelf-" + shelf.title },
             ) { i, shelf ->
                 ShelfRow(shelf, LocalPalette.current.music(), onOpen = { vm.open(it) }, modifier = Modifier.padding(bottom = 12.dp).stagger(i + 1, entering))
             }
         }
         "artists" -> {
-            if (Reque.artists.isNotEmpty() && Options.flag("personal", true)) item(key = "suggested-artists") {
+            if (Reque.artists.size > 6 && Options.flag("personal", true)) item(key = "suggested-artists") {
                 Box(Modifier.padding(bottom = 12.dp)) {
-                    ShelfRow(Shelf("Suggested artists", Reque.artists), LocalPalette.current.music(), onOpen = { vm.open(it) })
+                    ShelfRow(Shelf("Suggested artists", Reque.artists.drop(6).filterNot { Reque.isBlocked(it.id) }), LocalPalette.current.music(), onOpen = { vm.open(it) })
                 }
             }
         }
     } }
+    /* the foot of Home: what you saved, who you play, and the way into Discover */
+    val liked = (LocalStore.liked + library.liked).distinctBy { it.id }.filterNot { Reque.isBlocked(it.id) }
+    if (liked.isNotEmpty()) item(key = "home-liked") {
+        Box(Modifier.padding(bottom = 12.dp)) {
+            ShelfRow(Shelf("Your liked songs", liked.take(20).map { MediaCard.Song(it) }), LocalPalette.current.music(), onOpen = { vm.open(it) })
+        }
+    }
+    val albums = (Saved.cards.filterIsInstance<MediaCard.Album>() + library.albums).distinctBy { it.id }.filterNot { Reque.isBlocked(it.id) }
+    if (albums.isNotEmpty()) item(key = "home-albums") {
+        Box(Modifier.padding(bottom = 12.dp)) {
+            ShelfRow(Shelf("Saved albums", albums), LocalPalette.current.music(), onOpen = { vm.open(it) })
+        }
+    }
+    val followed = (Saved.cards.filterIsInstance<MediaCard.Artist>() + library.artists).distinctBy { it.id }
+    val favourites = (Reque.artists.take(6) + followed).distinctBy { it.id }.filterNot { Reque.isBlocked(it.id) }
+    if (favourites.isNotEmpty()) item(key = "home-top-artists") {
+        Box(Modifier.padding(bottom = 12.dp)) {
+            ShelfRow(Shelf("Your top artists", favourites), LocalPalette.current.music(), onOpen = { vm.open(it) })
+        }
+    }
+    item(key = "home-discover") {
+        DiscoverDoor(favourites) { Discover.open = true }
+    }
     item(key = "home-more") {
         val colors = LocalPalette.current.music()
         if (home.loadingMore) StatusRow("Loading more sections…", colors, loading = true)
         else if (home.shelves.isNotEmpty()) StatusRow("${home.shelves.size} sections • tap to refresh", colors) { vm.refreshHome() }
+    }
+}
+
+/** The way into Discover, showing a few of the faces inside. */
+@Composable
+private fun DiscoverDoor(artists: List<MediaCard>, open: () -> Unit) {
+    Row(
+        Modifier
+            .padding(bottom = 8.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF4F46E5), Color(0xFFC026D3), Color(0xFFF97316))))
+            .clickable(onClick = open)
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Discover", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Releases, videos and pictures from your artists", color = Color.White.copy(.85f), fontSize = 12.sp, lineHeight = 16.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.width(76.dp).height(40.dp)) {
+            artists.take(3).forEachIndexed { i, card ->
+                AsyncImage(
+                    card.thumbnail, null,
+                    Modifier.padding(start = (i * 18).dp).size(40.dp).clip(CircleShape).border(2.dp, Color.White, CircleShape),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
+        Icon(Ios.ChevronRight, null, tint = Color.White, modifier = Modifier.size(18.dp))
     }
 }
 

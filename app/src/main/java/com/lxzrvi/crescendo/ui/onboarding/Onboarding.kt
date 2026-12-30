@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.onboarding
 
+import androidx.compose.ui.unit.IntOffset
 import com.lxzrvi.crescendo.ui.Ios
 import android.content.Intent
 import android.net.Uri
@@ -83,7 +84,7 @@ import com.lxzrvi.crescendo.ui.theme.Inter
 import kotlinx.coroutines.delay
 
 // Design Tokens matching the HTML version
-private val CrescendoRed = Color(0xFFDF2531)
+private val CrescendoRed = Color(0xFF3B82F6)   // the app's blue
 private val CrescendoBlack = Color(0xFF000000)
 private val CrescendoWhite = Color(0xFFFFFFFF)
 private val CrescendoGray = Color(0xFF888888)
@@ -94,7 +95,7 @@ private val ErrorText = Color(0xFFFF6B74)
 private val SuccessText = Color(0xFF6EE7B7)
 
 // Inter, bundled in res/font (see ui/theme/Theme.kt)
-private val InterFontFamily get() = Inter
+private val InterFontFamily get() = com.lxzrvi.crescendo.ui.theme.AppFont.POPPINS.family
 
 private const val GITHUB_URL = "https://github.com/lxzrvi/Crescendo"
 // Opened via the mail app only; the address itself is never rendered on screen.
@@ -156,22 +157,6 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                 .widthIn(max = 440.dp)
                 .padding(start = 26.dp, end = 26.dp, top = 24.dp, bottom = 18.dp)
         ) {
-            // HEADER (counter aligned right, no logo)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Text(
-                    text = currentRoute.counter,
-                    fontFamily = InterFontFamily,
-                    fontSize = 10.sp,
-                    letterSpacing = 2.sp,
-                    color = Color(0xFF777777)
-                )
-            }
-
             // PAGES
             Box(
                 modifier = Modifier
@@ -182,13 +167,11 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                 AnimatedContent(
                     targetState = currentRoute,
                     transitionSpec = {
+                        /* a straight push: the new page comes from the right, back comes from the left */
                         val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                        val enter = fadeIn(tween(320, delayMillis = 60, easing = LinearOutSlowInEasing)) +
-                            slideInHorizontally(spring(dampingRatio = 1f, stiffness = 380f)) { dir * it / 7 } +
-                            scaleIn(initialScale = 0.97f, animationSpec = tween(320, delayMillis = 60, easing = LinearOutSlowInEasing))
-                        val exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -dir * it / 9 }
-                        (enter togetherWith exit).using(SizeTransform(clip = false))
+                        val move = tween<IntOffset>(360, easing = FastOutSlowInEasing)
+                        (slideInHorizontally(move) { dir * it } togetherWith slideOutHorizontally(move) { -dir * it })
+                            .using(SizeTransform(clip = false))
                     },
                     label = "PageTransition"
                 ) { route ->
@@ -220,23 +203,6 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                 }
             }
 
-            // FOOTER (only © CRESCENDO 2026)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp),
-                verticalArrangement = Arrangement.Bottom
-            ) {
-                HorizontalDivider(thickness = 1.dp, color = Color(0xFF202020))
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "© CRESCENDO 2026",
-                    fontFamily = InterFontFamily,
-                    fontSize = 9.sp,
-                    letterSpacing = 1.sp,
-                    color = Color(0xFF666666)
-                )
-            }
         }
 
         // TOAST BANNER
@@ -366,12 +332,10 @@ private fun HomePage(onGetStarted: () -> Unit) {
     ) {
         CrescendoLogoCanvas(modifier = Modifier.size(76.dp))
         Spacer(modifier = Modifier.height(28.dp))
-        EyebrowText("WELCOME TO CRESCENDO")
-        Spacer(modifier = Modifier.height(19.dp))
         HeadlineText(prefix = "Feel every\n", highlight = "frequency.")
         Spacer(modifier = Modifier.height(16.dp))
         DescriptionText(
-            "Music is more than sound. It's a feeling.\nDiscover a different way to experience\nmusic, designed around you."
+            "Music designed around you."
         )
         Spacer(modifier = Modifier.height(25.dp))
         PrimaryRedButton(
@@ -393,11 +357,9 @@ private fun PermissionPage(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.Center
     ) {
-        EyebrowText("YOUR PRIVACY MATTERS")
-        Spacer(modifier = Modifier.height(14.dp))
         HeadlineText(prefix = "Your music.\n", highlight = "Your choice.")
         Spacer(modifier = Modifier.height(12.dp))
-        DescriptionText("Choose the access you need.\nNothing is accessed automatically in this demo.")
+        DescriptionText("Choose the access you need.")
         Spacer(modifier = Modifier.height(16.dp))
 
         PermissionRow(Ios.Folder, "Files & Media", "Select music files from your device for offline use.")
@@ -488,7 +450,7 @@ private fun DetailsPage(
         title = "Your data stays yours.",
         body = "Permissions are opt-in and no files are read automatically without your explicit action.",
         items = listOf(
-            "Authentication is handled through Firebase Auth when configured.",
+            "Signing in to YouTube Music is optional.",
             "Guest mode lets you explore without storing profile data."
         )
     )
@@ -499,11 +461,9 @@ private fun DetailsPage(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.Center
     ) {
-        EyebrowText("GET TO KNOW US")
-        Spacer(modifier = Modifier.height(14.dp))
         HeadlineText(prefix = "More than\n", highlight = "just music.")
         Spacer(modifier = Modifier.height(12.dp))
-        DescriptionText("Built around simplicity, freedom and sound.\nWelcome to the Crescendo experience.")
+        DescriptionText("Simplicity, freedom and sound.")
 
         Text(
             text = "DISCOVER",
@@ -550,7 +510,7 @@ private fun DetailsPage(
                     Icon(
                         imageVector = Lucide.Github,
                         contentDescription = null,
-                        tint = CrescendoWhite,
+                        tint = CrescendoRed,
                         modifier = Modifier.size(17.dp)
                     )
                     Text("Star on GitHub", fontFamily = InterFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = CrescendoWhite)

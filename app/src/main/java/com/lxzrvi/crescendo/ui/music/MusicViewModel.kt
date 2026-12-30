@@ -111,7 +111,7 @@ class MusicViewModel(
         homeJob = viewModelScope.launch {
             _home.value = _home.value.copy(loading = true, error = null)
             val first = runCatching { source.home() }.getOrElse {
-                _home.value = _home.value.copy(loading = false, error = it.message ?: "Couldn't load")
+                _home.value = _home.value.copy(loading = false, error = com.lxzrvi.crescendo.data.plain(it, "Couldn't load"))
                 return@launch
             }
             val shelves = ArrayList(first.shelves)
@@ -178,7 +178,7 @@ class MusicViewModel(
         _search.value = _search.value.copy(loading = true, error = null)
         runCatching { source.search(q) }
             .onSuccess { _search.value = _search.value.copy(loading = false, groups = it) }
-            .onFailure { _search.value = _search.value.copy(loading = false, error = it.message ?: "Search failed") }
+            .onFailure { _search.value = _search.value.copy(loading = false, error = com.lxzrvi.crescendo.data.plain(it, "Search failed")) }
     }
 
     /** Tap on any card: songs start radio, everything else opens its page (growing out of the tapped cover). */

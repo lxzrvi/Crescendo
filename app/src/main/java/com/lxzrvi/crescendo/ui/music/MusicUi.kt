@@ -1,5 +1,15 @@
 package com.lxzrvi.crescendo.ui.music
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextAlign
@@ -146,7 +156,7 @@ fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, mod
                         .width(156.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .combinedClickable(
-                            onLongClick = if (card is MediaCard.Song) ({ hold.open(card.track) }) else null,
+                            onLongClick = { hold.openCard(card) },
                         ) { cover.remember(if (card is MediaCard.Artist) 78f else 14f); onOpen(card) }
                         .then(hold.modifier),
                 ) {
@@ -182,13 +192,17 @@ fun ShelfRow(shelf: Shelf, colors: MusicColors, onOpen: (MediaCard) -> Unit, mod
 }
 
 /** Artists as a row of faces. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ArtistCircles(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) -> Unit) {
     LazyRow(modifier = Modifier.bleed(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         items(cards, key = { it.id }) { card ->
             val cover = remember { CoverSpot() }
+            val hold = rememberHold(colors.fg.luminance() > .5f)
             Column(
-                Modifier.width(96.dp).clip(RoundedCornerShape(16.dp)).clickable { cover.remember(48f); onOpen(card) },
+                Modifier.width(96.dp).clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(onLongClick = { hold.openCard(card) }) { cover.remember(48f); onOpen(card) }
+                    .then(hold.modifier),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Artwork(card.thumbnail, 96.dp, colors, CircleShape, Ios.User, cover.track())
@@ -220,7 +234,7 @@ fun MediaRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
-                onLongClick = if (card is MediaCard.Song) ({ hold.open(card.track) }) else null,
+                onLongClick = { hold.openCard(card) },
             ) { cover.remember(if (card is MediaCard.Artist) 24f else 10f); onClick() }
             .then(hold.modifier)
             .padding(horizontal = 2.dp, vertical = 5.dp),
@@ -282,30 +296,47 @@ fun TrackRow(track: Track, colors: MusicColors, modifier: Modifier = Modifier, o
     )
 }
 
-/** Call-to-action shown when no YouTube session is connected. */
+/** Shown while no YouTube account is connected: a card whose colours drift slowly. */
 @Composable
 fun ConnectYouTubeCard(colors: MusicColors, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Row(
+    val drift = rememberInfiniteTransition(label = "connect")
+    val move by drift.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Reverse), label = "drift",
+    )
+    val context = LocalContext.current
+    /* YouTube's own artwork, used when res/drawable/youtube_official is added from their brand pages */
+    val official = remember { context.resources.getIdentifier("youtube_official", "drawable", context.packageName) }
+    Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(colors.surface)
+            .clip(RoundedCornerShape(24.dp))
+            .drawBehind {
+                val x = size.width * move
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFFE11D48), Color(0xFF9333EA), Color(0xFF2563EB), Color(0xFFDB2777)),
+                        start = Offset(x - size.width, 0f), end = Offset(x + size.width, size.height),
+                    )
+                )
+                drawCircle(Color.White.copy(.12f), size.width * .34f, Offset(size.width * (1f - move * .5f), size.height * .1f))
+                drawCircle(Color.White.copy(.09f), size.width * .26f, Offset(size.width * (.1f + move * .4f), size.height))
+            }
             .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(18.dp),
     ) {
-        Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(colors.fg),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Lucide.Youtube, null, tint = colors.surface, modifier = Modifier.size(20.dp))
+        if (official != 0) {
+            Image(painterResource(official), "YouTube", Modifier.height(34.dp), contentScale = ContentScale.FillHeight)
+        } else {
+            Icon(Lucide.Youtube, "YouTube", tint = Color.White, modifier = Modifier.size(34.dp))
         }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Connect YouTube Music", color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = colors.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(12.dp))
+        Text("Connect your account to Crescendo", color = Color.White, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(subtitle, color = Color.White.copy(.86f), fontSize = 12.sp, lineHeight = 17.sp)
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.clip(CircleShape).background(Color.White).padding(horizontal = 18.dp, vertical = 9.dp)) {
+            Text("Connect YouTube Music", color = Color(0xFF111111), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
-        Icon(Ios.ChevronRight, null, tint = colors.muted, modifier = Modifier.size(18.dp))
     }
 }
 

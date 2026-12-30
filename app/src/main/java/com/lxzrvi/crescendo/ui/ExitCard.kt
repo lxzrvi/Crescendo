@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -55,14 +57,25 @@ internal fun ExitCard(visible: Boolean, haze: HazeState, onStay: () -> Unit) {
                     .padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("Leaving so soon?", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                val playing = remember { CRIPlayerManager.state.value.playing }
                 Text(
-                    if (CRIPlayerManager.state.value.playing) "Your music will keep playing in the background."
+                    if (playing) "Your song is still playing" else "Leaving so soon?",
+                    color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+                )
+                Text(
+                    if (playing) "Should the music stop with the app, or keep you company after it closes?"
                     else "There is always one more song waiting for you.",
                     color = Color.White.copy(.7f), fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 8.dp),
                 )
-                Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (playing) Column(Modifier.fillMaxWidth().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Choice("Keep playing", Color.White, Color.Black, Modifier.fillMaxWidth()) { context.activity()?.finish() }
+                    Choice("Stop music and close", Color.White.copy(.14f), Color.White, Modifier.fillMaxWidth()) {
+                        CRIPlayerManager.pause()
+                        context.activity()?.finish()
+                    }
+                    Choice("Cancel", Color.Transparent, Color.White.copy(.7f), Modifier.fillMaxWidth(), onStay)
+                } else Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Choice("Cancel", Color.White.copy(.14f), Color.White, Modifier.weight(1f), onStay)
                     Choice("Okay", Color.White, Color.Black, Modifier.weight(1f)) { context.activity()?.finish() }
                 }

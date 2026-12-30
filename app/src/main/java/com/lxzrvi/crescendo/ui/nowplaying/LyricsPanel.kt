@@ -1,5 +1,8 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.text.TextStyle
@@ -234,8 +237,9 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
                 val other = translated?.getOrNull(i)?.takeIf { it.isNotBlank() && !it.equals(item.text, true) }
                 val size = LyricsHub.size
                 Column {
-                    Text(if (other != null && !LyricsHub.both) other else item.text, fontSize = size.sp, lineHeight = (size * 1.32f).sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.92f))
-                    if (other != null && LyricsHub.both) Text(other, fontSize = (size * .72f).sp, lineHeight = (size * .98f).sp, color = Color.White.copy(.62f))
+                    val shownText = if (other != null && !LyricsHub.both) other else item.text
+                    Text(shownText, fontSize = size.sp, lineHeight = leading(shownText, size), style = unclipped(), fontWeight = FontWeight.SemiBold, color = Color.White.copy(.92f))
+                    if (other != null && LyricsHub.both) Text(other, fontSize = (size * .72f).sp, lineHeight = leading(other, size * .72f), style = unclipped(), color = Color.White.copy(.62f))
                 }
             }
         }
@@ -284,16 +288,29 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
                 if ((effect == LyricsEffect.WORDS || effect == LyricsEffect.SWEEP) && model.synced && first == item.text) {
                     Words(item, lines.getOrNull(i + 1)?.startMs, on, main, effect == LyricsEffect.SWEEP) { model.lyricTime() }
                 } else {
-                    Text(first, fontSize = main.sp, lineHeight = (main * 1.28f).sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(first, fontSize = main.sp, lineHeight = leading(first, main), fontWeight = FontWeight.Bold, color = Color.White, style = unclipped())
                 }
                 if (other != null && LyricsHub.both) Text(
-                    other, fontSize = (main * .62f).sp, lineHeight = (main * .86f).sp, fontWeight = FontWeight.SemiBold,
+                    other, fontSize = (main * .62f).sp, lineHeight = leading(other, main * .62f), style = unclipped(), fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(.72f), modifier = Modifier.padding(top = 3.dp),
                 )
             }
         }
     }
 }
+
+/** Hindi and its neighbours stack marks above and below the letters, so their lines need more room. */
+internal fun leading(text: String, size: Float): TextUnit =
+    (size * if (text.any { it.code in 0x0900..0x0DFF }) 1.7f else 1.3f).sp
+
+/** Keeps the space above the first line and under the last, where those marks sit. */
+internal val Unclipped = TextStyle(
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+    platformStyle = PlatformTextStyle(includeFontPadding = true),
+)
+
+@Composable
+internal fun unclipped(): TextStyle = LocalTextStyle.current.merge(Unclipped)
 
 /** Timed words of a line; guessed from the line's own span when the provider has none. */
 private fun timing(line: LyricLine, nextStart: Long?): List<LyricWord> {
@@ -328,8 +345,8 @@ internal fun Words(line: LyricLine, nextStart: Long?, on: Boolean, size: Float, 
             fun progress() = ((now() - word.startMs) / (word.endMs - word.startMs).coerceAtLeast(180).toFloat()).coerceIn(0f, 1f)
             val style = @Composable { modifier: Modifier ->
                 Text(
-                    word.text, fontSize = size.sp, lineHeight = (size * 1.28f).sp, fontWeight = FontWeight.Bold,
-                    color = Color.White, modifier = modifier,
+                    word.text, fontSize = size.sp, lineHeight = leading(word.text, size), fontWeight = FontWeight.Bold,
+                    color = Color.White, style = unclipped(), modifier = modifier,
                 )
             }
             if (!sweep) style(Modifier.graphicsLayer {

@@ -64,7 +64,7 @@ fun TopPicks(cards: List<MediaCard>, colors: MusicColors, onOpen: (MediaCard) ->
                 Box(
                     Modifier.size(width = 232.dp, height = 320.dp).clip(RoundedCornerShape(14.dp))
                         .combinedClickable(
-                            onLongClick = if (card is MediaCard.Song) ({ hold.open(card.track) }) else null,
+                            onLongClick = { hold.openCard(card) },
                         ) { spot.remember(14f); onOpen(card) }
                         .then(hold.modifier)
                         .background(colors.surface)

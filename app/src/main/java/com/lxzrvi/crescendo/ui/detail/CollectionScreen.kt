@@ -157,7 +157,7 @@ internal fun CollectionScreen(
         failed = null
         runCatching { vm.collectionDetail(card) }
             .onSuccess { detail = it; loadedAt = System.currentTimeMillis(); if (it == null) failed = "Couldn't open this" }
-            .onFailure { failed = it.message ?: "Couldn't open this" }
+            .onFailure { failed = com.lxzrvi.crescendo.data.plain(it, "Couldn't open this") }
     }
 
     val isList = card is MediaCard.Playlist

@@ -103,7 +103,6 @@ fun ArtworkSettingsCard(colors: MusicColors, modifier: Modifier = Modifier) {
                     )
                 }
                 Toggle(colors, "Sharpen thumbnails", "Ask for larger copies of blurry pictures; uses a bit more data", CRIArtworkSettings.sharpen) { CRIArtworkSettings.sharpen = it }
-                Toggle(colors, "Manual Replacement", "“Custom artwork…” in the Now Playing menu", CRIArtworkSettings.manualReplacement) { CRIArtworkSettings.manualReplacement = it }
 
                 Text("Cache Limit", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

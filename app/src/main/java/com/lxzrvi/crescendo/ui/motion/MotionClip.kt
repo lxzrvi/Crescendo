@@ -1,7 +1,6 @@
 package com.lxzrvi.crescendo.ui.motion
 
 import android.graphics.Matrix
-import android.net.Uri
 import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,40 +18,43 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.lxzrvi.crescendo.data.MotionClips
-import java.io.File
 import kotlin.math.max
 
 /**
- * A muted twelve-second loop, cropped to fill. It stays invisible until its first frame is on screen,
+ * A muted loop, cropped to fill. It stays invisible until its first frame is on screen,
  * so the still picture underneath is what shows whenever there is no clip.
  */
 @Composable
-fun MotionClip(key: String, name: String, artist: String, modifier: Modifier) {
-    val context = LocalContext.current
-    var file by remember(key) { mutableStateOf<File?>(null) }
-    LaunchedEffect(key) { file = MotionClips.file(context, key, name, artist) }
-    file?.let { Loop(it, modifier) }
+fun MotionClip(title: String, artist: String, album: String?, modifier: Modifier) {
+    var link by remember(title, artist, album) { mutableStateOf<String?>(null) }
+    LaunchedEffect(title, artist, album) {
+        link = MotionClips.find(title, artist, album)?.let { it.tall ?: it.square }
+    }
+    link?.let { Loop(it, modifier) }
 }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Loop(file: File, modifier: Modifier) {
+private fun Loop(link: String, modifier: Modifier) {
     val context = LocalContext.current
-    var shown by remember(file) { mutableStateOf(false) }
-    var frame by remember(file) { mutableStateOf<VideoSize?>(null) }
-    val player = remember(file) {
+    var shown by remember(link) { mutableStateOf(false) }
+    var frame by remember(link) { mutableStateOf<VideoSize?>(null) }
+    val player = remember(link) {
         ExoPlayer.Builder(context).build().apply {
             volume = 0f
             repeatMode = Player.REPEAT_MODE_ONE
-            setMediaItem(
-                MediaItem.Builder().setUri(Uri.fromFile(file)).setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder().setStartPositionMs(10_000).setEndPositionMs(22_000).build()
-                ).build()
+            /* the cover never fills more than a phone's width, so the very large renditions are skipped */
+            trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(1100, 1500).build()
+            setMediaSource(
+                HlsMediaSource.Factory(MotionClips.source(context))
+                    .createMediaSource(MediaItem.Builder().setUri(link).setMimeType(MimeTypes.APPLICATION_M3U8).build())
             )
             prepare()
         }

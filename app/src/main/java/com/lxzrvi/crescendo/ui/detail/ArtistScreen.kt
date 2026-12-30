@@ -135,7 +135,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                 }
             }
             .onSuccess { detail = it }
-            .onFailure { failed = it.message ?: "Couldn't open this artist" }
+            .onFailure { failed = com.lxzrvi.crescendo.data.plain(it, "Couldn't open this artist") }
     }
 
     /* the tapped picture stays the header: swapping in another one after it lands reads as a jump */
@@ -235,7 +235,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
             item(key = "hero") {
                 val heroGlass = rememberPrismalGlassLayer()
                 Box(Modifier.fillMaxWidth()) {
-                    Backdrop(photo, detail?.name ?: card.title, tint, Modifier.matchParentSize().prismalGlassLayer(heroGlass).onGloballyPositioned { report(it.fullBounds(), large(photo)) })
+                    Backdrop(photo, detail?.name ?: card.title, detail?.latest?.title, tint, Modifier.matchParentSize().prismalGlassLayer(heroGlass).onGloballyPositioned { report(it.fullBounds(), large(photo)) })
                     Column(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(status + 440.dp)) {
                     Box(
@@ -449,7 +449,7 @@ internal const val HERO_ZOOM = 1.12f
 
 /** The photo, a little close, down to the tabs; its foot dissolves into whatever the page is there, so no edge can show. */
 @Composable
-private fun Backdrop(photo: Any?, name: String, tint: Tint, modifier: Modifier) {
+private fun Backdrop(photo: Any?, name: String, record: String?, tint: Tint, modifier: Modifier) {
     val at = BiasAlignment(0f, HERO_BIAS)
     Box(
         modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; clip = true }
@@ -471,7 +471,7 @@ private fun Backdrop(photo: Any?, name: String, tint: Tint, modifier: Modifier) 
             AsyncImage(whole(photo), null, zoom, alignment = at, contentScale = ContentScale.Crop)
             AsyncImage(whole(large(photo)), null, zoom, alignment = at, contentScale = ContentScale.Crop)
         }
-        if (name.isNotBlank()) MotionClip("artist:$name", name, "", Modifier.fillMaxSize())
+        if (name.isNotBlank() && record != null) MotionClip(record, name, record, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(heroShade(tint)))
     }
 }

@@ -6,6 +6,7 @@ package com.lxzrvi.crescendo.ui.detail
  * beside it; a button gets the same menu as a popover.
  */
 
+import com.lxzrvi.crescendo.data.MediaCard
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.ColumnScope
 import com.lxzrvi.crescendo.data.UiPrefs
@@ -103,7 +104,11 @@ import kotlinx.coroutines.launch
 // ------------------------------------------------------------------ holding
 
 /** The held item: its own picture and where it was on screen. */
-internal class HeldRequest(val track: Track, val bounds: Rect, val image: ImageBitmap, val dark: Boolean, val source: Any, val corner: Dp? = null)
+internal class HeldRequest(
+    val track: Track, val bounds: Rect, val image: ImageBitmap, val dark: Boolean, val source: Any, val corner: Dp? = null,
+    /** Set when an artist, album or playlist is held instead of a song. */
+    val card: MediaCard? = null,
+)
 
 internal object SongZoom {
     var request by mutableStateOf<HeldRequest?>(null)
@@ -113,7 +118,13 @@ internal object SongZoom {
     fun clear() { request = null }
 }
 
-internal class Hold(val modifier: Modifier, val open: (Track) -> Unit)
+internal class Hold(val modifier: Modifier, private val lift: (Track, MediaCard?) -> Unit) {
+    fun open(track: Track) = lift(track, null)
+    fun openCard(card: MediaCard) {
+        if (card is MediaCard.Song) open(card.track)
+        else lift(Track(card.id, card.title, card.subtitle, thumbnail = card.thumbnail), card)
+    }
+}
 
 /** Put [Hold.modifier] after the clickable of the whole item and call [Hold.open] from its long press. */
 @Composable
@@ -132,13 +143,13 @@ internal fun rememberHold(dark: Boolean, corner: Dp? = null): Hold {
                 if (SongZoom.request?.source !== source) drawLayer(layer)
             }
     }
-    return Hold(modifier) { track ->
+    return Hold(modifier) { track, card ->
         val at = coords[0]?.takeIf { it.isAttached } ?: return@Hold
         /* the whole item, even the part that is off screen */
         val bounds = Rect(at.positionInRoot(), at.size.toSize())
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         scope.launch {
-            runCatching { layer.toImageBitmap() }.getOrNull()?.let { SongZoom.show(HeldRequest(track, bounds, it, dark, source, corner)) }
+            runCatching { layer.toImageBitmap() }.getOrNull()?.let { SongZoom.show(HeldRequest(track, bounds, it, dark, source, corner, card)) }
         }
     }
 }
@@ -192,6 +203,7 @@ private fun SongMenu(
     player: Boolean,
     onLyricsOffset: (() -> Unit)?,
     extras: List<MenuExtra>,
+    onNotInterested: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var page by remember { mutableStateOf(Page.Main) }
@@ -241,7 +253,9 @@ private fun SongMenu(
             } else MenuRow(colors, Ios.Download, if (track.id in Downloads.busy) "Downloading…" else "Download") {
                 Downloads.download(track) { note = it }
             }
-            MenuRow(colors, Ios.ThumbsDown, "Not interested") { Reque.block(track.id); done("You will see it less") }
+            MenuRow(colors, Ios.ThumbsDown, "Not interested") {
+                if (onNotInterested != null) onNotInterested() else { Reque.block(track.id); done("You will see it less") }
+            }
             Separator(colors)
             val artist = track.artist.substringBefore(",").trim()
             if (artist.isNotEmpty()) MenuRow(colors, Ios.User, "Open artist", description = track.artist) { close { onOpenArtist(artist) } }
@@ -426,8 +440,19 @@ private fun HeldContextMenu(request: HeldRequest, vm: MusicViewModel, haze: Haze
                 Modifier.panel(colors, haze).pointerInput(Unit) { detectTapGestures { } }
                     .verticalScroll(rememberScrollState()).padding(vertical = 8.dp)
             ) {
-                SongMenu(
+                /* the card breaks apart where it stood */
+                fun thrown(kind: String) {
+                    Dismissal.throwAway(request.track.id, kind, request.image, request.bounds)
+                    SongZoom.clear()
+                }
+                val card = request.card
+                if (card != null) CardMenu(
+                    card, colors, vm,
+                    onNotInterested = { thrown(if (card is MediaCard.Artist) "artist" else if (card is MediaCard.Album) "album" else "playlist") },
+                    close = ::close,
+                ) else SongMenu(
                     track = request.track, colors = colors,
+                    onNotInterested = { thrown("song") },
                     onStartRadio = { vm.playSong(request.track) },
                     onOpenArtist = { vm.openArtist(it) },
                     close = ::close, player = false, onLyricsOffset = null, extras = emptyList(),

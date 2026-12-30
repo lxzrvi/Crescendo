@@ -1,5 +1,19 @@
 package com.lxzrvi.crescendo.ui.settings
 
+import com.lxzrvi.crescendo.ui.Wallpaper
+import com.lxzrvi.crescendo.ui.WallpaperLayer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.lxzrvi.crescendo.ui.detail.frost
+import dev.chrisbanes.haze.HazeState
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -74,12 +88,41 @@ import kotlinx.coroutines.withContext
 /** The sub-page that is open, by name. */
 object SettingsNav {
     var open by mutableStateOf<String?>(null)
+    var query by mutableStateOf("")
+}
+
+/** The search at the head of Settings: bigger, pinned below the status bar, frosted over what passes under. */
+@Composable
+internal fun SettingsSearchBar(colors: MusicColors, haze: HazeState) {
+    val focus = LocalFocusManager.current
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 8.dp).height(56.dp)
+            .frost(haze, CircleShape, colors.card.copy(.82f)).padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Ios.Search, null, tint = colors.muted, modifier = Modifier.size(22.dp))
+        BasicTextField(
+            SettingsNav.query, { SettingsNav.query = it }, singleLine = true,
+            textStyle = TextStyle(color = colors.fg, fontSize = 17.sp), cursorBrush = SolidColor(colors.fg),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            modifier = Modifier.weight(1f).padding(start = 12.dp),
+            decorationBox = { field ->
+                if (SettingsNav.query.isEmpty()) Text("Search settings", color = colors.muted, fontSize = 17.sp)
+                field()
+            },
+        )
+        if (SettingsNav.query.isNotEmpty()) Icon(
+            Ios.Close, "Clear", tint = colors.muted,
+            modifier = Modifier.clip(CircleShape).clickable { SettingsNav.query = ""; focus.clearFocus() }.padding(6.dp).size(18.dp),
+        )
+    }
 }
 
 private class Opt(val words: String, val draw: @Composable () -> Unit)
 private class Block(val name: String, val opts: List<Opt>)
 
-private fun say(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+internal fun say(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
 private fun open(context: Context, intent: Intent) {
     runCatching { context.startActivity(intent) }.onFailure { say(context, "Nothing on this phone can open that") }
@@ -111,29 +154,20 @@ fun SettingsHome(vm: MusicViewModel, colors: MusicColors) {
     val context = LocalContext.current
     val account by vm.account.collectAsStateWithLifecycle()
     val connected by vm.connected.collectAsStateWithLifecycle()
-    var query by rememberSaveable { mutableStateOf("") }
+    val query = SettingsNav.query
     val connect = { open(context, Intent(context, YouTubeConnectActivity::class.java)) }
     fun logOut() {
-        Confirm.ask = Ask("Log out?", "Your YouTube Music account is disconnected from this app.", "Log out") { vm.disconnectYouTube() }
+        Confirm.ask = Ask(
+            "Are you sure you want to log out?",
+            "Your music library stays safe in your Google account. But suggestions and other things kept on this phone " +
+                "may not be saved, and you may not find them again, so think once more.",
+            "Log out",
+        ) { vm.disconnectYouTube() }
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (Options.int("density") == 1) 14.dp else 22.dp)) {
-        Row(
-            Modifier.fillMaxWidth().clip(CircleShape).background(colors.card).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Ios.Search, null, tint = colors.muted, modifier = Modifier.size(18.dp))
-            BasicTextField(
-                query, { query = it }, singleLine = true,
-                textStyle = TextStyle(color = colors.fg, fontSize = 14.sp), cursorBrush = SolidColor(colors.fg),
-                modifier = Modifier.weight(1f).padding(start = 10.dp),
-                decorationBox = { field ->
-                    if (query.isEmpty()) Text("Search settings...", color = colors.muted, fontSize = 14.sp)
-                    field()
-                },
-            )
-            if (query.isNotEmpty()) Icon(Ios.Close, "Clear", tint = colors.muted, modifier = Modifier.clip(CircleShape).clickable { query = "" }.size(16.dp))
-        }
+        val supportMoved = Options.flag("supportMoved")
+        if (query.isBlank() && !supportMoved) SupportCard(colors, closable = true)
 
         if (query.isBlank()) AccountCard(
             if (connected) account?.name ?: "YouTube Music" else "Sign in",
@@ -141,27 +175,32 @@ fun SettingsHome(vm: MusicViewModel, colors: MusicColors) {
             account?.photoUrl?.takeIf { connected }, colors,
             if (connected) Modifier else Modifier.clickable { connect() },
         ) {
-            Icon(if (connected) Ios.Check else Ios.ChevronRight, null, tint = colors.fg, modifier = Modifier.size(18.dp))
+            if (connected) Box(
+                Modifier.size(40.dp).clip(CircleShape).background(colors.fill).clickable { logOut() }, Alignment.Center,
+            ) { Icon(Ios.Unlink, "Log out", tint = Danger, modifier = Modifier.size(19.dp)) }
+            else Icon(Ios.ChevronRight, null, tint = colors.fg, modifier = Modifier.size(18.dp))
         }
 
         val q = query.trim()
-        blocks(colors, connected, connect, ::logOut).forEach { block ->
+        blocks(colors).forEach { block ->
             val shown = if (q.isEmpty() || block.name.contains(q, true)) block.opts else block.opts.filter { it.words.contains(q, true) }
             if (shown.isNotEmpty()) Column {
                 Label(block.name)
                 Card(colors) { shown.forEach { it.draw() } }
             }
+            /* covers belong with how the app looks */
+            if (query.isBlank() && block.name == "Appearance") Column(Modifier.padding(top = 22.dp)) {
+                Label("Covers and thumbnails")
+                ArtworkSettingsCard(colors)
+            }
         }
-        if (query.isBlank()) Column {
-            Label("Artwork")
-            ArtworkSettingsCard(colors)
-        }
+        if (query.isBlank() && supportMoved) SupportCard(colors, closable = false)
         ConfirmHost(colors)
     }
 }
 
 @Composable
-private fun blocks(colors: MusicColors, connected: Boolean, connect: () -> Unit, logOut: () -> Unit): List<Block> {
+private fun blocks(colors: MusicColors): List<Block> {
     val context = LocalContext.current
     fun opt(words: String, draw: @Composable () -> Unit) = Opt(words, draw)
     fun go(page: String, icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String? = null, words: String = "") =
@@ -171,11 +210,11 @@ private fun blocks(colors: MusicColors, connected: Boolean, connect: () -> Unit,
     val sleep = SleepTimer.label
 
     return listOf(
-        Block("Account", listOf(
-            if (connected) opt("log out sign out account") { Line(colors, Ios.Unlink, "Log out", tone = Danger, click = logOut) }
-            else opt("log in sign in connect account") { Line(colors, Ios.User, "Connect YouTube Music", click = connect) },
-        )),
         Block("Appearance", listOf(
+            opt("now playing player style ios material expressive m3") {
+                Line(colors, Ios.Disc, "Now playing style")
+                Segments(colors, listOf("iOS", "M3 Expressive"), Options.int("npStyle")) { Options.set("npStyle", it) }
+            },
             opt("theme mode light dark system") {
                 Line(colors, Ios.Moon, "Theme")
                 Segments(colors, listOf("Light", "Dark", "System"), listOf(1, 2, 0).indexOf(Options.int("theme")).coerceAtLeast(0)) { Options.set("theme", listOf(1, 2, 0)[it]) }
@@ -200,6 +239,10 @@ private fun blocks(colors: MusicColors, connected: Boolean, connect: () -> Unit,
             opt("status bar blur header") { Toggle(colors, Ios.Cloud, "Header blur", UiPrefs.statusBlur, "Blur what scrolls under the clock") { UiPrefs.statusBlur(it) } },
         )),
         Block("Playback", listOf(
+            opt("online offline mode") {
+                Line(colors, Ios.Wifi, "Mode", "Offline plays only what is on this phone")
+                Segments(colors, listOf("Online", "Offline"), if (Options.flag("offlineMode")) 1 else 0) { Options.set("offlineMode", it == 1) }
+            },
             flag("remember", true, Ios.History, "Remember last played", "Reopen with the same queue and place"),
             opt("autoplay endless radio") {
                 val state by CRIPlayerManager.state.collectAsStateWithLifecycle()
@@ -227,6 +270,18 @@ private fun blocks(colors: MusicColors, connected: Boolean, connect: () -> Unit,
             opt("pitch") { Slide(colors, "Pitch", PlaybackPrefs.pitch, .8f..1.2f, .01f, { "%.2fx".format(it) }) { PlaybackPrefs.pitch(it) } },
             opt("skip silence") { Toggle(colors, Ios.ArrowRight, "Skip silence", PlaybackPrefs.skipSilence, "Jumps over quiet gaps") { PlaybackPrefs.skipSilence(it) } },
             opt("stop when swiped away") { Toggle(colors, Ios.Close, "Stop when app is swiped away", PlaybackPrefs.stopOnClose) { PlaybackPrefs.stopOnClose(it) } },
+        )),
+        Block("Spatial audio", listOf(
+            opt("spatial 3d 8d surround headphones sound") {
+                Line(colors, Ios.Disc, "Spatial audio", "Use headphones. Bass stays centred while voices and beats move")
+                Drop(colors, Ios.Sparkles, "Effect", listOf("Off", "Wide stage", "Front room", "8D orbit", "Voices and beats apart"), Options.int("spatial")) { Options.set("spatial", it) }
+                if (Options.int("spatial") != 0) {
+                    Slide(colors, "Width", Options.float("spatialWidth", .5f), 0f..1.5f, .1f, ::percent) { Options.set("spatialWidth", it) }
+                    Slide(colors, "Bass weight", Options.float("spatialBass"), 0f..1f, .1f, ::percent) { Options.set("spatialBass", it) }
+                }
+                if (Options.int("spatial") >= 2) Slide(colors, "Depth", Options.float("spatialDepth", .7f), .1f..1f, .1f, ::percent) { Options.set("spatialDepth", it) }
+                if (Options.int("spatial") >= 3) Slide(colors, "Seconds per turn", Options.float("spatialTurn", 10f), 4f..24f, 1f, ::secs) { Options.set("spatialTurn", it) }
+            },
         )),
         Block("Audio", listOf(
             opt("audio quality streaming bitrate") {
@@ -297,7 +352,7 @@ private fun blocks(colors: MusicColors, connected: Boolean, connect: () -> Unit,
         )),
         Block("Data and storage", listOf(
             flag("dataSaver", false, Ios.Cloud, "Mobile data saver", "Lowest audio quality on mobile data"),
-            flag("motion", true, Ios.Sparkles, "Moving covers", "A short silent video on the player and artist pages"),
+            flag("motion", true, Ios.Sparkles, "Moving covers", "Apple Music animated artwork, on records that have it"),
             flag("motionWifi", false, Ios.Wifi, "Moving covers on Wi-Fi only"),
             go("storage", Ios.HardDrive, "Storage usage"),
             opt("auto delete cache daily weekly monthly") {
@@ -370,9 +425,11 @@ fun SettingsSubPage(colors: MusicColors, visible: Boolean) {
         enter = slideInHorizontally(tween(320)) { it / 3 } + fadeIn(tween(220)),
         exit = slideOutHorizontally(tween(260)) { it / 3 } + fadeOut(tween(180)),
     ) {
+        Box(Modifier.fillMaxSize().background(colors.bg).pointerInput(Unit) {}) {
+        WallpaperLayer(colors.dark)
         Column(
-            Modifier.fillMaxSize().background(colors.bg).pointerInput(Unit) {}.verticalScroll(rememberScrollState())
-                .padding(PaddingValues(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 204.dp)),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .statusBarsPadding().padding(PaddingValues(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 204.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -386,6 +443,7 @@ fun SettingsSubPage(colors: MusicColors, visible: Boolean) {
             }
             Page(last, colors)
             ConfirmHost(colors)
+        }
         }
     }
 }
@@ -401,7 +459,23 @@ private fun Page(name: String, colors: MusicColors) {
                 Box(Modifier.size(24.dp).clip(CircleShape).background(accent))
             }
         }
-        "ground" -> {
+        "ground" -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            val scope = rememberCoroutineScope()
+            val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                if (uri != null) scope.launch { if (!Wallpaper.choose(context, uri)) say(context, "That picture could not be opened") }
+            }
+            Card(colors) {
+                Line(colors, Ios.Picture, if (Wallpaper.on) "Change picture" else "Use my own picture", click = { pick.launch("image/*") })
+                if (Wallpaper.on) {
+                    Slide(colors, "Blur", Options.float("wallpaperBlur", 12f), 0f..100f, 1f, { "${it.toInt()}" }) { Options.set("wallpaperBlur", it) }
+                    Slide(colors, "Card opacity", Wallpaper.cardAlpha, .2f..1f, .05f, ::percent) { Options.set("cardAlpha", it) }
+                    Line(colors, Ios.Trash, "Remove picture", tone = Danger, click = { Wallpaper.remove(context) })
+                }
+                Line(
+                    colors, Ios.Info, "About the blur",
+                    "Your picture is softened on purpose. Nothing is wrong with it: a sharp picture makes text and buttons harder to read.",
+                )
+            }
             val key = if (colors.dark) "groundDark" else "groundLight"
             Card(colors) {
                 Toggle(colors, Ios.Picture, "Default", Options.int(key) == 0) { Options.set(key, if (it) 0 else (if (colors.dark) DarkGrounds[2] else LightGrounds[1]).toInt()) }
@@ -411,7 +485,12 @@ private fun Page(name: String, colors: MusicColors) {
         "crossfade" -> Card(colors) {
             val seconds = PlaybackPrefs.crossfade
             Toggle(colors, Ios.Shuffle, "Crossfade", seconds > 0, "The next song starts under the end of this one") { PlaybackPrefs.crossfade(if (it) 6 else 0) }
-            if (seconds > 0) Slide(colors, "Length", seconds.toFloat(), 1f..12f, 1f, ::secs) { if (it.toInt() != PlaybackPrefs.crossfade) PlaybackPrefs.crossfade(it.toInt()) }
+            if (seconds > 0) {
+                Slide(colors, "Length", seconds.toFloat(), 1f..30f, 1f, ::secs) { if (it.toInt() != PlaybackPrefs.crossfade) PlaybackPrefs.crossfade(it.toInt()) }
+                Drop(colors, Ios.Sparkles, "Blend style", listOf("Even (recommended)", "Straight", "Gentle", "Full overlap", "Early entry"), Options.int("fadeCurve")) { Options.set("fadeCurve", it) }
+                Slide(colors, "Skip quiet ending", Options.float("fadeTrim"), 0f..10f, 1f, ::secs) { Options.set("fadeTrim", it) }
+                Toggle(colors, null, "Keep albums gapless", Options.flag("fadeAlbums"), "No blend between songs of one album") { Options.set("fadeAlbums", it) }
+            }
         }
         "fade" -> Card(colors) {
             Toggle(colors, Ios.Speaker, "Fade in and out", Options.flag("fade")) { Options.set("fade", it) }

@@ -1,5 +1,18 @@
 package com.lxzrvi.crescendo.ui.settings
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import com.lxzrvi.crescendo.ui.nowplaying.softBlur
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -65,7 +78,10 @@ internal val Danger = Color(0xFFEF4444)
 private val Grey = Color(0xFF8E8E93)
 
 internal val MusicColors.dark: Boolean get() = bg.luminance() < .5f
-internal val MusicColors.card: Color get() = if (dark) Color(0xFF141414) else Color.White
+internal val MusicColors.card: Color
+    get() = (if (dark) Color(0xFF141414) else Color.White).let {
+        if (com.lxzrvi.crescendo.ui.Wallpaper.on) it.copy(alpha = com.lxzrvi.crescendo.ui.Wallpaper.cardAlpha) else it
+    }
 
 /** The chosen accent, or the cover's while it has a colour of its own, or plain blue. */
 internal val accent: Color
@@ -94,7 +110,7 @@ internal fun Label(text: String) {
 
 @Composable
 internal fun Card(colors: MusicColors, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(colors.card).padding(6.dp)) { content() }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(colors.card).padding(4.dp)) { content() }
 }
 
 private val compact: Boolean get() = Options.int("density") == 1
@@ -178,7 +194,7 @@ internal fun Drop(colors: MusicColors, icon: ImageVector, title: String, options
             Badge(colors, options.getOrElse(chosen) { "" })
             Icon(Ios.ChevronDown, null, tint = Grey, modifier = Modifier.padding(start = 8.dp).size(15.dp).graphicsLayer { rotationZ = turn })
         }
-        AnimatedVisibility(open) {
+        Unfold(open) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -186,6 +202,33 @@ internal fun Drop(colors: MusicColors, icon: ImageVector, title: String, options
                 options.forEachIndexed { i, name -> Pill(colors, name, i == chosen, tick = true) { tick(); pick(i); open = false } }
             }
         }
+    }
+}
+
+/**
+ * Opens softly: the room grows with a long ease while what is inside comes into focus, and its lower
+ * edge stays feathered until it has arrived, so there is never a hard cut.
+ */
+@Composable
+internal fun Unfold(open: Boolean, content: @Composable () -> Unit) {
+    val ease = CubicBezierEasing(.2f, 0f, 0f, 1f)
+    AnimatedVisibility(
+        open,
+        enter = expandVertically(tween(460, easing = ease), expandFrom = Alignment.Top) + fadeIn(tween(300, delayMillis = 60)),
+        exit = shrinkVertically(tween(360, easing = ease), shrinkTowards = Alignment.Top) + fadeOut(tween(220)),
+    ) {
+        val there by transition.animateFloat({ tween(440, easing = ease) }, label = "focus") { if (it == EnterExitState.Visible) 1f else 0f }
+        Box(
+            Modifier.softBlur { (1f - there) * 18.dp.toPx() }
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    if (there < .995f) drawRect(
+                        Brush.verticalGradient(0f to Color.Black, (there * .9f) to Color.Black, 1f to Color.Black.copy(there)),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+        ) { content() }
     }
 }
 

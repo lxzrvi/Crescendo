@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import com.lxzrvi.crescendo.data.Options
+import kotlin.math.sqrt
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -50,9 +52,16 @@ class CRICrossfader(
         if (seconds == 0 || !main.isPlaying || !main.hasNextMediaItem() || main.repeatMode == Player.REPEAT_MODE_ONE) return
         val length = main.duration
         val span = seconds * 1000L
-        if (length <= span * 3) return
+        if (length <= span * 2) return
+        /* an album can be left running on as it was made */
+        val albumNow = main.currentMediaItem?.mediaMetadata?.albumTitle?.toString().orEmpty()
+        if (Options.flag("fadeAlbums") && albumNow.isNotEmpty() &&
+            albumNow == main.getMediaItemAt(main.nextMediaItemIndex).mediaMetadata.albumTitle?.toString()
+        ) return
+        /* the quiet tail of a song can be cut: the change then begins that much earlier */
+        val trim = (Options.float("fadeTrim") * 1000).toLong()
         val left = length - main.currentPosition
-        if (left > span + 10_000) return
+        if (left > span + trim + 10_000) return
         val next = main.nextMediaItemIndex
         val key = main.currentMediaItem?.mediaId + ">" + main.getMediaItemAt(next).mediaId
         val other = spare()
@@ -66,7 +75,7 @@ class CRICrossfader(
             loaded = other
             return
         }
-        if (left <= span && left > 400 && other.playbackState == Player.STATE_READY) cross(main, other, left)
+        if (left <= span + trim && left > trim + 400 && other.playbackState == Player.STATE_READY) cross(main, other, left - trim)
     }
 
     private fun cross(old: ExoPlayer, next: ExoPlayer, length: Long) {
@@ -87,14 +96,26 @@ class CRICrossfader(
                 /* while the new song is not sounding yet the old one stays at full level */
                 if (next.isPlaying) gone += now - last
                 last = now
-                val t = (gone.toFloat() / length).coerceIn(0f, 1f) * (PI.toFloat() / 2)
-                next.volume = volume * sin(t)
-                old.volume = volume * cos(t)
+                val (out, into) = levels((gone.toFloat() / length).coerceIn(0f, 1f), Options.int("fadeCurve"))
+                next.volume = volume * into
+                old.volume = volume * out
                 if (old.playbackState == Player.STATE_ENDED && next.isPlaying && gone > length / 2) break
             }
             finish()
         }
         fade = Fading(old, next, volume, job)
+    }
+
+    /** How loud the ending and the beginning are, [x] of the way through. */
+    private fun levels(x: Float, curve: Int): Pair<Float, Float> {
+        val quarter = PI.toFloat() / 2
+        return when (curve) {
+            1 -> (1f - x) to x                                                  // straight
+            2 -> (x * x * (3 - 2 * x)).let { cos(it * quarter) to sin(it * quarter) }   // gentle start and end
+            3 -> (if (x < .5f) 1f else cos((x - .5f) * 2 * quarter)) to (if (x < .5f) sin(x * 2 * quarter) else 1f)   // both full in the middle
+            4 -> (1f - x) * (1f - x) to sqrt(x)                                 // the new song steps in early
+            else -> cos(x * quarter) to sin(x * quarter)                        // even loudness
+        }
     }
 
     /** Ends an overlap at once: the new song at full level, the old one gone. */

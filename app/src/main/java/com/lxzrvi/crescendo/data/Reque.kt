@@ -6,6 +6,7 @@ package com.lxzrvi.crescendo.data
  * Nothing leaves the device apart from the ordinary YouTube Music radio and search requests.
  */
 
+import androidx.compose.runtime.mutableStateListOf
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
@@ -30,7 +31,7 @@ object Reque {
     private var prefs: SharedPreferences? = null
     private val scope = MainScope()
     private val heard = LinkedHashMap<String, Heard>()
-    private val blocked = HashSet<String>()
+    private val blocked = mutableStateListOf<String>()   // observed, so a hidden card leaves at once
     /* how often a suggestion was shown without being played */
     private val shown = HashMap<String, Int>()
 
@@ -87,10 +88,16 @@ object Reque {
     }
 
     fun block(id: String) {
-        blocked.add(id)
-        picks = picks.filterNot { it.id == id }
+        if (id !in blocked) blocked.add(id)
         save()
     }
+
+    fun unblock(id: String) {
+        blocked.remove(id)
+        save()
+    }
+
+    fun isBlocked(id: String) = id in blocked
 
     private fun artistOf(name: String) = name.split(",", "&", "•").first().trim().lowercase()
 
