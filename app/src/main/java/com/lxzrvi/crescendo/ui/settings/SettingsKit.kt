@@ -235,8 +235,8 @@ internal fun Slide(
     val a = accent
     val span = range.endInclusive - range.start
     val part = ((value - range.start) / span).coerceIn(0f, 1f)
-    fun at(x: Float, width: Float, thumb: Float) {
-        val raw = range.start + ((x - thumb / 2) / (width - thumb)).coerceIn(0f, 1f) * span
+    fun at(x: Float, width: Float) {
+        val raw = range.start + (x / width).coerceIn(0f, 1f) * span
         apply((Math.round(raw / step) * step).coerceIn(range.start, range.endInclusive))
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -246,18 +246,17 @@ internal fun Slide(
         }
         Box(
             Modifier.padding(top = 8.dp).fillMaxWidth().height(28.dp)
+                /* no thumb: a thick track whose filled part ends in a round tip */
                 .drawBehind {
-                    val h = 6.dp.toPx()
-                    val r = 11.dp.toPx()
-                    val x = r + part * (size.width - 2 * r)
+                    val h = 12.dp.toPx()
                     val y = (size.height - h) / 2
-                    drawRoundRect(colors.fill, Offset(0f, y), Size(size.width, h), CornerRadius(h / 2))
-                    drawRoundRect(a, Offset(0f, y), Size(x, h), CornerRadius(h / 2))
-                    drawCircle(a, r, Offset(x, size.height / 2))
+                    val round = CornerRadius(h / 2)
+                    drawRoundRect(colors.fill, Offset(0f, y), Size(size.width, h), round)
+                    drawRoundRect(a, Offset(0f, y), Size(h + part * (size.width - h), h), round)
                 }
-                .pointerInput(range, step) { detectTapGestures { at(it.x, size.width.toFloat(), 22.dp.toPx()) } }
+                .pointerInput(range, step) { detectTapGestures { at(it.x, size.width.toFloat()) } }
                 .pointerInput(range, step) {
-                    detectHorizontalDragGestures { change, _ -> change.consume(); at(change.position.x, size.width.toFloat(), 22.dp.toPx()) }
+                    detectHorizontalDragGestures { change, _ -> change.consume(); at(change.position.x, size.width.toFloat()) }
                 },
         )
     }

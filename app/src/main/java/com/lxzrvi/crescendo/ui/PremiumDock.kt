@@ -5,6 +5,11 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.data.Online
+import com.lxzrvi.crescendo.ui.music.OfflineBanner
+import com.lxzrvi.crescendo.ui.music.AllowDeviceSongs
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.Column
 import com.lxzrvi.crescendo.ui.settings.SettingsHome
 import com.lxzrvi.crescendo.ui.settings.SettingsSubPage
 import com.lxzrvi.crescendo.ui.settings.homeOrder
@@ -283,6 +288,9 @@ private fun Screen() {
         searching = false
         if (SearchUi.submitted) RecentSearches.add(query)   // the text and the results stay for next time
     }
+    /* registered first, so every other back step is taken before the app offers to leave */
+    var leaving by remember { mutableStateOf(false) }
+    BackHandler(enabled = !leaving) { leaving = true }
     BackHandler(enabled = searching) { closeSearch() }
 
     /* Fold only after 40dp of deliberate travel in one direction */
@@ -349,8 +357,8 @@ private fun Screen() {
 
             AnimatedVisibility(
                 visible = searching,
-                enter = slideInHorizontally(tween(460, delayMillis = 40, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { -it },
-                exit = slideOutHorizontally(tween(360, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { -it }
+                enter = slideInHorizontally(tween(460, delayMillis = 40, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { it },
+                exit = slideOutHorizontally(tween(360, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { it }
             ) {
                 SearchPage(query, vm, searchList, p.music()) { picked -> query = picked; vm.onQuery(picked) }
             }
@@ -389,6 +397,7 @@ private fun Screen() {
         AccentPickerHost()
         SongZoomHost(vm, haze)
         PlaylistEditorHost(vm)
+        ExitCard(leaving, haze) { leaving = false }
 
         /* with the player fully open, a touch must never reach the pages or the dock behind it */
         val covered by remember { derivedStateOf { NowPlayingSheet.target && NowPlayingSheet.progress.value > .99f } }
@@ -488,13 +497,22 @@ private fun rememberHomeGlow(photo: String?): Pair<State<Color>, State<Color>> {
 }
 
 /** Soft clouds of those colours, fading down. They leave with the title as the page scrolls. */
-private fun Modifier.homeGlow(colors: Pair<State<Color>, State<Color>>, list: LazyListState): Modifier = drawBehind {
-    if (list.firstVisibleItemIndex > 0) return@drawBehind
+@Composable
+private fun Modifier.homeGlow(colors: Pair<State<Color>, State<Color>>, list: LazyListState): Modifier {
+    /* the heights already passed, so the colours keep sliding after the title itself has gone */
+    val heights = remember(list) { HashMap<Int, Int>() }
+    return drawBehind {
+    val index = list.firstVisibleItemIndex
+    list.layoutInfo.visibleItemsInfo.forEach { heights[it.index] = it.size }
+    val gap = 10.dp.toPx()
+    var passed = list.firstVisibleItemScrollOffset.toFloat()
+    for (i in 0 until index) passed += (heights[i] ?: return@drawBehind) + gap
+    val tall = 340.dp.toPx()
+    if (passed >= tall) return@drawBehind
     val first = colors.first.value
     val second = colors.second.value
-    val top = -list.firstVisibleItemScrollOffset.toFloat()
+    val top = -passed
     val wide = size.width
-    val tall = 340.dp.toPx()
     fun cloud(color: Color, x: Float, y: Float, radius: Float) {
         val at = Offset(wide * x, top + tall * y)
         drawCircle(Brush.radialGradient(listOf(color, color.copy(0f)), at, radius), radius, at)
@@ -503,6 +521,7 @@ private fun Modifier.homeGlow(colors: Pair<State<Color>, State<Color>>, list: La
     cloud(first.copy(.45f), .08f, .08f, wide * .55f)
     cloud(second.copy(.36f), .9f, .02f, wide * .6f)
     cloud(second.copy(.16f), .55f, .42f, wide * .42f)
+    }
 }
 
 /* Same entrance as the original rows: fade + 10dp rise, staggered by index */
@@ -541,11 +560,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
     }
     item(key = "home-state") {
         val colors = LocalPalette.current.music()
+        LaunchedEffect(Unit) { if (home.error != null) vm.refreshHome() }   // the internet is back
         when {
             home.loading && home.shelves.isEmpty() -> StatusRow("Loading your music…", colors, loading = true)
             home.error != null && home.shelves.isEmpty() -> StatusRow("Couldn't load: ${home.error}. Tap to retry", colors) { vm.refreshHome() }
             else -> {}
         }
+    }
+    if (!Online.online) {
+        offlineItems(vm)
+        return
     }
     val quick = quickPicks(home.shelves, library.history + library.liked)
     item(key = "taste") { TasteShelf(vm) }
@@ -597,6 +621,37 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
 
 /* songs for the languages and genres chosen in Settings, fetched once per choice */
 private val tasteFound = mutableStateMapOf<String, List<Track>>()
+
+/** No internet: Home is filled with what can play from the phone. */
+private fun LazyListScope.offlineItems(vm: MusicViewModel) {
+    val saved = Downloads.tracks
+    val device = DeviceSongs.tracks
+    val here = (saved + device).map { it.id }.toSet()
+    val recent = LocalStore.history.filter { it.id in here }.take(16)
+    item(key = "offline-banner") {
+        val context = LocalContext.current
+        LaunchedEffect(Unit) { DeviceSongs.load(context) }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OfflineBanner(LocalPalette.current.music())
+            if (!DeviceSongs.allowed(context)) AllowDeviceSongs(LocalPalette.current.music())
+        }
+    }
+    if (recent.isNotEmpty()) item(key = "offline-recent") {
+        QuickPicks(recent, LocalPalette.current.music(), "Recently played") { vm.playSong(it, recent) }
+    }
+    if (saved.isNotEmpty()) item(key = "offline-saved") {
+        QuickPicks(saved, LocalPalette.current.music(), "Downloads") { vm.playSong(it, saved) }
+    }
+    if (device.isNotEmpty()) {
+        item(key = "offline-device-title") { ShelfHeader("On this phone", LocalPalette.current.music()) }
+        itemsIndexed(device, key = { _, t -> "device-row-" + t.id }) { _, track ->
+            TrackRow(track, LocalPalette.current.music()) { vm.playSong(track, device) }
+        }
+    }
+    if (saved.isEmpty() && device.isEmpty()) item(key = "offline-empty") {
+        StatusRow("No songs saved on this phone yet", LocalPalette.current.music()) {}
+    }
+}
 
 @Composable
 private fun TasteShelf(vm: MusicViewModel) {
@@ -964,14 +1019,14 @@ private fun SearchShell(
         }
         Box(Modifier.align(Alignment.CenterEnd).size(64.dp), contentAlignment = Alignment.Center) {
             Box(
-                Modifier.size(42.dp).clip(CircleShape).background(accent)
+                Modifier.size(42.dp).clip(CircleShape)
                     .clickable(remember { MutableInteractionSource() }, null) {
                         if (searching && query.isNotBlank()) { SearchUi.submitted = true; RecentSearches.add(query); focus.clearFocus() }
                         else onSearch()
                     },
                 Alignment.Center,
             ) {
-                Icon(Ios.Search, "Search", tint = if (accent.luminance() > .55f) Color.Black else Color.White, modifier = Modifier.size(21.dp))
+                Icon(Ios.Search, "Search", tint = p.fg, modifier = Modifier.size(23.dp))
             }
         }
     }
@@ -1009,6 +1064,7 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
     val p = LocalPalette.current
     val state by PlayerController.state.collectAsStateWithLifecycle()
+    val line = rememberAccent()   // follows the cover when the accent is set to it
     val track: Track? = state.track
     val npScope = rememberCoroutineScope()
     val screenH = LocalWindowInfo.current.containerSize.height.toFloat().coerceAtLeast(1f)
@@ -1093,7 +1149,7 @@ private fun MiniPlayer(compact: Boolean, modifier: Modifier) {
             .drawWithContent {
                 drawContent()
                 /* Hairline on the top edge, cropped by the pill's corners */
-                drawRect(Accent.argb?.let { Color(it) } ?: p.fg.copy(alpha = 0.7f), size = Size(size.width * progress, 1.5.dp.toPx()))
+                drawRect(line, size = Size(size.width * progress, 1.5.dp.toPx()))
             }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

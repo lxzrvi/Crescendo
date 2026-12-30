@@ -1,152 +1,132 @@
 package com.lxzrvi.crescendo.core.cri.player
 
-import androidx.media3.common.PlaybackParameters
-import kotlin.math.abs
+import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.lxzrvi.crescendo.data.PlaybackPrefs
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
- * A real overlap: shortly before the end, a second player takes over the last seconds of the song that
- * is finishing while the main player moves on to the next one, and the two cross on equal-power curves.
+ * A real overlap with two equal players. The next song is loaded from its start on the idle one; when the
+ * time comes that player starts and *becomes* the player, while the old one simply plays out its ending.
+ * Nothing is sought or copied over mid-song, so nothing can repeat, skip or stutter.
  */
 @UnstableApi
 class CRICrossfader(
-    private val main: ExoPlayer,
     private val scope: CoroutineScope,
-    private val makeTail: () -> ExoPlayer,
+    private val active: () -> ExoPlayer,
+    private val spare: () -> ExoPlayer,
+    /** Make [next] the player everything talks to; [old] keeps sounding until the fade is over. */
+    private val swap: (old: ExoPlayer, next: ExoPlayer) -> Unit,
 ) {
-    private var tail: ExoPlayer? = null
+    private class Fading(val old: ExoPlayer, val next: ExoPlayer, val volume: Float, val job: Job)
+
+    private var fade: Fading? = null
     private var readyFor: String? = null
-    private var fade: Job? = null
-    private var align: Job? = null
-    private var userVolume = 1f
-    private var ownSkip = false
+    private var loaded: ExoPlayer? = null
 
     private val watcher = scope.launch {
         while (isActive) {
             tick()
-            delay(200)
+            delay(100)
         }
     }
 
-    private val listener = object : Player.Listener {
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            /* the user chose another song: drop the overlap */
-            if (ownSkip) ownSkip = false else stop()
-        }
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady) stop()
-        }
-    }
-
-    init { main.addListener(listener) }
+    private fun ids(p: Player) = List(p.mediaItemCount) { p.getMediaItemAt(it).mediaId }
 
     private fun tick() {
         val seconds = PlaybackPrefs.crossfade
-        if (seconds == 0 || fade != null || !main.isPlaying || !main.hasNextMediaItem() || main.repeatMode == Player.REPEAT_MODE_ONE) return
+        if (fade != null) return
+        val main = active()
+        if (seconds == 0 || !main.isPlaying || !main.hasNextMediaItem() || main.repeatMode == Player.REPEAT_MODE_ONE) return
         val length = main.duration
-        if (length <= seconds * 3000L) return
-        val left = length - main.currentPosition
-        val item = main.currentMediaItem ?: return
         val span = seconds * 1000L
-        if (left <= span + 9000 && readyFor != item.mediaId) {
-            /* have the last seconds loaded before they are needed */
-            val other = tail ?: makeTail().also { tail = it }
-            runCatching { other.setAudioSessionId(main.audioSessionId) }
-            other.volume = 0f
+        if (length <= span * 3) return
+        val left = length - main.currentPosition
+        if (left > span + 10_000) return
+        val next = main.nextMediaItemIndex
+        val key = main.currentMediaItem?.mediaId + ">" + main.getMediaItemAt(next).mediaId
+        val other = spare()
+        /* load it again if the queue was edited in the meantime */
+        if (readyFor != key || loaded !== other || other.currentMediaItemIndex != next || ids(other) != ids(main)) {
             other.playWhenReady = false
-            other.setMediaItem(item, length - span)
+            other.volume = 0f
+            other.setMediaItems(List(main.mediaItemCount) { main.getMediaItemAt(it) }, next, 0L)
             other.prepare()
-            readyFor = item.mediaId
+            readyFor = key
+            loaded = other
+            return
         }
-        val other = tail ?: return
-        if (readyFor != item.mediaId || other.playbackState != Player.STATE_READY) return
-        /* roll the second player, silent, early enough to be brought exactly in step */
-        if (left <= span + 4000 && align?.isActive != true) {
-            other.seekTo(main.currentPosition)
-            other.playbackParameters = main.playbackParameters
-            other.play()
-            align = scope.launch { keepStep(other, span) }
-        }
+        if (left <= span && left > 400 && other.playbackState == Player.STATE_READY) cross(main, other, left)
     }
 
-    /** It cannot be heard yet, so its speed is bent until both are on the same instant: nothing repeats or skips. */
-    private suspend fun keepStep(other: ExoPlayer, span: Long) {
-        while (fade == null && main.isPlaying) {
-            val left = main.duration - main.currentPosition
-            if (left > span + 5000) break                       // the listener sought back
-            if (left <= span) { cross(other, left); return }
-            val drift = main.currentPosition - other.currentPosition
-            val own = main.playbackParameters
-            val bend = if (left < 450 || abs(drift) < 18) 1f else 1f + (drift / 600f).coerceIn(-.4f, .6f)
-            val wanted = own.speed * bend
-            if (abs(other.playbackParameters.speed - wanted) > .02f) other.playbackParameters = PlaybackParameters(wanted, own.pitch)
-            delay(40)
-        }
-        other.pause()
-    }
-
-    private fun cross(other: ExoPlayer, span: Long) {
-        userVolume = main.volume
+    private fun cross(old: ExoPlayer, next: ExoPlayer, length: Long) {
+        val volume = old.volume
         PlaybackPrefs.fading = true
-        fade = scope.launch {
-            /* hand the old song over in small steps */
-            for (step in 1..6) {
-                other.volume = userVolume * step / 6f
-                main.volume = userVolume * (6 - step) / 6f
-                delay(15)
-            }
-            ownSkip = true
-            main.seekToNextMediaItem()
+        next.volume = 0f
+        next.repeatMode = old.repeatMode
+        next.playbackParameters = old.playbackParameters
+        old.pauseAtEndOfMediaItems = true     // it must not move on by itself
+        next.play()
+        swap(old, next)
+        val job = scope.launch {
             var gone = 0L
-            var last = android.os.SystemClock.elapsedRealtime()
-            while (gone < span) {
-                delay(10)
-                val now = android.os.SystemClock.elapsedRealtime()
-                /* the new song may still be loading: the old one keeps its place until it sounds */
-                if (main.isPlaying) gone += now - last
+            var last = SystemClock.elapsedRealtime()
+            while (gone < length) {
+                delay(16)
+                val now = SystemClock.elapsedRealtime()
+                /* while the new song is not sounding yet the old one stays at full level */
+                if (next.isPlaying) gone += now - last
                 last = now
-                val t = (gone.toFloat() / span).coerceIn(0f, 1f) * (PI.toFloat() / 2)
-                /* a little headroom in the middle, where two loud songs would clip */
-                val room = 1f - .14f * sin(2f * t)
-                main.volume = userVolume * sin(t) * room
-                other.volume = userVolume * cos(t) * room
-                if (other.playbackState == Player.STATE_ENDED && main.isPlaying) break
+                val t = (gone.toFloat() / length).coerceIn(0f, 1f) * (PI.toFloat() / 2)
+                next.volume = volume * sin(t)
+                old.volume = volume * cos(t)
+                if (old.playbackState == Player.STATE_ENDED && next.isPlaying && gone > length / 2) break
             }
-            fade = null
-            stop()
+            finish()
         }
+        fade = Fading(old, next, volume, job)
     }
 
-    private fun stop() {
-        align?.cancel()
-        align = null
-        fade?.cancel()
+    /** Ends an overlap at once: the new song at full level, the old one gone. */
+    fun finish() {
+        val f = fade ?: return
         fade = null
         readyFor = null
-        tail?.run { this.stop(); clearMediaItems() }
-        if (PlaybackPrefs.fading) {
-            main.volume = userVolume
-            PlaybackPrefs.fading = false
+        loaded = null
+        f.job.cancel()
+        f.old.stop()
+        f.old.clearMediaItems()
+        f.old.pauseAtEndOfMediaItems = false
+        f.old.volume = f.volume
+        f.next.volume = f.volume
+        PlaybackPrefs.fading = false
+    }
+
+    /** The listener paused, sought or chose another song while two were sounding. */
+    val listener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady) finish()
+        }
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) finish()
+        }
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) finish()
         }
     }
 
     fun release() {
-        stop()
+        finish()
         watcher.cancel()
-        main.removeListener(listener)
-        tail?.release()
-        tail = null
     }
 }

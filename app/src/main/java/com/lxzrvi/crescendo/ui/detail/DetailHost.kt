@@ -1,5 +1,8 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
@@ -109,7 +112,15 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
     var host by remember { mutableStateOf(Rect.Zero) }
 
     LaunchedEffect(Unit) { fade.animateTo(1f, tween(320)) }
-    LaunchedEffect(target.isEmpty) { if (!target.isEmpty && !closing) flight.animateTo(1f, tween(440, easing = Ease)) }
+    /* the cover only takes off once its picture is really there: nothing blinks on a first open */
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(target.isEmpty) {
+        if (!target.isEmpty && !closing) {
+            withTimeoutOrNull(260) { snapshotFlow { ready }.first { it } }
+            ready = true
+            flight.animateTo(1f, tween(440, easing = Ease))
+        }
+    }
 
     var from by remember { mutableStateOf(entry.origin) }
 
@@ -141,7 +152,7 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
     }
 
     val flying by remember {
-        derivedStateOf { entry.origin != null && picture != null && flight.value < 1f && !target.isEmpty }
+        derivedStateOf { entry.origin != null && picture != null && flight.value < 1f && !target.isEmpty && ready }
     }
     entry.origin?.let { origin ->
         DisposableEffect(flying) {
@@ -170,7 +181,7 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
                 picture = image
             }
             if (entry.card is MediaCard.Artist) ArtistScreen(vm, entry.card, ::close, report)
-            else CollectionScreen(vm, entry.card, ::close, hideCover = { flying }, report = report)
+            else CollectionScreen(vm, entry.card, ::close, hideCover = { entry.origin != null && picture != null && flight.value < 1f }, report = report)
         }
 
         /* kept composed (just invisible) once landed, so flying back never waits for the picture */
@@ -208,8 +219,8 @@ private fun DetailPage(vm: MusicViewModel, entry: DetailEntry, top: Boolean) {
                         transformOrigin = TransformOrigin(.5f, .3f)
                     }
                 }
-                AsyncImage(entry.card.thumbnail, null, zoom, alignment = at, contentScale = ContentScale.Crop)
-                AsyncImage(picture, null, zoom, alignment = at, contentScale = ContentScale.Crop)
+                AsyncImage(whole(entry.card.thumbnail), null, zoom, alignment = at, contentScale = ContentScale.Crop, onSuccess = { ready = true })
+                AsyncImage(whole(picture), null, zoom, alignment = at, contentScale = ContentScale.Crop)
                 if (artist) Box(Modifier.fillMaxSize().graphicsLayer { alpha = flight.value }.background(heroShade(tint)))
             }
         }

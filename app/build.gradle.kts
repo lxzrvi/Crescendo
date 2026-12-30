@@ -18,8 +18,20 @@ android {
         versionName = "0.1.0"
     }
 
+    /* the release key never lives in the repository: CI hands it over through the environment */
+    val keystore = System.getenv("KEYSTORE_FILE")?.takeIf { file(it).isFile }
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

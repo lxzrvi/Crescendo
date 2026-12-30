@@ -192,12 +192,26 @@ private suspend fun load(context: Context, model: Any): Tint? = withContext(Disp
     }.getOrNull()
 }
 
-/** Cover with the app's default picture underneath. */
+/**
+ * The picture at its own size. Every place that shows the same address then shares one decoded copy,
+ * so the flying cover and the page it lands on never decode it again (which showed as a flick).
+ */
+@Composable
+internal fun whole(model: Any?): ImageRequest {
+    val context = LocalContext.current
+    return remember(model) { ImageRequest.Builder(context).data(model).size(coil3.size.Size.ORIGINAL).build() }
+}
+
+/** Cover, with the app's default picture when there is none or it cannot load. */
 @Composable
 internal fun Picture(model: Any?, modifier: Modifier) {
     Box(modifier) {
-        Image(painterResource(R.drawable.cover_default_dark), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        if (model != null) AsyncImage(large(model), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        var failed by remember(model) { mutableStateOf(model == null) }
+        if (failed) Image(painterResource(R.drawable.cover_default_dark), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        if (model != null) {
+            AsyncImage(whole(model), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, onError = { failed = true })
+            AsyncImage(whole(large(model)), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
     }
 }
 

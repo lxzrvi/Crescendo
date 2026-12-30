@@ -16,6 +16,8 @@ jobs:
     name: Build debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
 
     steps:
       - name: Checkout
@@ -47,4 +49,23 @@ jobs:
         with:
           name: Crescendo-debug
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      # Runs only once the four signing secrets are added to the repository
+      - name: Build release APK
+        if: env.KEYSTORE_BASE64 != ''
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          KEYSTORE_FILE="$RUNNER_TEMP/release.jks" ./gradlew :app:assembleRelease --stacktrace --no-daemon
+
+      - name: Upload release APK
+        if: env.KEYSTORE_BASE64 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Crescendo-release
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error

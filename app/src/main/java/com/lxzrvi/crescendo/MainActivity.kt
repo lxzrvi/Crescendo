@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
         com.lxzrvi.crescendo.data.Accent.init(this)
         UiPrefs.init(this)
         com.lxzrvi.crescendo.data.Options.init(this)
+        com.lxzrvi.crescendo.data.Online.init(this)
         clearOldCache()
         com.lxzrvi.crescendo.data.PlaybackPrefs.init(this)
         UiPrefs.applyFps(this)

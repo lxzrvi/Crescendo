@@ -125,21 +125,24 @@ private fun VerticalBar(value: Float, on: Boolean, set: (Float) -> Unit) {
     Box(
         Modifier.padding(vertical = 6.dp).width(34.dp).height(170.dp)
             .drawBehind {
-                val w = 8.dp.toPx()
+                /* no thumb: the fill runs from the middle and ends in a round tip */
+                val w = 14.dp.toPx()
                 val x = (size.width - w) / 2
                 val r = CornerRadius(w / 2)
-                val knob = 11.dp.toPx()
-                val y = knob + (1f - (value.coerceIn(-1f, 1f) + 1f) / 2f) * (size.height - 2 * knob)
+                val y = w / 2 + (1f - (value.coerceIn(-1f, 1f) + 1f) / 2f) * (size.height - w)
+                val mid = size.height / 2
                 drawRoundRect(Tile, Offset(x, 0f), Size(w, size.height), r)
-                drawRect(if (on) Blue else Color.White.copy(.3f), Offset(x, minOf(y, size.height / 2)), Size(w, kotlin.math.abs(size.height / 2 - y)))
-                drawCircle(Color.White, knob, Offset(size.width / 2, y))
+                drawRoundRect(
+                    if (on) Blue else Color.White.copy(.35f), Offset(x, minOf(y, mid) - w / 2),
+                    Size(w, kotlin.math.abs(mid - y) + w), r,
+                )
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
                     fun at(y: Float) {
-                        val knob = 11.dp.toPx()
+                        val knob = 7.dp.toPx()
                         apply((1f - 2f * ((y - knob) / (size.height - 2 * knob))).coerceIn(-1f, 1f))
                     }
                     at(down.position.y)
@@ -155,7 +158,10 @@ private fun Level(name: String, value: Float, set: (Float) -> Unit) {
     Text(name, color = Color.White.copy(.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
     Box(
         Modifier.fillMaxWidth().height(32.dp).clip(CircleShape).background(Tile)
-            .drawBehind { drawRect(Blue, size = Size(size.width * value.coerceIn(0f, 1f), size.height)) }
+            .drawBehind {
+                val tip = size.height
+                drawRoundRect(Blue, size = Size(tip + (size.width - tip) * value.coerceIn(0f, 1f), tip), cornerRadius = CornerRadius(tip / 2))
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()

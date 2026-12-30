@@ -2,6 +2,7 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.ui.motion.MotionClip
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import com.lxzrvi.crescendo.ui.music.ArtRim
@@ -234,7 +235,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
             item(key = "hero") {
                 val heroGlass = rememberPrismalGlassLayer()
                 Box(Modifier.fillMaxWidth()) {
-                    Backdrop(photo, tint, Modifier.matchParentSize().prismalGlassLayer(heroGlass).onGloballyPositioned { report(it.fullBounds(), large(photo)) })
+                    Backdrop(photo, detail?.name ?: card.title, tint, Modifier.matchParentSize().prismalGlassLayer(heroGlass).onGloballyPositioned { report(it.fullBounds(), large(photo)) })
                     Column(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(status + 440.dp)) {
                     Box(
@@ -448,7 +449,7 @@ internal const val HERO_ZOOM = 1.12f
 
 /** The photo, a little close, down to the tabs; its foot dissolves into whatever the page is there, so no edge can show. */
 @Composable
-private fun Backdrop(photo: Any?, tint: Tint, modifier: Modifier) {
+private fun Backdrop(photo: Any?, name: String, tint: Tint, modifier: Modifier) {
     val at = BiasAlignment(0f, HERO_BIAS)
     Box(
         modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; clip = true }
@@ -467,9 +468,10 @@ private fun Backdrop(photo: Any?, tint: Tint, modifier: Modifier) {
         if (photo == null) Image(painterResource(R.drawable.cover_default_dark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else {
             /* the list's small picture is already there; the large one lays itself over it */
-            AsyncImage(photo, null, zoom, alignment = at, contentScale = ContentScale.Crop)
-            AsyncImage(large(photo), null, zoom, alignment = at, contentScale = ContentScale.Crop)
+            AsyncImage(whole(photo), null, zoom, alignment = at, contentScale = ContentScale.Crop)
+            AsyncImage(whole(large(photo)), null, zoom, alignment = at, contentScale = ContentScale.Crop)
         }
+        if (name.isNotBlank()) MotionClip("artist:$name", name, "", Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(heroShade(tint)))
     }
 }

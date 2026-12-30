@@ -25,7 +25,6 @@ class CRIEffects {
     private var reverb: PresetReverb? = null
 
     fun apply(player: ExoPlayer) {
-        room(player)
         val id = player.audioSessionId
         if (id == 0) return
         if (id != session) {
@@ -60,6 +59,7 @@ class CRIEffects {
             loud?.let { it.setTargetGain((p.boost * 800).toInt()); it.enabled = p.boost > 0f }
         }
         level(id)
+        room(player)
     }
 
     /** Holds loud songs down and lifts quiet ones: a compressor over the whole mix (Android 9 and later). */

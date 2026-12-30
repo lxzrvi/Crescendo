@@ -12,3 +12,8 @@ app/build
 *.apk
 *.aab
 !gradle/wrapper/gradle-wrapper.jar
+
+# signing keys never go into the repository
+*.jks
+*.keystore
+*.p12

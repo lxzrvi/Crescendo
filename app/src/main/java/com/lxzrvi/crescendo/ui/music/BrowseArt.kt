@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -24,33 +25,33 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.random.Random
 
 /** A browse topic and the graffiti sprayed on its card, drawn in a 24 x 24 box. */
 data class Topic(val name: String, val tone: Color, val tag: String)
 
-private const val HEART = "M12 20C6 16 3 12.5 3 9a4.5 4.5 0 0 1 9-1.5A4.5 4.5 0 0 1 21 9c0 3.5-3 7-9 11z"
-private const val MIC = "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM6 11a6 6 0 0 0 12 0M12 17v4M8 21h8"
-private const val NOTE = "M9 18a3 2.5 0 1 1-6 0a3 2.5 0 1 1 6 0zM9 18V5l11-2v13M20 16a3 2.5 0 1 1-6 0a3 2.5 0 1 1 6 0zM9 9l11-2"
-private const val DRUM = "M4 9c0-1.7 3.6-3 8-3s8 1.3 8 3-3.600 3-8 3-8-1.3-8-3zM4 9v8c0 1.7 3.6 3 8 3s8-1.3 8-3V9M7 12l3 8M14 12l3 7M3 2l7 6M21 2l-7 6"
-private const val BOLT = "M13 2L4 14h6l-1 8 10-13h-7z"
-private const val STAR = "M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.500 5.800 21l1.4-7L2 9.300l7-.8z"
-private const val DISCO = "M12 8a7 7 0 1 0 .1 0zM12 2v6M5.500 12h13M5.500 18h13M12 8c-4 4-4 10 0 14M12 8c4 4 4 10 0 14M3 5l2 2M21 5l-2 2"
-private const val CASSETTE = "M3 5h18v14H3zM8 10a2 2 0 1 0 .1 0zM16 10a2 2 0 1 0 .1 0zM8 10h8M7 19l2-4h6l2 4"
-private const val RAIN = "M7 14a4 4 0 0 1-.5-8 5.500 5.500 0 0 1 10.500-1 4.500 4.500 0 0 1 0 9zM8 17l-1 3M13 17l-1 4M18 17l-1 3"
-private const val DUMBBELL = "M3 9v6M6 6v12M6 12h12M18 6v12M21 9v6"
-private const val VINYL = "M12 3a9 9 0 1 0 .1 0zM12 7a5 5 0 1 0 .1 0zM12 11a1 1 0 1 0 .1 0zM19 3l3 6-4 5"
-private const val DIYA = "M3 13h18c-1 5-5 7-9 7s-8-2-9-7zM12 3c3 3 3 6 0 8-3-2-3-5 0-8zM7 22h10"
-private const val CROWN = "M3 18L2 7l6 4 4-7 4 7 6-4-1 11zM4 21h16"
-private const val GUITAR = "M14 10l7-7M18 3l3 3M10 9c2-1 5 1 5 4-2 0-2 2-2 3 0 3-3 5-6 5s-5-3-5-5 2-5 5-5c1 0 2 0 3-2zM8 15a1.5 1.5 0 1 0 .1 0z"
-private const val MOON = "M19 15A8.500 8.500 0 0 1 9 4a8.500 8.500 0 1 0 10 11zM15 3h5l-5 5h5"
-private const val WAVES = "M3 10v4M6.500 6v12M10 9v6M13.500 3v18M17 7v10M20.500 10v4"
-private const val RADIO = "M3 9h18v12H3zM5 9l13-6M8 12a3 3 0 1 0 .1 0zM14 13h4M14 17h4"
-private const val CAR = "M3 17v-5l2.500-5h13l2.500 5v5zM3 12h18M7 17a2 2 0 1 0 .1 0zM17 17a2 2 0 1 0 .1 0z"
-private const val RINGS = "M9 9a6 6 0 1 0 .1 0zM15 9a6 6 0 1 0 .1 0zM12 3l2 3-2 2-2-2z"
-private const val FLOWER = "M12 9a3 3 0 1 0 .1 0zM12 9c-4-9 4-9 0 0M15 12c9-4 9 4 0 0M12 15c4 9-4 9 0 0M9 12c-9 4-9-4 0 0"
-private const val BALLOON = "M12 2a6 7 0 1 0 .1 0zM11 16h2l-1 1.500zM12 18c-3 2 3 2 0 4"
-private const val FLAME = "M12 2c1 5 7 7 7 12a7 7 0 0 1-14 0c0-3 1-5 3-6 0 2 1 3 2 3 0-4 0-6 2-9z"
+/* every drawing is one unbroken line: a single "M", then only curves and strokes */
+private const val HEART = "M1 17C5 18 9 20 12 20C6 16 3 12.5 3 9C3 4.5 10 3 12 8C14 3 21 4.5 21 9C21 13 17 17 12 20C15 22 20 21 23 18"
+private const val MIC = "M2 22C6 21 7 18 9 15C7 13 7 9 9 5C11 1 17 2 17 7C17 12 13 15 9 15C12 16 15 15 16 12C18 17 17 20 23 20"
+private const val NOTE = "M3 18C3 15 9 14 9 18C9 22 3 21 3 18C4 16 8 16 9 18L9 5L20 3L20 16C20 12 14 13 14 16C14 20 20 19 20 16"
+private const val DRUM = "M3 3L10 9C5 9.5 4 11 4 12C4 14 8 15 12 15C16 15 20 14 20 12C20 8 4 8 4 12L4 18C6 22 18 22 20 18L20 12C20 10 18 10 14 9L21 3"
+private const val BOLT = "M2 21C5 21 7 18 10 22L11 14L5 14L14 2L13 10L19 10L10 22C14 19 18 23 22 19"
+private const val STAR = "M2 22C4 22 5 22 6 21L12 2L18 21L2 9L22 9L6 21C10 23 16 23 23 20"
+private const val DISCO = "M12 1V6C5 6 5 20 12 20C19 20 19 6 12 6C8 9 8 17 12 20C16 17 16 9 12 6C9 6 5 9 5 13C9 15.5 15 15.5 19 13"
+private const val CASSETTE = "M1 21L3 19V5H21V19H17L15 15H9L7 19H3L5 10C5 7 10 7 10 10C10 13 5 13 5 10H19C19 13 14 13 14 10C14 7 19 7 19 10"
+private const val RAIN = "M7 14C2 14 2 7 7 7C8 2 16 1 17.5 6C23 6 23 14 18 14H16L14 21L13 14L9 20L8 14H6"
+private const val DUMBBELL = "M1 12H3V8C3 7 6 7 6 8V17C6 18 9 18 9 17V12H15V17C15 18 18 18 18 17V8C18 7 21 7 21 8V12H23"
+private const val VINYL = "M23 4C19 3 19 8 21 11C20 22 3 24 3 12C3 1 19 2 19 12C19 20 7 20 7 12C7 6 16 6 16 12C16 16 10 16 10 12C10 10 13 10 13 12"
+private const val DIYA = "M2 13H22C21 19 17 21 12 21C7 21 3 19 2 13C6 15 10 15 12 12C7 10 10 6 12 2C13 6 17 9 12 12"
+private const val CROWN = "M4 21H20L22 7L16 13L12 4L8 13L2 7L4 18H20"
+private const val GUITAR = "M22 2L20 1L19 4L13 10C11 8 8 9 8 11C4 11 1 14 3 18C5 22 9 24 12 21C13 19 13 17 14 16C17 16 17 13 14 11L21 5L23 4C21 6 9 17 8 16"
+private const val MOON = "M19 16C13 18 6 13 9 3C2 6 1 16 8 20C13 23 19 20 21 14C20 15 20 15.5 19 16"
+private const val WAVES = "M1 12C3 12 3 9 4 9S5 16 7 16S8 5 10 5S11 21 13 21S14 3 16 3S17 17 19 17S20 12 23 12"
+private const val RADIO = "M18 2L5 9H3V21H21V9H5V15C5 11 11 11 11 15C11 19 5 19 5 15L14 14H18L14 17H18"
+private const val CAR = "M1 17H4C4 13 9 13 9 17C9 21 4 21 4 17C4 13 9 13 9 17H15C15 13 20 13 20 17C20 21 15 21 15 17C15 13 20 13 20 17H23L22 12L18 11L15 6H8L5 11L2 12V17"
+private const val RINGS = "M1 19C3 19 4 18 5 17C1 12 5 7 10 9C15 11 14 19 9 19C4 19 5 9 12 9C13 5 10 3 12 2L14 4C12 6 12 7 12 9C19 5 23 12 20 17C17 21 11 18 11 14"
+private const val FLOWER = "M12 23C12 19 12 17 12 15C8 20 3 16 9 12C2 10 6 4 11 9C9 1 16 1 13 9C19 4 23 10 15 12C22 15 17 21 12 15"
+private const val BALLOON = "M12 16C4 13 4 2 12 2C20 2 20 13 12 16L11 18H13L12 16L13 18C18 20 6 20 14 23"
+private const val FLAME = "M2 22C7 23 4 16 5 14C5 11 7 9 9 8C9 10 10 11 11 11C11 7 11 5 13 2C14 7 20 9 19 15C18 23 7 23 8 16C9 13 12 14 12 12C15 15 16 19 12 20"
 
 val Topics = listOf(
     Topic("Bollywood hits", Color(0xFFD9486E), STAR), Topic("Punjabi", Color(0xFFD9822B), DRUM),
@@ -69,43 +70,64 @@ val Topics = listOf(
 @Composable
 fun TopicCard(topic: Topic, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        modifier.height(108.dp).clip(RoundedCornerShape(16.dp)).graffiti(topic).clickable(onClick = onClick).padding(12.dp),
+        modifier.height(116.dp).clip(RoundedCornerShape(16.dp)).graffiti(topic).clickable(onClick = onClick).padding(12.dp),
         Alignment.BottomStart,
-    ) { Text(topic.name, color = Color.White, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.ExtraBold) }
+    ) { Text(topic.name, color = Color.White, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.ExtraBold) }
 }
 
+/** Six different hands: neon tube, fat marker, two-colour print, ribbon, chalk and a huge cropped line. */
 private fun Modifier.graffiti(topic: Topic) = drawWithCache {
+    val style = Topics.indexOf(topic).coerceAtLeast(0) % 6
     val deep = lerp(topic.tone, Color.Black, .55f)
-    val lit = lerp(topic.tone, Color.White, .45f)
-    val back = Brush.linearGradient(listOf(topic.tone, deep))
+    val lit = lerp(topic.tone, Color.White, .5f)
+    val back = when (style) {
+        0 -> Brush.linearGradient(listOf(deep, lerp(topic.tone, Color.Black, .75f)))
+        3 -> Brush.linearGradient(listOf(topic.tone, deep), Offset(size.width, 0f), Offset(0f, size.height))
+        5 -> Brush.radialGradient(listOf(lit, topic.tone, deep), Offset(size.width, 0f), size.width * 1.2f)
+        else -> Brush.linearGradient(listOf(topic.tone, deep))
+    }
     val path = PathParser().parsePathString(topic.tag).toPath()
-    val random = Random(topic.name.hashCode())
-    val spray = List(70) {
-        val near = Offset(size.width * (.45f + random.nextFloat() * .6f), size.height * random.nextFloat())
-        near to (random.nextFloat() * 1.8f + .5f) * density
-    }
-    val drips = List(4) { Triple(random.nextFloat() * 16f + 4f, random.nextFloat() * 4f + 17f, random.nextFloat() * 5f + 2f) }
-    val unit = size.height * .82f / 24f
-    val swoosh = androidx.compose.ui.graphics.Path().apply {
-        moveTo(-10f, size.height * .62f)
-        cubicTo(size.width * .3f, size.height * .15f, size.width * .55f, size.height * 1.05f, size.width + 10f, size.height * .28f)
-    }
-    fun line(width: Float) = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val tall = if (style == 5) 1.35f else .8f
+    val unit = size.height * tall / 24f
+    val left = if (style == 5) size.width - 21f * unit else size.width - 26f * unit
+    val top = when (style) { 5 -> -size.height * .12f; 1, 4 -> size.height * .03f; else -> size.height * .1f }
+    val turn = floatArrayOf(-8f, 10f, -14f, 6f, -4f, 18f)[style]
+    fun line(width: Float, effect: PathEffect? = null) =
+        Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = effect)
+    val chalk = PathEffect.dashPathEffect(floatArrayOf(1.6f, 1.5f))
     onDrawBehind {
         drawRect(back)
-        drawPath(swoosh, lit.copy(.20f), style = line(16.dp.toPx()))
-        drawPath(swoosh, Color.White.copy(.16f), style = line(2.dp.toPx()))
-        spray.forEachIndexed { i, (at, radius) -> drawCircle(if (i % 3 == 0) Color.White else lit, radius, at, alpha = .28f) }
         withTransform({
-            translate(size.width - 25f * unit, size.height * .06f)
-            rotate(-13f, Offset(12f * unit, 12f * unit))
+            translate(left, top)
+            rotate(turn, Offset(12f * unit, 12f * unit))
             scale(unit, unit, Offset.Zero)
         }) {
-            drips.forEach { (x, y, long) -> drawLine(lit.copy(.45f), Offset(x, y), Offset(x, y + long), 1.1f, StrokeCap.Round) }
-            translate(1.6f, 1.8f) { drawPath(path, deep.copy(.75f), style = line(3.6f)) }
-            drawPath(path, lit.copy(.9f), style = line(3f))
-            drawPath(path, Color.White.copy(.9f), style = line(.8f))
+            when (style) {
+                0 -> {
+                    drawPath(path, lit.copy(.14f), style = line(4.6f))
+                    drawPath(path, lit.copy(.35f), style = line(2.4f))
+                    drawPath(path, Color.White, style = line(.75f))
+                }
+                1 -> {
+                    translate(1.3f, 1.6f) { drawPath(path, Color.Black.copy(.35f), style = line(2.8f)) }
+                    drawPath(path, lit, style = line(2.8f))
+                }
+                2 -> {
+                    translate(-.9f, -.7f) { drawPath(path, Color(0xFF5CF2FF).copy(.8f), style = line(1.1f)) }
+                    translate(.9f, .7f) { drawPath(path, Color(0xFFFF5CB8).copy(.8f), style = line(1.1f)) }
+                    drawPath(path, Color.White, style = line(1.1f))
+                }
+                3 -> {
+                    drawPath(path, Color.White.copy(.2f), style = line(4.2f))
+                    drawPath(path, Color.White.copy(.95f), style = line(.6f))
+                }
+                4 -> {
+                    drawPath(path, Color.White.copy(.3f), style = line(1.9f))
+                    drawPath(path, Color.White.copy(.95f), style = line(1.3f, chalk))
+                }
+                else -> drawPath(path, Color.White.copy(.55f), style = line(1.5f))
+            }
         }
-        drawRect(Brush.verticalGradient(0f to Color.Transparent, .5f to Color.Transparent, 1f to Color.Black.copy(.42f)))
+        drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Transparent, 1f to Color.Black.copy(.45f)))
     }
 }

@@ -51,6 +51,9 @@ class CRIMediaSessionService : MediaSessionService() {
     private val scope = MainScope()
     private val effects = CRIEffects()
     private var crossfader: CRICrossfader? = null
+    /** The player in charge; the crossfade changes which one it is. */
+    private var current: ExoPlayer? = null
+    private var others: () -> List<ExoPlayer> = { emptyList() }
     private var applied: (() -> Unit)? = null
     private var devices: AudioDeviceCallback? = null
     private var fading: Job? = null
@@ -107,58 +110,100 @@ class CRIMediaSessionService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
-        val player = build(PlaybackPrefs.pauseForOthers)
+        /* two equal players: the crossfade takes turns with them, sharing one audio session */
+        val audio = getSystemService(AudioManager::class.java)
+        val shared = audio.generateAudioSessionId()
+        var spare: ExoPlayer? = null
+        lateinit var fader: CRICrossfader
 
-        val fader = CRICrossfader(player, scope) { build(false) }
+        fun tune(p: ExoPlayer, leads: Boolean) {
+            p.skipSilenceEnabled = PlaybackPrefs.skipSilence
+            p.playbackParameters = PlaybackParameters(PlaybackPrefs.speed, PlaybackPrefs.pitch)
+            p.setHandleAudioBecomingNoisy(leads && PlaybackPrefs.pauseOnUnplug)
+            p.setAudioAttributes(music, leads && PlaybackPrefs.pauseForOthers)
+            effects.apply(p)
+        }
+
+        fun make(leads: Boolean): ExoPlayer {
+            val p = build(leads && PlaybackPrefs.pauseForOthers)
+            runCatching { p.setAudioSessionId(shared) }
+            tune(p, leads)
+            p.addListener(object : Player.Listener {
+                private val leading get() = p === current
+                /* the audio session appears once something plays */
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (leading && isPlaying) effects.apply(p) }
+                /* fades: in when playback starts or a song begins */
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (leading && playWhenReady && PlaybackPrefs.crossfade == 0 && Options.flag("fade") && Options.flag("fadeStart", true)) fadeIn(p)
+                }
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    if (!leading) return
+                    if (p.playWhenReady && Options.flag("fade") && PlaybackPrefs.crossfade == 0) fadeIn(p)
+                    prefetchNext(p)   // so that skips feel instant
+                }
+                override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                    if (leading) prefetchNext(p)
+                }
+            })
+            return p
+        }
+
+        val first = make(true)
+        current = first
+        fader = CRICrossfader(
+            scope,
+            active = { current ?: first },
+            spare = { spare ?: make(false).also { spare = it } },
+            swap = { old, next ->
+                /* focus and headset handling move to the new one before anyone is told about it */
+                old.removeListener(fader.listener)
+                tune(old, false)
+                current = next
+                spare = old
+                tune(next, true)
+                next.addListener(fader.listener)
+                session?.player = next
+                prefetchNext(next)
+            },
+        )
+        first.addListener(fader.listener)
         crossfader = fader
+
         val apply = {
-            player.skipSilenceEnabled = PlaybackPrefs.skipSilence
-            player.playbackParameters = PlaybackParameters(PlaybackPrefs.speed, PlaybackPrefs.pitch)
-            player.setHandleAudioBecomingNoisy(PlaybackPrefs.pauseOnUnplug)
-            player.setAudioAttributes(music, PlaybackPrefs.pauseForOthers)
-            effects.apply(player)
+            current?.let { tune(it, true) }
+            spare?.let { tune(it, false) }
+            Unit
         }
         applied = apply
         PlaybackPrefs.watch(apply)
-        apply()
-        player.addListener(object : Player.Listener {
-            /* the audio session appears once something plays */
-            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) effects.apply(player) }
-        })
 
-        /* fades: in when playback starts or a song begins, out over the last seconds of a song */
-        player.addListener(object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (playWhenReady && Options.flag("fade") && Options.flag("fadeStart", true)) fadeIn(player)
-            }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (player.playWhenReady && Options.flag("fade") && PlaybackPrefs.crossfade == 0) fadeIn(player)
-            }
-        })
+        /* fades: out over the last seconds of a song */
         scope.launch {
-            var lowered = false
+            var lowered: ExoPlayer? = null
             while (true) {
                 delay(100)
+                val player = current ?: continue
                 val out = Options.float("fadeOut", 3f) * 1000f
                 val left = player.duration - player.currentPosition
                 val near = Options.flag("fade") && Options.flag("fadeStop", true) && PlaybackPrefs.crossfade == 0 &&
                     player.isPlaying && player.duration > out * 2 && left < out
                 if (near) {
-                    if (!lowered) full = player.volume
-                    lowered = true
+                    if (lowered == null) full = player.volume
+                    lowered = player
                     player.volume = full * (left / out).coerceIn(0f, 1f)
-                } else if (lowered) {
-                    lowered = false
-                    player.volume = full
+                } else if (lowered != null) {
+                    lowered?.volume = full
+                    lowered = null
                 }
             }
         }
 
         /* starts again when a Bluetooth speaker or headset connects, if asked to */
         val watcher = object : AudioDeviceCallback() {
-            private var first = true
+            private var initial = true
             override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
-                if (first) { first = false; return }   // the devices already there
+                if (initial) { initial = false; return }   // the devices already there
+                val player = current ?: return
                 if (Options.flag("btPlay") && player.mediaItemCount > 0 && added.any { it.isSink && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }) {
                     player.prepare()
                     player.play()
@@ -166,13 +211,8 @@ class CRIMediaSessionService : MediaSessionService() {
             }
         }
         devices = watcher
-        getSystemService(AudioManager::class.java).registerAudioDeviceCallback(watcher, null)
-
-        // Warm the resolver cache for the upcoming song so skips feel instant.
-        player.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = prefetchNext(player)
-            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = prefetchNext(player)
-        })
+        audio.registerAudioDeviceCallback(watcher, null)
+        others = { listOfNotNull(spare) }
 
         val openApp = PendingIntent.getActivity(
             this, 0,
@@ -180,7 +220,7 @@ class CRIMediaSessionService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        session = MediaSession.Builder(this, player)
+        session = MediaSession.Builder(this, first)
             .setSessionActivity(openApp)
             .setCallback(object : MediaSession.Callback {
                 // Items coming from a MediaController lose their URI – rebuild it from the media id.
@@ -221,10 +261,13 @@ class CRIMediaSessionService : MediaSessionService() {
         crossfader?.release()
         effects.release()
         scope.cancel()
+        others().forEach { it.release() }
+        others = { emptyList() }
         session?.run {
             player.release()
             release()
         }
+        current = null
         session = null
         super.onDestroy()
     }

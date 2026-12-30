@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import com.lxzrvi.crescendo.ui.motion.MotionClip
 import androidx.compose.foundation.layout.fillMaxHeight
 import com.lxzrvi.crescendo.data.LyricsEffect
 import androidx.compose.ui.platform.LocalView
@@ -680,6 +681,13 @@ fun NowPlaying(onClose: () -> Unit) {
                     alpha = 1f - slide.value
                 }
             ) { key(track.id) { Cover(art, Modifier.fillMaxSize()) { if (wide) 0f else (1f - q) * e } } }
+            /* a moving cover, only while the player rests open on the picture itself */
+            val resting by remember {
+                derivedStateOf { NowPlayingSheet.target && NowPlayingSheet.progress.value > .995f && dragX.value == 0f }
+            }
+            if (resting && mode == Sheet.None) key(track.id) {
+                MotionClip(track.id, track.title, track.artist, Modifier.fillMaxSize())
+            }
             if (otherArt != null) {
                 Cover(
                     otherArt,
@@ -1706,15 +1714,15 @@ fun Times(model: NowPlayingModel, quality: () -> Unit) {
     val info = rememberQuality(model.queue.getOrNull(model.index)?.id.orEmpty())
     val label = info?.let { list -> list.take(2).joinToString(" · ") { it.second } }
     Box(Modifier.fillMaxWidth().fillMaxHeight()) {
-        Text(fmt(model.time), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f), modifier = Modifier.align(Alignment.CenterStart))
+        Text(fmt(model.time), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.6f), modifier = Modifier.align(Alignment.CenterStart))
         if (PlaybackPrefs.fading) Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
             CrossfadeMark()
-            Text("Crossfading…", fontSize = 10.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.75f), modifier = Modifier.padding(start = 6.dp))
+            Text("Crossfading…", fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.75f), modifier = Modifier.padding(start = 6.dp))
         } else if (label != null && UiPrefs.qualityLine) Text(
-            label, fontSize = 10.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.55f), maxLines = 1,
+            label, fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.55f), maxLines = 1,
             modifier = Modifier.align(Alignment.Center).clickable(null, null, onClick = quality).padding(horizontal = 8.dp),
         )
-        Text("-" + fmt(model.dur - model.time), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(.5f), modifier = Modifier.align(Alignment.CenterEnd))
+        Text("-" + fmt(model.dur - model.time), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(.6f), modifier = Modifier.align(Alignment.CenterEnd))
     }
 }
 

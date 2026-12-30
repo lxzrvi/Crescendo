@@ -108,10 +108,14 @@ private fun ColorPicker(start: Int, colors: MusicColors, done: (Int?) -> Unit) {
             }
             Canvas(Modifier.padding(top = 14.dp).fillMaxWidth().height(28.dp).clip(CircleShape).touch { x, _ -> hue = x * 359.9f }) {
                 drawRect(Brush.horizontalGradient(Hues))
-                val r = size.height / 2
-                val at = Offset((r + hue / 360f * (size.width - 2 * r)), r)
-                drawCircle(Color.White, r - 2.dp.toPx(), at)
-                drawCircle(Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f))), r - 5.dp.toPx(), at)
+                /* a slim round-ended mark, not a knob */
+                val wide = 6.dp.toPx()
+                val tall = size.height - 8.dp.toPx()
+                val x = size.height / 2 + hue / 360f * (size.width - size.height)
+                drawRoundRect(
+                    Color.White, Offset(x - wide / 2, (size.height - tall) / 2),
+                    androidx.compose.ui.geometry.Size(wide, tall), androidx.compose.ui.geometry.CornerRadius(wide / 2),
+                )
             }
             Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color(argb)))

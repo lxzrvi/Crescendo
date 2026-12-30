@@ -56,6 +56,14 @@ object LyricsHub {
     /** Show the original line together with its translation. */
     var both by mutableStateOf(true)
         private set
+    /** 0 keeps the lines white. */
+    var colour by mutableIntStateOf(0)
+        private set
+    fun chooseColour(argb: Int) { colour = argb; prefs?.edit()?.putInt("colour", argb)?.apply() }
+    var italic by mutableStateOf(false)
+        private set
+    fun chooseItalic(on: Boolean) { italic = on; prefs?.edit()?.putBoolean("italic", on)?.apply() }
+
     var size by mutableFloatStateOf(22f)
         private set
     var mainSize by mutableFloatStateOf(27f)
@@ -78,6 +86,8 @@ object LyricsHub {
         prefs = p
         folder = File(context.applicationContext.filesDir, "lyrics")
         timed = p.getBoolean("timed", true)
+        colour = p.getInt("colour", 0)
+        italic = p.getBoolean("italic", false)
         provider = LyricsProvider.entries.firstOrNull { it.name == p.getString("provider", null) } ?: LyricsProvider.AUTO
         effect = LyricsEffect.entries.firstOrNull { it.name == p.getString("effect", null) } ?: LyricsEffect.SCALE
         language = p.getString("language", "").orEmpty()

@@ -272,6 +272,10 @@ object YouTubeMusic : MusicSource {
     private suspend fun find(query: String, filter: SearchFilter): List<MediaCard> =
         runCatching { innerTube.searchPage(query, filter).items.mapNotNull { it.toCard() } }.getOrDefault(emptyList())
 
+    /** Music videos for these words, for the moving covers. */
+    suspend fun videos(query: String): List<Track> =
+        find(query, SearchFilter.VIDEOS).filterIsInstance<MediaCard.Song>().map { it.track }
+
     /** Just the artist behind a name. */
     suspend fun findArtist(name: String): MediaCard.Artist? = withContext(Dispatchers.IO) {
         runCatching {

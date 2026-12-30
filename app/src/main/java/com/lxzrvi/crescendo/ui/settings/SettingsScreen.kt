@@ -297,6 +297,8 @@ private fun blocks(colors: MusicColors, connected: Boolean, connect: () -> Unit,
         )),
         Block("Data and storage", listOf(
             flag("dataSaver", false, Ios.Cloud, "Mobile data saver", "Lowest audio quality on mobile data"),
+            flag("motion", true, Ios.Sparkles, "Moving covers", "A short silent video on the player and artist pages"),
+            flag("motionWifi", false, Ios.Wifi, "Moving covers on Wi-Fi only"),
             go("storage", Ios.HardDrive, "Storage usage"),
             opt("auto delete cache daily weekly monthly") {
                 Drop(colors, Ios.Clock, "Clear image cache", listOf("Never", "Daily", "Weekly", "Monthly"), ClearDays.indexOf(Options.int("clearDays")).coerceAtLeast(0)) { Options.set("clearDays", ClearDays[it]) }

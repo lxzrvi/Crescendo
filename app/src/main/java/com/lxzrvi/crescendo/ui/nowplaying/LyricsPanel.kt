@@ -1,5 +1,11 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.height
 import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.layout.width
@@ -132,7 +138,7 @@ fun Lyrics(model: NowPlayingModel, height: Dp, shown: Boolean = true) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }) {
                 if (model.lyricsLoading) Box(Modifier.fillMaxSize(), Alignment.Center) { SpinningLoader(Color.White, Modifier.size(46.dp)) }
-                else LyricLines(model, height, trackId)
+                else Styled { LyricLines(model, height, trackId) }
             }
             androidx.compose.animation.AnimatedVisibility(
                 tool == Tool.Timing, Modifier.align(Alignment.TopCenter),
@@ -143,7 +149,10 @@ fun Lyrics(model: NowPlayingModel, height: Dp, shown: Boolean = true) {
                 tool == Tool.Settings, Modifier.fillMaxSize(),
                 enter = fadeIn(tween(240)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 10 },
                 exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 10 },
-            ) { LyricsSettings(trackId) }
+            ) {
+                /* a tap beside the card puts it away */
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { tool = Tool.None } }) { LyricsSettings(trackId) }
+            }
         }
     }
 }
@@ -369,72 +378,115 @@ private fun LyricsSettings(trackId: String) {
     }
     fun browse() = pick.launch(arrayOf("*/*"))
 
+    val offset = LyricsHub.offset(trackId)
+    /* as tall as what is in it, and no taller; it scrolls only when the screen is shorter */
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(.34f))
             .border(0.7.dp, Brush.verticalGradient(listOf(Color.White.copy(.34f), Color.White.copy(.06f))), RoundedCornerShape(22.dp))
             .pointerInput(Unit) { detectTapGestures { } }
-            .verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        Stepper(
+            "Timing", (if (offset > 0) "+" else "") + "${offset / 1000f}s",
+            { LyricsHub.setOffset(trackId, offset - 500) }, { LyricsHub.setOffset(trackId, offset + 500) },
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        )
+        if (offset.toInt() != 0) Pick("Reset timing", false, Modifier.fillMaxWidth().padding(horizontal = 14.dp)) { LyricsHub.setOffset(trackId, 0) }
         Choices("Source", LyricsProvider.entries, LyricsHub.provider, { it.label }) {
             LyricsHub.chooseProvider(it)
             if (it == LyricsProvider.CUSTOM && !LyricsHub.hasCustom(trackId)) browse()
         }
         if (LyricsHub.provider == LyricsProvider.CUSTOM) {
             val own = LyricsHub.hasCustom(trackId)
-            Text(
-                when {
-                    failed -> "That file could not be read as lyrics"
-                    own -> "Using your file for this song"
-                    else -> "No file for this song yet (.lrc, .ttml, .txt)"
-                },
-                fontSize = 11.sp, color = Color.White.copy(.65f), modifier = Modifier.padding(horizontal = 14.dp),
-            )
-            Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(if (own) "Change file" else "Choose file") { browse() }
-                if (own) Chip("Remove") { LyricsHub.removeCustom(trackId) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(
+                    when {
+                        failed -> "That file could not be read as lyrics"
+                        own -> "Using your file for this song"
+                        else -> "No file for this song yet (.lrc, .ttml, .txt)"
+                    },
+                    fontSize = 11.sp, color = Color.White.copy(.65f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pick(if (own) "Change file" else "Choose file", false, Modifier.weight(1f)) { browse() }
+                    if (own) Pick("Remove", false, Modifier.weight(1f)) { LyricsHub.removeCustom(trackId) }
+                }
             }
         }
-        Choices("Timing", listOf(true, false), LyricsHub.timed, { if (it) "Synced" else "Plain" }) { LyricsHub.chooseTimed(it) }
+        Choices("Timed", listOf(true, false), LyricsHub.timed, { if (it) "Synced" else "Plain" }) { LyricsHub.chooseTimed(it) }
         Choices("Motion", LyricsEffect.entries, LyricsHub.effect, { it.label }) { LyricsHub.chooseEffect(it) }
+        Choices("Colour", LyricsColours, LyricsColours.firstOrNull { it.second == LyricsHub.colour }, { it.first }) { LyricsHub.chooseColour(it.second) }
+        Choices("Style", listOf(false, true), LyricsHub.italic, { if (it) "Italic" else "Straight" }) { LyricsHub.chooseItalic(it) }
         Choices("Translate", LyricsHub.languages, LyricsHub.languages.firstOrNull { it.first == LyricsHub.language }, { it.second }) {
             LyricsHub.chooseLanguage(it.first)
         }
         if (LyricsHub.language.isNotBlank()) Choices("Show", listOf(true, false), LyricsHub.both, { if (it) "Both" else "Translation" }) { LyricsHub.chooseBoth(it) }
-        Stepper("Line size", LyricsHub.size) { LyricsHub.chooseSize(it) }
-        Stepper("Current size", LyricsHub.mainSize) { LyricsHub.chooseMainSize(it) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Stepper("Line size", "${LyricsHub.size.roundToInt()}", { LyricsHub.chooseSize(LyricsHub.size - 1) }, { LyricsHub.chooseSize(LyricsHub.size + 1) }, Modifier.weight(1f))
+            Stepper("Current size", "${LyricsHub.mainSize.roundToInt()}", { LyricsHub.chooseMainSize(LyricsHub.mainSize - 1) }, { LyricsHub.chooseMainSize(LyricsHub.mainSize + 1) }, Modifier.weight(1f))
+        }
     }
+}
+
+private val LyricsColours = listOf("White" to 0, "Gold" to 0xFFFFD66B.toInt(), "Mint" to 0xFF8CF5C8.toInt(), "Sky" to 0xFF8FD3FF.toInt(), "Rose" to 0xFFFF9EC4.toInt())
+
+/** The chosen colour and slant, laid over every line. */
+@Composable
+private fun Styled(content: @Composable () -> Unit) {
+    val colour = LyricsHub.colour
+    val tint = if (colour == 0) Modifier else Modifier
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            drawRect(Color(colour), blendMode = BlendMode.Modulate)
+        }
+    val style = LocalTextStyle.current.let { if (LyricsHub.italic) it.merge(TextStyle(fontStyle = FontStyle.Italic)) else it }
+    Box(Modifier.fillMaxSize().then(tint)) { CompositionLocalProvider(LocalTextStyle provides style, content = content) }
 }
 
 @Composable
 private fun Title(text: String) = Text(
-    text, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1,
-    modifier = Modifier.padding(start = 14.dp).width(72.dp),
+    text, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(.6f), maxLines = 1,
+    modifier = Modifier.padding(bottom = 7.dp),
 )
 
-/* the chips scroll beside their name and come and go at the card's edge */
+/** A button of the card: one height and one corner for all of them. */
+@Composable
+private fun Pick(label: String, on: Boolean, modifier: Modifier = Modifier, click: () -> Unit) {
+    Box(
+        modifier.height(36.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Color.White else Color.White.copy(.12f))
+            .clickable(onClick = click).padding(horizontal = 14.dp),
+        Alignment.Center,
+    ) {
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.Black else Color.White, maxLines = 1)
+    }
+}
+
+/* the name on top, its options under it: a few share the width, many wrap */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> Choices(title: String, all: List<T>, picked: T?, label: (T) -> String, pick: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
         Title(title)
-        FlowRow(
-            Modifier.weight(1f).padding(start = 4.dp, end = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            all.forEach { item -> Chip(label(item), item == picked) { pick(item) } }
+        if (all.size <= 3) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            all.forEach { item -> Pick(label(item), item == picked, Modifier.weight(1f)) { pick(item) } }
+        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            all.forEach { item -> Pick(label(item), item == picked) { pick(item) } }
         }
     }
 }
 
 @Composable
-private fun Stepper(title: String, value: Float, set: (Float) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun Stepper(title: String, value: String, down: () -> Unit, up: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier) {
         Title(title)
-        Chip("−") { set(value - 1) }
-        Text("${value.roundToInt()}", color = Color.White, fontSize = 14.sp)
-        Chip("+") { set(value + 1) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Pick("−", false, click = down)
+            Text(value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            Pick("+", false, click = up)
+        }
     }
 }
 
