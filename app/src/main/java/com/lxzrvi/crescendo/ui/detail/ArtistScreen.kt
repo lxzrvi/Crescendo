@@ -183,7 +183,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                     if (sharing) add(CoverAction(Ios.Share, "Share") { share(context, name, "https://music.youtube.com/channel/${card.id}") })
                     val on = Follows.has(card.id)
                     if (!sharing) add(CoverAction(if (on) Ios.Check else Ios.Plus, if (on) "Following" else "Follow") {
-                        val artist = MediaCard.Artist(card.id, name, detail?.audience.orEmpty(), photo)
+                        val artist = MediaCard.Artist(card.id, name, detail?.audience.orEmpty(), card.thumbnail ?: detail?.thumbnail)
                         toaster.say(if (Follows.toggle(artist)) "Following. Find them in Discover" else "Unfollowed")
                     })
                     add(CoverAction(Ios.ListEnd, "Add to queue") {
