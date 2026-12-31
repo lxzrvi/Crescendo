@@ -186,12 +186,12 @@ fun SettingsHome(vm: MusicViewModel, colors: MusicColors) {
         blocks(colors).forEach { block ->
             val shown = if (q.isEmpty() || block.name.contains(q, true)) block.opts else block.opts.filter { it.words.contains(q, true) }
             if (shown.isNotEmpty()) Column {
-                Label(block.name)
+                Label(colors, block.name)
                 Card(colors) { shown.forEach { it.draw() } }
             }
             /* covers belong with how the app looks */
             if (query.isBlank() && block.name == "Appearance") Column(Modifier.padding(top = 22.dp)) {
-                Label("Covers and thumbnails")
+                Label(colors, "Covers and thumbnails")
                 ArtworkSettingsCard(colors)
             }
         }

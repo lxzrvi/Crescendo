@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         Favorites.init(this)
         Saved.init(this)
         com.lxzrvi.crescendo.data.Follows.init(this)
+        com.lxzrvi.crescendo.data.Marks.init(this)
         CustomCovers.init(this)
         RecentSearches.init(this)
         LocalStore.init(this)

@@ -499,7 +499,7 @@ private fun Page(page: Int, state: LazyListState, vm: MusicViewModel, onProfile:
         state = state,
         modifier = Modifier.fillMaxSize(),
         /* settings cards sit close to the edges, under their pinned search */
-        contentPadding = if (page == 2) PaddingValues(start = 10.dp, end = 10.dp, top = 116.dp, bottom = 204.dp) else pagePadding,
+        contentPadding = if (page == 2) PaddingValues(start = 10.dp, end = 10.dp, top = 140.dp, bottom = 204.dp) else pagePadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         /* Settings starts straight at its cards */

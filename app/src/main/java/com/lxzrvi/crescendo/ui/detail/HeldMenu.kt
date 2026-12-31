@@ -254,7 +254,7 @@ private fun SongMenu(
                 Downloads.download(track) { note = it }
             }
             MenuRow(colors, Ios.ThumbsDown, "Not interested") {
-                if (onNotInterested != null) onNotInterested() else { Reque.block(track.id); done("You will see it less") }
+                if (onNotInterested != null) onNotInterested() else { Reque.block(track.id, track.artist); done("You will see it less") }
             }
             Separator(colors)
             val artist = track.artist.substringBefore(",").trim()

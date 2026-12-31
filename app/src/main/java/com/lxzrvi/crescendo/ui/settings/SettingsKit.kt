@@ -1,5 +1,8 @@
 package com.lxzrvi.crescendo.ui.settings
 
+import com.lxzrvi.crescendo.ui.Wallpaper
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -101,10 +104,14 @@ internal fun rememberTick(): () -> Unit {
 }
 
 @Composable
-internal fun Label(text: String) {
+internal fun Label(colors: MusicColors, text: String) {
+    /* dark or light ink, going by what is really behind: the page's own colour, or the picture under its veil */
+    val ground = if (!Wallpaper.on) colors.bg.luminance() else if (colors.dark) Wallpaper.light * .58f else Wallpaper.light * .5f + .5f
+    val ink = if (ground < .4f) Color.White else Color(0xFF111111)
     Text(
-        text.uppercase(), color = Grey, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
-        modifier = Modifier.padding(start = 14.dp, bottom = 7.dp),
+        text, color = ink, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.3).sp,
+        style = if (Wallpaper.on) TextStyle(shadow = Shadow(if (ground < .4f) Color.Black.copy(.6f) else Color.White.copy(.7f), blurRadius = 8f)) else TextStyle.Default,
+        modifier = Modifier.padding(start = 14.dp, bottom = 9.dp),
     )
 }
 

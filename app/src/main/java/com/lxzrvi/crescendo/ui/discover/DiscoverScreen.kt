@@ -1,5 +1,19 @@
 package com.lxzrvi.crescendo.ui.discover
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.lxzrvi.crescendo.core.cri.player.CRIPlayerManager
+import com.lxzrvi.crescendo.data.Mark
+import com.lxzrvi.crescendo.data.Marks
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -88,8 +102,14 @@ sealed interface Post {
     }
 }
 
+internal enum class View { Feed, Liked, Saved }
+
 object Discover {
     var open by mutableStateOf(false)
+    /* the one post whose video is running inside the feed */
+    internal var playing by mutableStateOf<String?>(null)
+    internal var following by mutableStateOf(false)
+    internal var view by mutableStateOf(View.Feed)
     internal val posts = mutableStateListOf<Post>()
     internal val faces = mutableStateListOf<MediaCard.Artist>()
     internal val news = mutableStateListOf<Story>()
@@ -100,7 +120,7 @@ object Discover {
     suspend fun load(followed: List<MediaCard>, force: Boolean = false) {
         var artists = (Follows.artists + Reque.artists + followed).filterIsInstance<MediaCard.Artist>()
             .distinctBy { it.id }.filterNot { Reque.isBlocked(it.id) }.take(10)
-        val key = artists.joinToString { it.id }
+        val key = artists.map { it.id }.sorted().joinToString()
         if (loading || (!force && key == loadedFor && posts.isNotEmpty())) return
         loading = true
         try {
@@ -146,10 +166,17 @@ object Discover {
     }
 }
 
-/** The artists you follow: their short videos, releases and pictures, with the news around them. */
+private fun Post.mark(): Mark = when (this) {
+    is Post.Video -> Mark(key, true, track.title, artist.id, artist.title, face, track.thumbnail, track.id)
+    is Post.Release -> Mark(key, false, card.title, artist.id, artist.title, face, card.thumbnail)
+    is Post.Photo -> Mark(key, false, about.ifBlank { "See ${artist.title}" }, artist.id, artist.title, picture, picture)
+}
+
+/** Stories of the artists, then an edge to edge feed of their videos, records and pictures. */
 @Composable
 fun DiscoverScreen(vm: MusicViewModel, colors: MusicColors, followed: List<MediaCard>, state: LazyListState, asTab: Boolean = false) {
     BackHandler(enabled = !asTab) { Discover.open = false }
+    BackHandler(enabled = Discover.view != View.Feed) { Discover.view = View.Feed }
     LaunchedEffect(Follows.artists, Reque.artists, followed) { Discover.load(followed) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -161,137 +188,266 @@ fun DiscoverScreen(vm: MusicViewModel, colors: MusicColors, followed: List<Media
             val videos = Shorts.latest(artist.title)
             fetching = null
             if (videos.isEmpty()) Toast.makeText(context, "No videos found for ${artist.title}", Toast.LENGTH_SHORT).show()
-            else Shorts.play(videos)
+            else Shorts.play(artist, videos)
         }
+    }
+    val posts = Discover.posts.toList()
+    val cards = posts.associateBy { it.key }
+    val marks = when (Discover.view) {
+        View.Liked -> Marks.liked
+        View.Saved -> Marks.saved
+        View.Feed -> posts.filter { !Discover.following || Follows.has(it.artist.id) }.map { it.mark() }
+    }
+    val videos = marks.filter { it.video }
+    fun open(mark: Mark) {
+        val post = cards[mark.key]
+        vm.open(if (post is Post.Release) post.card else MediaCard.Artist(mark.artistId, mark.artist, "", mark.face))
     }
     Box(Modifier.fillMaxSize().then(if (asTab) Modifier else Modifier.background(colors.bg).pointerInput(Unit) {})) {
         if (!asTab) WallpaperLayer(colors.dark)
         val faces = (Follows.artists + Discover.faces).distinctBy { it.id }
-        val posts = Discover.posts.toList()
         LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
             state = state,
-            contentPadding = PaddingValues(top = 8.dp, bottom = 204.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 204.dp),
         ) {
-            item(key = "head") {
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!asTab) {
-                        Box(
-                            Modifier.size(38.dp).clip(CircleShape).background(colors.surface).clickable { Discover.open = false },
-                            Alignment.Center,
-                        ) { Icon(Ios.ChevronLeft, "Back", tint = colors.fg, modifier = Modifier.size(20.dp)) }
-                        Spacer(Modifier.width(12.dp))
-                    }
-                    Text("Discover", color = colors.fg, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            item(key = "head") { Header(colors, asTab) }
+            if (Discover.view != View.Feed) item(key = "banner") {
+                Row(Modifier.fillMaxWidth().background(colors.fill).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(if (Discover.view == View.Liked) "Liked posts" else "Saved posts", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("Back to feed", color = Color(0xFF3B82F6), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { Discover.view = View.Feed })
                 }
             }
-            if (faces.isNotEmpty()) item(key = "faces") {
+            if (Discover.view == View.Feed && faces.isNotEmpty()) item(key = "faces") {
                 Column {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(faces, key = { it.id }) { artist ->
-                            Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                val ring = Brush.sweepGradient(listOf(Color(0xFF3B82F6), Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF3B82F6)))
-                                Box(
-                                    Modifier.size(72.dp)
-                                        .then(if (Follows.has(artist.id)) Modifier.border(2.5.dp, ring, CircleShape) else Modifier.border(1.dp, colors.muted.copy(.4f), CircleShape))
-                                        .padding(5.dp).clip(CircleShape).clickable { watch(artist) },
-                                    Alignment.Center,
-                                ) {
-                                    AsyncImage(artist.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                    if (fetching == artist.id) SpinningLoader(Color.White, Modifier.size(24.dp))
-                                }
-                                Text(
-                                    artist.title, color = colors.fg, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable { vm.open(artist) }.padding(vertical = 4.dp),
-                                )
+                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(faces, key = { it.id }) { artist -> Face(artist, colors, fetching == artist.id, { vm.open(artist) }) { watch(artist) } }
+                    }
+                    Line(colors)
+                }
+            }
+            if (marks.isEmpty()) item(key = "empty") {
+                Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val waiting = Discover.view == View.Feed && Discover.loading
+                    if (waiting) SpinningLoader(colors.fg, Modifier.size(26.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        when {
+                            waiting -> "Finding what's new…"
+                            Discover.view == View.Liked -> "You haven't liked any posts yet."
+                            Discover.view == View.Saved -> "You haven't saved any posts yet."
+                            Discover.following -> "You are not following anyone yet."
+                            else -> "Follow an artist or play a few songs to fill this page."
+                        },
+                        color = colors.muted, fontSize = 13.sp,
+                    )
+                    if (Discover.view == View.Feed && Discover.following) Text(
+                        "Show all posts", color = Color(0xFF3B82F6), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { Discover.following = false }.padding(10.dp),
+                    )
+                }
+            }
+            val first = if (Discover.view == View.Feed) 4 else marks.size
+            items(marks.take(first), key = { it.key }) { PostCard(colors, it, videos, ::open) }
+            if (Discover.view == View.Feed && Discover.news.isNotEmpty()) item(key = "news") {
+                Column {
+                    Text("In the music world", color = colors.fg, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(Discover.news.take(12), key = { it.link }) { story ->
+                            Column(
+                                Modifier.width(230.dp).height(112.dp).clip(RoundedCornerShape(16.dp)).background(colors.surface)
+                                    .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(story.link))) } }
+                                    .padding(12.dp),
+                            ) {
+                                Text(story.title, color = colors.fg, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(listOf(story.source, story.date).filter { it.isNotEmpty() }.joinToString(" · "), color = colors.muted, fontSize = 10.sp, maxLines = 1)
                             }
                         }
                     }
-                    if (Follows.artists.isEmpty()) Text(
-                        "Hold any artist and choose Follow to keep them here.",
-                        color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp),
-                    )
+                    Spacer(Modifier.height(14.dp))
+                    Line(colors)
                 }
             }
-            if (posts.isEmpty()) item(key = "empty") {
-                Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (Discover.loading) SpinningLoader(colors.fg, Modifier.size(26.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        if (Discover.loading) "Finding what's new…" else "Follow an artist or play a few songs to fill this page.",
-                        color = colors.muted, fontSize = 13.sp,
-                    )
-                }
-            }
-            items(posts.take(6), key = { it.key }) { post -> PostCard(vm, colors, post) }
-            if (Discover.news.isNotEmpty()) {
-                item(key = "news-head") {
-                    Text("In the music world", color = colors.fg, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
-                }
-                items(Discover.news.take(12), key = { "news:" + it.link }) { story ->
-                    Column(
-                        Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.surface)
-                            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(story.link))) } }
-                            .padding(14.dp),
-                    ) {
-                        Text(story.title, color = colors.fg, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        Text(listOf(story.source, story.date).filter { it.isNotEmpty() }.joinToString(" · "), color = colors.muted, fontSize = 11.sp)
-                    }
-                }
-            }
-            items(posts.drop(6), key = { it.key }) { post -> PostCard(vm, colors, post) }
+            items(marks.drop(first), key = { it.key }) { PostCard(colors, it, videos, ::open) }
             item(key = "footer") { Footer(colors.muted) }
         }
     }
 }
 
 @Composable
-private fun PostCard(vm: MusicViewModel, colors: MusicColors, post: Post) {
-    val face: String?
-    val line: String
-    val picture: String?
-    val title: String
-    val shape: Float
-    val tap: () -> Unit
-    when (post) {
-        is Post.Release -> {
-            face = post.face; line = "New on the shelf"; picture = post.card.thumbnail; title = post.card.title; shape = 1f
-            tap = { vm.open(post.card) }
-        }
-        is Post.Video -> {
-            face = post.face; line = "Video"; picture = post.track.thumbnail; title = post.track.title; shape = 16f / 9f
-            tap = {
-                val videos = Discover.posts.filterIsInstance<Post.Video>().map { it.track }
-                Shorts.play(videos, videos.indexOfFirst { it.id == post.track.id })
-            }
-        }
-        is Post.Photo -> {
-            face = post.picture; line = post.about.ifBlank { "Artist" }; picture = post.picture; title = "See ${post.artist.title}"; shape = .8f
-            tap = { vm.open(post.artist) }
-        }
-    }
+private fun Line(colors: MusicColors) {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.fg.copy(.08f)))
+}
+
+@Composable
+private fun Header(colors: MusicColors, asTab: Boolean) {
+    var filter by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     Column {
-        Row(
-            Modifier.fillMaxWidth().clickable { vm.open(post.artist) }.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AsyncImage(face, null, Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(post.artist.title, color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(line, color = colors.muted, fontSize = 11.sp, maxLines = 1)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!asTab) {
+                Box(Modifier.size(34.dp).clip(CircleShape).clickable { Discover.open = false }, Alignment.Center) {
+                    Icon(Ios.ChevronLeft, "Back", tint = colors.fg, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            Box {
+                Row(Modifier.clickable { filter = true }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Discover", color = colors.fg, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.4).sp)
+                    Spacer(Modifier.width(5.dp))
+                    Icon(Ios.ChevronDown, "Filter", tint = colors.fg, modifier = Modifier.size(17.dp))
+                }
+                DropdownMenu(filter, { filter = false }) {
+                    listOf("All" to false, "Following" to true).forEach { (name, only) ->
+                        DropdownMenuItem(
+                            text = { Text(name) },
+                            trailingIcon = { if (Discover.following == only) Icon(Ios.Check, null, Modifier.size(16.dp)) },
+                            onClick = { Discover.following = only; Discover.view = View.Feed; filter = false },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Box {
+                Box(Modifier.size(38.dp).clip(CircleShape).clickable { menu = true }, Alignment.Center) {
+                    Icon(Ios.Menu, "Menu", tint = colors.fg, modifier = Modifier.size(23.dp))
+                }
+                DropdownMenu(menu, { menu = false }) {
+                    listOf(Triple("All feed", View.Feed, Discover.posts.size), Triple("Liked", View.Liked, Marks.liked.size), Triple("Saved", View.Saved, Marks.saved.size))
+                        .forEach { (name, to, n) ->
+                            DropdownMenuItem(text = { Text(name) }, trailingIcon = { Text("$n", fontSize = 11.sp) }, onClick = { Discover.view = to; menu = false })
+                        }
+                }
             }
         }
-        Box(Modifier.padding(horizontal = 8.dp).fillMaxWidth().aspectRatio(shape).clip(RoundedCornerShape(20.dp)).background(colors.surface).clickable(onClick = tap)) {
-            AsyncImage(picture, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (post is Post.Video) Box(
-                Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(.5f)), Alignment.Center,
-            ) { Icon(Ios.Play, "Play", tint = Color.White, modifier = Modifier.size(24.dp)) }
+        Line(colors)
+    }
+}
+
+@Composable
+private fun Face(artist: MediaCard.Artist, colors: MusicColors, busy: Boolean, page: () -> Unit, watch: () -> Unit) {
+    val seen = artist.id in Marks.watched
+    Column(Modifier.width(68.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val ring = if (seen) Brush.linearGradient(listOf(colors.muted.copy(.5f), colors.muted.copy(.5f)))
+        else Brush.linearGradient(listOf(Color(0xFFF09433), Color(0xFFDC2743), Color(0xFFBC1888)))
+        Box(
+            Modifier.size(64.dp).border(if (seen) 1.5.dp else 2.5.dp, ring, CircleShape).padding(5.dp).clip(CircleShape).clickable(onClick = watch),
+            Alignment.Center,
+        ) {
+            AsyncImage(artist.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (busy) SpinningLoader(Color.White, Modifier.size(22.dp))
         }
         Text(
-            title, color = colors.fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            artist.title, color = if (seen) colors.muted else colors.fg, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable(onClick = page).padding(vertical = 4.dp),
         )
+    }
+}
+
+@Composable
+private fun PostCard(colors: MusicColors, mark: Mark, videos: List<Mark>, open: (Mark) -> Unit) {
+    val context = LocalContext.current
+    val artist = MediaCard.Artist(mark.artistId, mark.artist, "", mark.face)
+    val liked = Marks.isLiked(mark.key)
+    val saved = Marks.isSaved(mark.key)
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable { open(mark.copy(key = "")) }, verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(mark.face, null, Modifier.size(30.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                Spacer(Modifier.width(8.dp))
+                Text(mark.artist, color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FollowPill(artist, colors)
+        }
+        if (mark.video) VideoPost(mark,
+            watch = { full -> Watch.open(mark, videos, colors, full) })
+        else {
+            val burst = remember { Animatable(0f) }
+            val scope = rememberCoroutineScope()
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(1f).background(colors.surface).pointerInput(mark.key) {
+                    detectTapGestures(
+                        onTap = { open(mark) },
+                        onDoubleTap = {
+                            if (!Marks.isLiked(mark.key)) Marks.like(mark)
+                            scope.launch {
+                                burst.snapTo(0f)
+                                burst.animateTo(1f, tween(850))
+                                burst.snapTo(0f)
+                            }
+                        },
+                    )
+                },
+                Alignment.Center,
+            ) {
+                AsyncImage(mark.picture, mark.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Icon(
+                    Ios.Heart, null, tint = Color.White,
+                    modifier = Modifier.size(90.dp).graphicsLayer {
+                        val t = burst.value
+                        alpha = if (t <= 0f) 0f else if (t < .75f) .95f else (1f - t) * 3.8f
+                        val s = if (t < .2f) t * 6f else if (t < .35f) 1.2f - (t - .2f) * 1.4f else 1f
+                        scaleX = s
+                        scaleY = s
+                    },
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Act(if (liked) Ios.Heart else Ios.HeartLine, "Like", if (liked) Red else colors.fg) { Marks.like(mark) }
+            Act(Ios.Share, "Share", colors.fg) { send(context, "${mark.title} · ${mark.artist}", mark.videoId) }
+            Spacer(Modifier.weight(1f))
+            Act(if (saved) Ios.BookmarkFill else Ios.Bookmark, "Save", colors.fg) { Marks.save(mark) }
+        }
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(mark.artist) }
+                append("  ")
+                append(mark.title)
+            },
+            color = colors.fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clickable { if (mark.video) Watch.open(mark, videos, colors) else open(mark) }
+                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+        )
+        Line(colors)
+    }
+}
+
+@Composable
+private fun Act(icon: ImageVector, label: String, tone: Color, click: () -> Unit) {
+    Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = click), Alignment.Center) {
+        Icon(icon, label, tint = tone, modifier = Modifier.size(22.dp))
+    }
+}
+
+/** A still until play is pressed; then it runs right in the feed, muted to begin with. */
+@Composable
+private fun VideoPost(mark: Mark, watch: (full: Boolean) -> Unit) {
+    val running = Discover.playing == mark.key
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black).clickable { watch(false) }) {
+        if (running) {
+            val clip = rememberClip(mark.videoId, muted = true)
+            DisposableEffect(mark.key) { onDispose { if (Discover.playing == mark.key) Discover.playing = null } }
+            Screen(clip, mark.picture, Modifier.fillMaxSize())
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.85f))))) {
+                Seek(clip, Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 10.dp))
+                Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Act(if (clip.playing && !clip.ended) Ios.Pause else Ios.Play, "Play or pause", Color.White) { clip.toggle() }
+                    Act(if (clip.muted) Ios.Muted else Ios.Speaker, "Sound", Color.White) {
+                        if (clip.muted) CRIPlayerManager.pause()
+                        clip.mute(!clip.muted)
+                    }
+                    Text("${clock(clip.position)} / ${clock(clip.length)}", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Act(Ios.Maximize, "Full screen", Color.White) { watch(true) }
+                }
+            }
+        } else {
+            AsyncImage(mark.picture, mark.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(
+                Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(.55f))
+                    .clickable { Discover.playing = mark.key },
+                Alignment.Center,
+            ) { Icon(Ios.Play, "Play", tint = Color.White, modifier = Modifier.size(24.dp)) }
+        }
     }
 }

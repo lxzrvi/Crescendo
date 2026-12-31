@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.asAndroidBitmap
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -38,6 +40,9 @@ object Wallpaper {
     var picture by mutableStateOf<ImageBitmap?>(null)
         private set
     private var shown = ""
+    /** How bright the picture is on the whole, 0 to 1. */
+    var light by mutableFloatStateOf(.5f)
+        private set
 
     private fun file(context: Context) = File(context.filesDir, "wallpaper.jpg")
 
@@ -76,6 +81,17 @@ object Wallpaper {
                 small.asImageBitmap()
             }.getOrNull()
         } ?: return
+        light = withContext(Dispatchers.Default) {
+            val bitmap = made.asAndroidBitmap()
+            var sum = 0f
+            var n = 0
+            for (x in 0 until bitmap.width step 8) for (y in 0 until bitmap.height step 8) {
+                val c = bitmap.getPixel(x, y)
+                sum += (.2126f * (c shr 16 and 255) + .7152f * (c shr 8 and 255) + .0722f * (c and 255)) / 255f
+                n++
+            }
+            if (n == 0) .5f else sum / n
+        }
         picture = made
         shown = key
     }

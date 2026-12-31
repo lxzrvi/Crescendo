@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+- Discover redesigned: artist stories, full width feed, Liked and Saved, and a video player with gestures
+- Smarter suggestions: learns repeats, skips, mood and turned down artists
+- Search cards in two columns, coloured by their covers
+- Clearer headings and spacing in Settings
+
 ## 1.0.0
 **New**
 - Follow artists; Discover with short videos, releases and music news

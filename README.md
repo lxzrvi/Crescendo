@@ -21,7 +21,7 @@ A free music player for Android that streams from YouTube Music, written in Kotl
 | **Artwork** | Finds sharp, correct covers | Several sources, matched by title and artist, verified and cached | Video thumbnails are low quality |
 | **Sound** | Equaliser, bass, treble, spatial | Own processing inside the player, ending in a limiter | Device effects cut out on some phones |
 | **Crossfade** | Blends one song into the next | Two players overlap; the next one is prepared early | No silent gap |
-| **Reque** | Suggests what to play | Learns from plays on the phone only | Personal without sending a profile anywhere |
+| **Reque** | Suggests what to play | Learns plays, repeats, skips and mood on the phone; genre is read from titles | Personal without sending a profile anywhere |
 
 Lyrics come from free providers such as LRCLIB, BetterLyrics and KuGou.
 

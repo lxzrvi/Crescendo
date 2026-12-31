@@ -19,6 +19,14 @@ object Ios {
     val User by lazy { filled("User", "M12 3a4.6 4.6 0 1 0 0 9.200a4.6 4.6 0 1 0 0-9.200zM12 13.500c4.700 0 8.500 2.600 8.500 5.800 0 1.100-.9 1.700-2 1.700h-13c-1.100 0-2-.6-2-1.700 0-3.200 3.800-5.800 8.500-5.800z") }
     val Plus by lazy { filled("Plus", "M10.500 4.500a1.500 1.500 0 0 1 3 0v6h6a1.500 1.500 0 0 1 0 3h-6v6a1.500 1.500 0 0 1-3 0v-6h-6a1.500 1.500 0 0 1 0-3h6z") }
     val Discover by lazy { filled("Discover", "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20zM12 4.800a7.2 7.2 0 1 1 0 14.400a7.2 7.2 0 1 1 0-14.400z M16.300 7.700l-2.500 6.100-6.100 2.500 2.500-6.100z") }
+    val Menu by lazy { bold("Menu", "M4 7h16M4 12h16M4 17h16", 2.2f) }
+    val Pause by lazy { filled("Pause", "M6.500 5h3.500v14H6.500z M14 5h3.500v14H14z") }
+    val Muted by lazy { bold("Muted", "M11 5L6 9H3v6h3l5 4z M22 9l-6 6M16 9l6 6", 2f) }
+    val Bookmark by lazy { bold("Bookmark", "M6 4h12v17l-6-4-6 4z", 2f) }
+    val BookmarkFill by lazy { filled("BookmarkFill", "M5 3h14v19l-7-4.700-7 4.700z") }
+    val HeartLine by lazy { bold("HeartLine", "M12 20s-8.500-5-8.500-11A4.500 4.500 0 0 1 12 6.500 4.500 4.500 0 0 1 20.500 9c0 6-8.500 11-8.500 11z", 2f) }
+    val Rotate by lazy { bold("Rotate", "M4 10a8 8 0 0 1 14-4l2 2M20 4v4h-4M20 14a8 8 0 0 1-14 4l-2-2M4 20v-4h4", 2.1f) }
+    val Minimize by lazy { bold("Minimize", "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5", 2.2f) }
     val Close by lazy { filled("Close", "M5 7.100A1.500 1.500 0 0 1 7.100 5L12 9.900 16.900 5A1.500 1.500 0 0 1 19 7.100L14.100 12 19 16.900A1.500 1.500 0 0 1 16.900 19L12 14.100 7.100 19A1.500 1.500 0 0 1 5 16.900L9.900 12z") }
     val Clock by lazy { filled("Clock", "M12 2.500a9.5 9.5 0 1 0 0 19a9.5 9.5 0 1 0 0-19zM11 7a1 1 0 0 1 2 0v4.600l3 1.8a1 1 0 0 1-1 1.700l-3.500-2.100a1 1 0 0 1-.5-.85z") }
     val Moon by lazy { filled("Moon", "M11.500 2.600a.8.800 0 0 1 .7 1.200 7.500 7.500 0 0 0 10 10.3.800.800 0 0 1 1.100.9A11 11 0 0 1 12.700 22C7 22 2.500 17.500 2.500 12c0-4.800 3.600-8.800 8.200-9.400z") }

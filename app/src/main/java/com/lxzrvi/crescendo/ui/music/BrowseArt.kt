@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.music
 
+import androidx.compose.ui.graphics.luminance
+import com.lxzrvi.crescendo.ui.detail.rememberTint
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,39 +74,48 @@ object TopicCovers {
     }
 }
 
-/* where the five sit, in steps along the tilted grid's own two directions */
-private val Places = listOf(0 to 0, 1 to 0, -1 to 0, 0 to 1, -1 to 1)
+/* a square standing on its corner, by where its middle is: from the right edge and from the top,
+   on a card 124 tall. Back to front they read as one tilted grid, and all five show. */
+private val Places = listOf(19.5f to 34.5f, 57f to 72f, -2f to 88f, 94.5f to 109.5f, 35f to 125f)
 
-/** A pale card: the topic's name, and its covers laid like tiles across the right corner. */
+/**
+ * The topic's name on a wash of its five covers' own colours, with the covers laid like tiles in the
+ * lower corner. The name turns light or dark, whichever can be read on what is behind it.
+ */
 @Composable
 fun TopicCard(topic: Topic, modifier: Modifier = Modifier, search: suspend (String) -> List<String>, onClick: () -> Unit) {
     val context = LocalContext.current
     val covers = TopicCovers.of(context, topic.name)
     LaunchedEffect(topic.name) { TopicCovers.load(context, topic.name, search) }
-    val pale = Color(0xFFD6D2CF)
+    val colours = (0..4).map { i ->
+        val cover = covers.getOrNull(i)
+        val tint = rememberTint(cover)
+        if (cover == null) lerp(topic.tone, Color.White, i * .08f) else lerp(tint.dominant, Color.White, .08f)
+    }
+    /* the name sits over the first two colours */
+    val under = lerp(colours[0], colours[1], .4f).luminance()
+    val ink = if (1.05f / (under + .05f) >= (under + .05f) / .056f) Color.White else Color(0xFF0D0D0D)
     BoxWithConstraints(
-        modifier.fillMaxWidth().aspectRatio(3.05f).clip(RoundedCornerShape(18.dp))
-            .background(Brush.horizontalGradient(listOf(pale, lerp(pale, Color.White, .2f), lerp(pale, topic.tone, .38f))))
+        modifier.fillMaxWidth().aspectRatio(1.33f).clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(colours))
             .clickable(onClick = onClick)
     ) {
-        val tile = maxHeight * .66f
-        val step = tile + 3.dp
-        Box(
-            Modifier.align(Alignment.TopStart)
-                .offset(x = maxWidth * .775f - tile / 2, y = maxHeight * .58f - tile / 2)
-                .requiredSize(tile)
-                .graphicsLayer { rotationZ = -45f }
-        ) {
-            Places.forEachIndexed { i, (along, down) ->
-                val cover = covers.getOrNull(i)
-                Box(Modifier.offset(x = step * along, y = step * down).size(tile).background(lerp(topic.tone, Color.Black, .15f + i * .12f))) {
-                    if (cover != null) AsyncImage(cover, null, Modifier.size(tile), contentScale = ContentScale.Crop)
-                }
+        val unit = maxHeight / 124f
+        val side = unit * 50f
+        Places.forEachIndexed { i, (right, top) ->
+            Box(
+                Modifier.align(Alignment.TopStart)
+                    .offset(x = maxWidth - unit * right - side / 2, y = unit * top - side / 2)
+                    .requiredSize(side)
+                    .graphicsLayer { rotationZ = -45f }
+                    .background(lerp(topic.tone, Color.Black, .1f + i * .12f))
+            ) {
+                covers.getOrNull(i)?.let { AsyncImage(it, null, Modifier.size(side), contentScale = ContentScale.Crop) }
             }
         }
         Text(
-            topic.name, color = Color(0xFF111111), fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp).widthIn(max = maxWidth * .52f),
+            topic.name, color = ink, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2,
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 13.dp, top = 12.dp).widthIn(max = maxWidth * .62f),
         )
     }
 }
