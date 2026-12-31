@@ -43,7 +43,7 @@ object Wallpaper {
 
     /** Keeps a copy of the chosen picture, no larger than a screen needs. */
     suspend fun choose(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
-        val ok = runCatching {
+        val ok = runCatching<Unit> {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
             var sample = 1
@@ -52,9 +52,8 @@ object Wallpaper {
             val bitmap = context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, read) }!!
             file(context).outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         }.isSuccess
-        if (ok) Options.set("wallpaper", Options.int("wallpaper") + 1)
         ok
-    }
+    }.also { ok -> if (ok) Options.set("wallpaper", Options.int("wallpaper") + 1) }
 
     fun remove(context: Context) {
         file(context).delete()

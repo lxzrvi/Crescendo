@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
         CRIArtworkResolver.init(this)
         Favorites.init(this)
         Saved.init(this)
+        com.lxzrvi.crescendo.data.Follows.init(this)
         CustomCovers.init(this)
         RecentSearches.init(this)
         LocalStore.init(this)

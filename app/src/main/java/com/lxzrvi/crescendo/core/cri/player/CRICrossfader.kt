@@ -61,7 +61,7 @@ class CRICrossfader(
         /* the quiet tail of a song can be cut: the change then begins that much earlier */
         val trim = (Options.float("fadeTrim") * 1000).toLong()
         val left = length - main.currentPosition
-        if (left > span + trim + 10_000) return
+        if (left > span + trim + 30_000) return   // the next song gets half a minute to be fetched
         val next = main.nextMediaItemIndex
         val key = main.currentMediaItem?.mediaId + ">" + main.getMediaItemAt(next).mediaId
         val other = spare()
@@ -97,8 +97,10 @@ class CRICrossfader(
                 if (next.isPlaying) gone += now - last
                 last = now
                 val (out, into) = levels((gone.toFloat() / length).coerceIn(0f, 1f), Options.int("fadeCurve"))
-                next.volume = volume * into
-                old.volume = volume * out
+                /* two full songs added together overload the phone's mixer: both dip a little in the middle */
+                val room = 1f - .2f * sin((gone.toFloat() / length).coerceIn(0f, 1f) * PI.toFloat())
+                next.volume = volume * into * room
+                old.volume = volume * out * room
                 if (old.playbackState == Player.STATE_ENDED && next.isPlaying && gone > length / 2) break
             }
             finish()

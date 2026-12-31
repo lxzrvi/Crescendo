@@ -5,22 +5,13 @@ import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.PresetReverb
 import androidx.media3.common.AuxEffectInfo
 import com.lxzrvi.crescendo.data.Options
-import android.media.audiofx.BassBoost
-import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
-import android.media.audiofx.Virtualizer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import com.lxzrvi.crescendo.data.PlaybackPrefs
 
-/** Equaliser, bass, surround and loudness on the player's audio session. Phones differ: each may be missing. */
+/** Levelling and reverb on the player's audio session; the rest of the sound is done in [CRIStereo]. */
 @UnstableApi
 class CRIEffects {
     private var session = 0
-    private var eq: Equalizer? = null
-    private var bass: BassBoost? = null
-    private var surround: Virtualizer? = null
-    private var loud: LoudnessEnhancer? = null
     private var even: DynamicsProcessing? = null
     private var reverb: PresetReverb? = null
 
@@ -30,33 +21,6 @@ class CRIEffects {
         if (id != session) {
             release()
             session = id
-        }
-        val p = PlaybackPrefs
-        val treble = Options.float("treble")
-        runCatching {
-            if ((p.eq || treble > 0f) && eq == null) eq = Equalizer(0, id)
-            eq?.let { e ->
-                val range = e.bandLevelRange
-                for (i in 0 until e.numberOfBands.toInt()) {
-                    val high = e.getCenterFreq(i.toShort()) >= 3_000_000   // millihertz
-                    val own = if (p.eq) p.gains.getOrElse(i) { 0f } else 0f
-                    val level = ((own + if (high) treble * 8f else 0f) * 100).toInt().coerceIn(range[0].toInt(), range[1].toInt())
-                    e.setBandLevel(i.toShort(), level.toShort())
-                }
-                e.enabled = p.eq || treble > 0f
-            }
-        }
-        runCatching {
-            if (p.bass > 0f && bass == null) bass = BassBoost(0, id)
-            bass?.let { it.setStrength((p.bass * 1000).toInt().toShort()); it.enabled = p.bass > 0f }
-        }
-        runCatching {
-            if (p.surround > 0f && surround == null) surround = Virtualizer(0, id)
-            surround?.let { it.setStrength((p.surround * 1000).toInt().toShort()); it.enabled = p.surround > 0f }
-        }
-        runCatching {
-            if (p.boost > 0f && loud == null) loud = LoudnessEnhancer(id)
-            loud?.let { it.setTargetGain((p.boost * 800).toInt()); it.enabled = p.boost > 0f }
         }
         level(id)
         room(player)
@@ -108,10 +72,5 @@ class CRIEffects {
         runCatching { reverb?.release() }
         even = null
         reverb = null
-        runCatching { eq?.release() }
-        runCatching { bass?.release() }
-        runCatching { surround?.release() }
-        runCatching { loud?.release() }
-        eq = null; bass = null; surround = null; loud = null
     }
 }

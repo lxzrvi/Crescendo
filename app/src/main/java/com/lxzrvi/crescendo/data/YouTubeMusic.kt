@@ -291,7 +291,7 @@ object YouTubeMusic : MusicSource {
         return liked.ifEmpty { browsed.getOrThrow() }
     }
 
-    override suspend fun history(): List<Track> = libraryTracks("FEmusic_history", pages = 2)
+    override suspend fun history(): List<Track> = libraryTracks("FEmusic_history", pages = 5)
 
     override suspend fun libraryPlaylists(): List<MediaCard> = libraryCards("FEmusic_liked_playlists")
 

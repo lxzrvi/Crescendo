@@ -529,6 +529,9 @@ fun NowPlaying(onClose: () -> Unit) {
         val otherArt = other?.takeIf { it.id != track.id }?.let { rememberArt(it) }
         val dotsX = w - 56.dp.f()
         val dotsY = lerp(titleY + 6.dp.f(), status + 26.dp.f(), v)
+        /* Material style can sit on one plain colour taken from the cover */
+        val solid = expressive() && Options.int("m3bg") == 1
+        val flat = rememberTint(track.thumbnail)
 
         /* what the menu blurs: the whole player as seen, text and controls included */
         Box(Modifier.fillMaxSize().hazeSource(menuHaze)) {
@@ -549,6 +552,11 @@ fun NowPlaying(onClose: () -> Unit) {
         }, tween(500), label = "mesh") { mesh ->
             Image(mesh, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.High)
         }
+        if (solid) Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = (NowPlayingSheet.progress.value / .55f).coerceIn(0f, 1f) }
+                .background(lerpColor(flat.dominant, Color.Black, .55f))
+        )
         }
 
         /* container transform: how far out of the pill we are, and how far the content still has to rise */
@@ -838,7 +846,7 @@ fun NowPlaying(onClose: () -> Unit) {
                 at(0f, sheetTop - 6.dp.f(), cw, h - sheetTop + 6.dp.f())
                     .graphicsLayer { alpha = q * e; translationY = (1 - q) * 120.dp.toPx() + rise }
                     .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                    .background(lerpColor(tone.deep, Color.Black, .25f).copy(.82f))
+                    .background(lerpColor(tone.deep, Color.Black, .25f).copy(.55f))
             )
         }
         /* the list is built while the player rests, so the first swipe up never stalls on it */
@@ -2056,7 +2064,7 @@ private fun ExpressiveTransport(model: NowPlayingModel, accent: Color, onAccent:
 /** Lyrics, output and queue as one joined group; the open one rounds out and fills. */
 @Composable
 private fun ExpressiveFoot(mode: Sheet, accent: Color, onAccent: Color, output: String, open: (Sheet) -> Unit, device: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(46.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 30.dp).height(46.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         @Composable
         fun RowScope.part(on: Boolean, first: Boolean, last: Boolean, weight: Float, click: () -> Unit, content: @Composable (Color) -> Unit) {
             val start by animateDpAsState(if (on || first) 23.dp else 8.dp, spring(.6f, 400f), label = "start")
@@ -2072,14 +2080,8 @@ private fun ExpressiveFoot(mode: Sheet, accent: Color, onAccent: Color, output: 
         part(mode == Sheet.Lyrics, true, false, 1f, { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }) {
             Ico(QUOTE, it, Modifier.size(23.dp))
         }
-        part(false, false, false, 1.5f, device) { tone ->
-            Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Ico(if (output == "This device") AIRPLAY else HEADPHONES, tone, Modifier.size(20.dp))
-                Text(
-                    output, color = tone, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp),
-                )
-            }
+        part(false, false, false, 1f, device) { tone ->
+            Ico(if (output == "This device") AIRPLAY else HEADPHONES, tone, Modifier.size(22.dp))
         }
         part(mode == Sheet.Queue, false, true, 1f, { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }) {
             Ico(LIST, it, Modifier.size(23.dp))

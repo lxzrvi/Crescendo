@@ -223,8 +223,10 @@ class MusicViewModel(
 
     fun openArtist(name: String) {
         viewModelScope.launch {
-            val artist = runCatching { source.search(name) }.getOrNull()
-                ?.flatMap { it.items }?.filterIsInstance<MediaCard.Artist>()?.firstOrNull()
+            val found = runCatching { source.search(name) }.getOrNull()
+                ?.flatMap { it.items }?.filterIsInstance<MediaCard.Artist>().orEmpty()
+            /* the one with exactly this name, not merely the first that came back */
+            val artist = found.firstOrNull { it.title.equals(name, ignoreCase = true) } ?: found.firstOrNull()
             if (artist == null) _toast.value = "Couldn't find $name"
             else {
                 FlyOrigin.set(null)

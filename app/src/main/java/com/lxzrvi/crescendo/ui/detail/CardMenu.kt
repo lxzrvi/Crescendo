@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.data.Follows
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.padding
@@ -69,7 +70,12 @@ internal fun CardMenu(
     if (url != null) {
         Separator(colors)
         val saved = Saved.has(card.id)
-        MenuRow(colors, if (saved) Ios.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
+        if (card is MediaCard.Artist) {
+            val on = Follows.has(card.id)
+            MenuRow(colors, if (on) Ios.Check else Ios.Plus, if (on) "Following" else "Follow") {
+                done(if (Follows.toggle(card)) "Following. Find them in Discover" else "Unfollowed")
+            }
+        } else MenuRow(colors, if (saved) Ios.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
             done(if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
         }
         MenuRow(colors, Ios.Share, "Share") { close { share(context, card.title, url) } }

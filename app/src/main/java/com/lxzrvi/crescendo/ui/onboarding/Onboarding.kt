@@ -171,8 +171,10 @@ fun CrescendoOnboardingApp(onComplete: () -> Unit = {}) {
                         val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
                         val move = tween<IntOffset>(360, easing = FastOutSlowInEasing)
                         (slideInHorizontally(move) { dir * it } togetherWith slideOutHorizontally(move) { -dir * it })
-                            .using(SizeTransform(clip = false))
+                            .using(null)
                     },
+                    contentAlignment = Alignment.TopStart,
+                    modifier = Modifier.fillMaxSize(),
                     label = "PageTransition"
                 ) { route ->
                     when (route) {

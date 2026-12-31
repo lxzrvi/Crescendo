@@ -95,8 +95,7 @@ fun SuggestionGallery(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                         val fast = abs(speed)
                         if (far >= 34.dp.toPx() || fast >= 350.dp.toPx()) {
                             val way = if ((if (total != 0f) total else speed) < 0f) 1 else -1
-                            val steps = if (far > 140.dp.toPx() || fast >= 650.dp.toPx()) 2 else 1
-                            chosen = (chosen + way * steps).coerceIn(0, list.lastIndex)
+                            chosen = (chosen + way).coerceIn(0, list.lastIndex)   // one swipe, one card
                         }
                     },
                 ) { change, dx ->

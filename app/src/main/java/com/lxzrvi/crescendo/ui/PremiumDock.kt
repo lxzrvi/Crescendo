@@ -5,6 +5,8 @@
  */
 package com.lxzrvi.crescendo.ui
 
+import com.lxzrvi.crescendo.ui.discover.ShortsHost
+import com.lxzrvi.crescendo.ui.discover.TryDiscover
 import com.lxzrvi.crescendo.ui.discover.Discover
 import com.lxzrvi.crescendo.ui.discover.DiscoverScreen
 import androidx.compose.foundation.layout.height
@@ -249,7 +251,7 @@ private enum class ThemeMode { System, Light, Dark }
 // ---------------------------------------------------------------- data
 
 
-private val tabTitles = listOf("Home", "Library", "Settings")
+private val tabTitles = listOf("Home", "Library", "Settings", "Discover")
 
 // ---------------------------------------------------------------- app
 
@@ -293,7 +295,10 @@ private fun Screen() {
     var query by rememberSaveable { mutableStateOf("") }
 
     val searchList = rememberLazyListState()
-    val lists = listOf(rememberLazyListState(), rememberLazyListState(), rememberLazyListState())
+    val lists = listOf(rememberLazyListState(), rememberLazyListState(), rememberLazyListState(), rememberLazyListState())
+    /* page ids stay put; this is the order they stand in along the bar */
+    val order = if (Options.flag("discoverTab")) listOf(0, 1, 3, 2) else listOf(0, 1, 2)
+    if (tab !in order) tab = 0
 
     fun closeSearch() {
         searching = false
@@ -337,24 +342,24 @@ private fun Screen() {
             var built by remember { mutableStateOf(setOf(tab)) }
             LaunchedEffect(Unit) {
                 delay(900)
-                built = setOf(0, 1, 2)
+                built = setOf(0, 1, 2, 3)
             }
             if (tab !in built) built = built + tab
-            val at = animateFloatAsState(tab.toFloat(), tween(420, easing = CubicBezierEasing(.3f, 0f, .12f, 1f)), label = "pages")
+            val at = animateFloatAsState(order.indexOf(tab).toFloat(), tween(420, easing = CubicBezierEasing(.3f, 0f, .12f, 1f)), label = "pages")
             val photo = vm.account.collectAsStateWithLifecycle().value?.photoUrl
             val glow = rememberHomeGlow(photo)
             Box(Modifier.fillMaxSize().nestedScroll(scrollFold)) {
-                (0..2).filter { it in built }.forEach { page ->
+                order.filter { it in built }.forEach { page ->
                     key(page) {
                         /* placed while any part of it is on screen */
-                        val shown by remember(page) { derivedStateOf { abs(at.value - page) < .999f } }
+                        val shown by remember(page, order) { derivedStateOf { abs(at.value - order.indexOf(page)) < .999f } }
                         Box(
                             Modifier.fillMaxSize()
                                 .layout { measurable, constraints ->
                                     val placeable = measurable.measure(constraints)
                                     layout(placeable.width, placeable.height) { if (shown) placeable.place(0, 0) }
                                 }
-                                .graphicsLayer { translationX = (page - at.value) * size.width }
+                                .graphicsLayer { translationX = (order.indexOf(page) - at.value) * size.width }
                                 /* outside the pull-to-reload, so the colours stay put while the list is dragged down */
                                 .then(if (page == 0 && UiPrefs.homeGlow) Modifier.homeGlow(glow, lists[0]) else Modifier)
                         ) {
@@ -362,6 +367,7 @@ private fun Screen() {
                             when (page) {
                                 0 -> PullReload(p.fg, { vm.refreshHome(); vm.home.first { !it.loading } }, content = list)
                                 1 -> PullReload(p.fg, { vm.refreshLibrary(force = true); vm.library.first { !it.loading } }, content = list)
+                                3 -> DiscoverScreen(vm, p.music(), vm.library.collectAsStateWithLifecycle().value.artists, lists[3], asTab = true)
                                 else -> list()
                             }
                         }
@@ -385,7 +391,7 @@ private fun Screen() {
                 exit = slideOutHorizontally(tween(340, easing = CubicBezierEasing(.3f, 0f, .12f, 1f))) { it }
             ) {
                 val saved = vm.library.collectAsStateWithLifecycle().value.artists
-                DiscoverScreen(vm, p.music(), saved)
+                DiscoverScreen(vm, p.music(), saved, rememberLazyListState())
             }
 
             /* artist / album / playlist pages sit over the tabs, under the dock */
@@ -394,12 +400,13 @@ private fun Screen() {
 
         Dock(
             glass = glass,
-            tab = tab,
+            tab = order.indexOf(tab),
+            order = order,
             searching = searching,
             compact = compact && !searching,
             query = query,
             onQuery = { query = it; SearchUi.submitted = false; vm.onQuery(it) },
-            onTab = { tab = it; compact = false; Discover.open = false; vm.closePages() },
+            onTab = { tab = order[it]; compact = false; Discover.open = false; vm.closePages() },
             onExpand = { compact = false },
             onSearch = { searching = true; compact = false; Discover.open = false; vm.closePages() },
             onCloseSearch = { closeSearch() },
@@ -426,6 +433,7 @@ private fun Screen() {
         SongZoomHost(vm, haze)
         DismissalHost(haze)
         PlaylistEditorHost(vm)
+        ShortsHost()
         ExitCard(leaving, haze) { leaving = false }
 
         /* with the player fully open, a touch must never reach the pages or the dock behind it */
@@ -500,11 +508,18 @@ private fun Page(page: Int, state: LazyListState, vm: MusicViewModel, onProfile:
             val context = LocalContext.current
             AppHeader(vm) { if (connected) onProfile() else context.openYouTubeConnect() }
         }
+        if (page == 0 && !Options.flag("discoverSeen") && !Options.flag("discoverTab")) item(key = "try-discover") {
+            TryDiscover(LocalPalette.current.music()) { open ->
+                Options.set("discoverSeen", true)
+                if (open) Discover.open = true
+            }
+        }
         when (page) {
             0 -> homeItems(vm, home, library, entering)
             1 -> libraryItems(vm, library, entering)
             else -> item(key = "settings") { SettingsHome(vm, LocalPalette.current.music()) }
         }
+        item(key = "footer") { Footer(LocalPalette.current.muted) }
     }
 }
 
@@ -664,7 +679,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
             ShelfRow(Shelf("Your top artists", favourites), LocalPalette.current.music(), onOpen = { vm.open(it) })
         }
     }
-    item(key = "home-discover") {
+    if (!Options.flag("discoverTab")) item(key = "home-discover") {
         DiscoverDoor(favourites) { Discover.open = true }
     }
     item(key = "home-more") {
@@ -767,7 +782,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.libraryItems(
     entering: Boolean,
 ) {
     val liked = (LocalStore.liked + lib.liked).distinctBy { it.id }
-    val history = (LocalStore.history + lib.history).distinctBy { it.id }
+    /* signed in, what YouTube remembers comes first */
+    val history = (lib.history + LocalStore.history).distinctBy { it.id }
     val downloads = Downloads.tracks
     val made = LocalStore.playlists
     val playlists = (made.map { it.card() } + Saved.cards.filterIsInstance<MediaCard.Playlist>() + lib.playlists).distinctBy { it.id }
@@ -895,6 +911,7 @@ private fun rememberAccent(): Color {
 private fun Dock(
     glass: PrismalGlassLayer,
     tab: Int,
+    order: List<Int>,
     searching: Boolean,
     compact: Boolean,
     query: String,
@@ -959,6 +976,7 @@ private fun Dock(
 
         NavPill(
             selected = tab,
+            order = order,
             folded = searching || compact,
             width = row - 72.dp,
             glass = glass,
@@ -975,13 +993,14 @@ private fun Dock(
     }
 }
 
-private val outlineIcons = listOf(Ios.Home, Ios.Library, Ios.Gear)
+private val outlineIcons = listOf(Ios.Home, Ios.Library, Ios.Gear, Ios.Discover)
 private val filledIcons = outlineIcons
 
 /** Prismal's tab bar, with its big travelling droplet; folds into one glass circle. */
 @Composable
 private fun NavPill(
     selected: Int,
+    order: List<Int>,
     folded: Boolean,
     width: Dp,
     glass: PrismalGlassLayer,
@@ -1001,24 +1020,24 @@ private fun NavPill(
             Modifier.wrapContentWidth(Alignment.Start, unbounded = true).requiredWidth(width)
                 .graphicsLayer { alpha = open }
         ) {
-            if (!UiPrefs.liquid) SolidTabs(selected, accent) { if (it != current.value) pick(it) }
-            else PrismalGlassBottomTabs(
+            if (!UiPrefs.liquid) SolidTabs(selected, order, accent) { if (it != current.value) pick(it) }
+            else key(order.size) { PrismalGlassBottomTabs(
                 selectedTabIndex = select,
                 onTabSelected = { if (it != current.value) pick(it) },
                 backdrop = glass,
-                tabsCount = 3,
+                tabsCount = order.size,
                 dropletContentTint = accent,
                 pressGlow = if (p.dark) .25f else .7f,
                 renderWithLowOverhead = true,
                 isLightTheme = !p.dark,
             ) {
-                repeat(3) { i ->
+                order.forEachIndexed { i, page ->
                     PrismalGlassBottomTab(onClick = { pick(i) }) {
-                        Icon(outlineIcons[i], tabTitles[i], tint = p.fg, modifier = Modifier.size(24.dp))
-                        Text(tabTitles[i], color = p.fg, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Icon(outlineIcons[page], tabTitles[page], tint = p.fg, modifier = Modifier.size(24.dp))
+                        Text(tabTitles[page], color = p.fg, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
-            }
+            } }
         }
         if (open < 1f) Box(
             Modifier.size(64.dp)
@@ -1027,28 +1046,28 @@ private fun NavPill(
                 .clickable(remember { MutableInteractionSource() }, null, onClick = onFoldedClick),
             Alignment.Center
         ) {
-            Icon(outlineIcons[selected], tabTitles[selected], tint = accent)
+            Icon(outlineIcons[order[selected]], tabTitles[order[selected]], tint = accent)
         }
     }
 }
 
 /** The tab bar without any glass, for when the liquid effect is off. */
 @Composable
-private fun SolidTabs(selected: Int, accent: Color, onTab: (Int) -> Unit) {
+private fun SolidTabs(selected: Int, order: List<Int>, accent: Color, onTab: (Int) -> Unit) {
     val p = LocalPalette.current
     val at by animateFloatAsState(selected.toFloat(), snappy(), label = "tab")
     BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp).clip(CircleShape).background(barTint(p.dark).copy(alpha = .96f)).padding(4.dp)) {
-        val slot = maxWidth / 3
+        val slot = maxWidth / order.size
         Box(Modifier.width(slot).fillMaxHeight().graphicsLayer { translationX = at * size.width }.clip(CircleShape).background(p.fill))
         Row(Modifier.fillMaxSize()) {
-            repeat(3) { i ->
+            order.forEachIndexed { i, page ->
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clip(CircleShape).clickable { onTab(i) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
                     val tone = if (i == selected) accent else p.fg
-                    Icon(outlineIcons[i], tabTitles[i], tint = tone, modifier = Modifier.size(24.dp))
-                    Text(tabTitles[i], color = tone, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Icon(outlineIcons[page], tabTitles[page], tint = tone, modifier = Modifier.size(24.dp))
+                    Text(tabTitles[page], color = tone, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }

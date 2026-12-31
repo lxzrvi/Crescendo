@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.ui.music
 
+import com.lxzrvi.crescendo.ui.Footer
+
 import com.lxzrvi.crescendo.data.Options
 import com.lxzrvi.crescendo.ui.SpinningLoader
 import androidx.activity.compose.BackHandler
@@ -116,10 +118,8 @@ fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, colors: M
                 Text("Search", color = colors.fg, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
             }
             when {
-                q.isEmpty() && !SearchUi.opened -> items(Topics.chunked(2), key = { it.first().name }) { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { topic -> TopicCard(topic, Modifier.weight(1f)) { search(topic.name) } }
-                    }
+                q.isEmpty() && !SearchUi.opened -> items(Topics, key = { it.name }) { topic ->
+                    TopicCard(topic, search = { name -> vm.searchSongs(name).mapNotNull { it.thumbnail } }) { search(topic.name) }
                 }
                 q.isEmpty() -> {
                     if (RecentSearches.items.isEmpty()) item(key = "none") {
@@ -155,6 +155,7 @@ fun SearchPage(query: String, vm: MusicViewModel, list: LazyListState, colors: M
                     }
                 }
             }
+            item(key = "footer") { Footer(colors.muted) }
         }
         StatusShade(frost, list, true, colors.bg)
         if (results) SegmentBar(

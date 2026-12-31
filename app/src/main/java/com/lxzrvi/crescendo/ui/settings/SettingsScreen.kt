@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.settings
 
+import com.lxzrvi.crescendo.data.AppIcon
 import com.lxzrvi.crescendo.ui.Wallpaper
 import com.lxzrvi.crescendo.ui.WallpaperLayer
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -214,10 +215,21 @@ private fun blocks(colors: MusicColors): List<Block> {
             opt("now playing player style ios material expressive m3") {
                 Line(colors, Ios.Disc, "Now playing style")
                 Segments(colors, listOf("iOS", "M3 Expressive"), Options.int("npStyle")) { Options.set("npStyle", it) }
+                Unfold(Options.int("npStyle") == 1) {
+                    Column {
+                        Line(colors, Ios.Picture, "Player background")
+                        Segments(colors, listOf("Blurred cover", "Solid colour"), Options.int("m3bg")) { Options.set("m3bg", it) }
+                    }
+                }
             },
             opt("theme mode light dark system") {
                 Line(colors, Ios.Moon, "Theme")
                 Segments(colors, listOf("Light", "Dark", "System"), listOf(1, 2, 0).indexOf(Options.int("theme")).coerceAtLeast(0)) { Options.set("theme", listOf(1, 2, 0)[it]) }
+            },
+            opt("app icon launcher black white") {
+                val context = LocalContext.current
+                Line(colors, Ios.Disc, "App icon", "The home screen may take a moment to change")
+                Segments(colors, listOf("Black", "White"), Options.int("appIcon")) { AppIcon.use(context, it) }
             },
             go("accent", Ios.Sparkles, "Accent colour", words = "theme custom hex"),
             opt("font typeface") { Go(colors, Ios.Note, "Font", FontSettings.current.label) { FontCard.open = true } },
@@ -276,10 +288,10 @@ private fun blocks(colors: MusicColors): List<Block> {
                 Line(colors, Ios.Disc, "Spatial audio", "Use headphones. Bass stays centred while voices and beats move")
                 Drop(colors, Ios.Sparkles, "Effect", listOf("Off", "Wide stage", "Front room", "8D orbit", "Voices and beats apart"), Options.int("spatial")) { Options.set("spatial", it) }
                 if (Options.int("spatial") != 0) {
-                    Slide(colors, "Width", Options.float("spatialWidth", .5f), 0f..1.5f, .1f, ::percent) { Options.set("spatialWidth", it) }
+                    Slide(colors, "Width", Options.float("spatialWidth", .7f), 0f..1.5f, .1f, ::percent) { Options.set("spatialWidth", it) }
                     Slide(colors, "Bass weight", Options.float("spatialBass"), 0f..1f, .1f, ::percent) { Options.set("spatialBass", it) }
                 }
-                if (Options.int("spatial") >= 2) Slide(colors, "Depth", Options.float("spatialDepth", .7f), .1f..1f, .1f, ::percent) { Options.set("spatialDepth", it) }
+                if (Options.int("spatial") >= 2) Slide(colors, "Depth", Options.float("spatialDepth", .8f), .1f..1f, .1f, ::percent) { Options.set("spatialDepth", it) }
                 if (Options.int("spatial") >= 3) Slide(colors, "Seconds per turn", Options.float("spatialTurn", 10f), 4f..24f, 1f, ::secs) { Options.set("spatialTurn", it) }
             },
         )),
@@ -380,6 +392,7 @@ private fun blocks(colors: MusicColors): List<Block> {
                 Line(colors, Ios.Library, "Open the app on")
                 Segments(colors, listOf("Home", "Library"), UiPrefs.startTab) { UiPrefs.startTab(it) }
             },
+            flag("discoverTab", false, Ios.Discover, "Add Discover to navbar", "A fourth tab; the card on Home goes away"),
             go("lyrics", Ios.Note, "Lyrics", words = "size effect translation source"),
         )),
         Block("Gestures and accessibility", listOf(

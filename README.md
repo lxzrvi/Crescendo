@@ -1,29 +1,42 @@
-# Crescendo 🎵
+# Crescendo
 
-A YouTube Music–style player for Android, built with **Kotlin + Jetpack Compose**.
+A free music player for Android that streams from YouTube Music, written in Kotlin and Jetpack Compose.
 
-## Current status
-- [x] Premium monochrome dock with **live blur** (Haze): nav pill + search + mini player
-  - Pill with **Home / Library / Settings**, selector follows your finger
-  - Search circle expands into a search bar; dock folds into compact mode on scroll
-  - Mini player with play/pause, next and a hairline progress
-- [x] Onboarding (Home / Permission / Details) — 3 steps, no account needed
-- [x] YouTube Music via innertubex (free, unofficial) + Media3 playback; optional "Connect YouTube Music" (cookie session, on-device) for personal home / library
-- [ ] YouTube Music data (planned: `innertubex` behind a swappable `MusicSource`)
-- [ ] Playback with Media3 / ExoPlayer
+**Download:** get the universal APK from [Releases](https://github.com/lxzrvi/Crescendo/releases/latest). Android 8.0 or newer.
+
+## Features
+- Home, Library, Search and an optional Discover tab; no account needed
+- Optional YouTube Music sign-in for your library, likes and history
+- Full-screen player with synced lyrics, translation, animated covers and Material 3 or iOS styles
+- Gapless queue, crossfade, 10-band equaliser, spatial audio
+- Downloads for offline play and songs already on the phone
+- Follow artists and see their short videos, releases and news
+- Themes, accent colour, custom background and app icon
+
+## Engines
+
+| Engine | What it does | How | Why |
+|---|---|---|---|
+| **CRI** (Crescendo Runtime Intelligence) | Turns a song into a playable stream | NewPipe extractor first, InnerTube as backup; results are checked and a failing source is rested | YouTube changes often, so one source is not enough |
+| **Artwork** | Finds sharp, correct covers | Several sources, matched by title and artist, verified and cached | Video thumbnails are low quality |
+| **Sound** | Equaliser, bass, treble, spatial | Own processing inside the player, ending in a limiter | Device effects cut out on some phones |
+| **Crossfade** | Blends one song into the next | Two players overlap; the next one is prepared early | No silent gap |
+| **Reque** | Suggests what to play | Learns from plays on the phone only | Personal without sending a profile anywhere |
+
+Lyrics come from free providers such as LRCLIB, BetterLyrics and KuGou.
 
 ## Build
 ```bash
 ./gradlew :app:assembleDebug
 ```
-APK lands in `app/build/outputs/apk/debug/`.
+JDK 21 and Android SDK 37.2 are needed. Every push to `main` is built by GitHub Actions and published to Releases.
 
-Every push to `main` is built by GitHub Actions; download the APK from the workflow's **Artifacts**.
+For a signed release add the repository secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Without them the debug APK is published.
 
-## Stack
-| Thing | Choice |
-|---|---|
-| Language | Kotlin 2.2 |
-| UI | Jetpack Compose (Material 3) · Inter font · Lucide icons |
-| Blur | [Haze](https://github.com/chrisbanes/haze) |
-| Min SDK | 26 (real blur on Android 12+, translucent fallback below) |
+## Credits
+[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0), innertubex, [Media3](https://github.com/androidx/media), [Coil](https://github.com/coil-kt/coil), [Haze](https://github.com/chrisbanes/haze).
+
+Crescendo is an independent project and is not affiliated with YouTube, Google or Apple.
+
+---
+<p align="center">Crescendo · 2026 · lxzrvi</p>

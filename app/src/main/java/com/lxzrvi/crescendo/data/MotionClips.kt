@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.data
 
+import android.util.Base64
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -57,6 +58,7 @@ object MotionClips {
         found[key]?.let { return@withContext it }
         if (!wanted() || key in none) return@withContext null
         runCatching {
+            apple(title, singer, album)?.let { return@runCatching it }
             val record = album?.takeIf { it.isNotBlank() } ?: albumOf(title, singer) ?: return@runCatching null
             val url = LOOKUP.toHttpUrl().newBuilder()
                 .addQueryParameter("artist", singer)
@@ -71,6 +73,87 @@ object MotionClips {
             val motion = Motion(link(json, "url"), link(json, "url_tall"))
             motion.takeIf { it.square != null || it.tall != null }
         }.getOrNull().also { if (it == null) none.add(key) else found[key] = it }
+    }
+
+    /*
+     * Apple's own catalogue, read the way music.apple.com reads it for a visitor who is not signed
+     * in (approach learned from TeamBitChord/BitChord). The page's script carries the visitor token.
+     */
+    private const val AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private var bearer: String? = null
+    private var retryAfter = 0L
+
+    private fun text(url: String, token: String? = null): Pair<Int, String?> = runCatching {
+        val request = Request.Builder().url(url).header("User-Agent", AGENT)
+        if (token != null) request.header("Authorization", "Bearer $token")
+            .header("Origin", "https://music.apple.com").header("Referer", "https://music.apple.com/")
+        http.newCall(request.build()).execute().use { it.code to if (it.isSuccessful) it.body?.string() else null }
+    }.getOrDefault(-1 to null)
+
+    @Synchronized
+    private fun token(): String? {
+        bearer?.let { return it }
+        if (System.currentTimeMillis() < retryAfter) return null
+        val page = text("https://music.apple.com/us/browse").second.orEmpty()
+        val script = Regex("/assets/index(?:-legacy)?[~-][A-Za-z0-9_-]+\\.js").findAll(page).map { it.value }.distinct()
+        for (path in script) {
+            val body = text("https://music.apple.com$path").second ?: continue
+            val found = Regex("eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+").findAll(body).map { it.value }.distinct().toList()
+            /* the web player's own token names itself */
+            bearer = found.firstOrNull { jwt ->
+                runCatching {
+                    String(Base64.decode(jwt.substringBefore('.'), Base64.URL_SAFE)).contains("WebPlayKid")
+                }.getOrDefault(false)
+            } ?: found.firstOrNull()
+            if (bearer != null) return bearer
+        }
+        retryAfter = System.currentTimeMillis() + 10 * 60_000
+        return null
+    }
+
+    private fun apple(title: String, singer: String, album: String?): Motion? {
+        val name = title.substringBefore('(').substringBefore('[').trim().ifBlank { title }
+        val url = "https://amp-api.music.apple.com/v1/catalog/us/search".toHttpUrl().newBuilder()
+            .addQueryParameter("term", "$singer $name")
+            .addQueryParameter("types", "songs")
+            .addQueryParameter("limit", "8")
+            .addQueryParameter("include", "albums")
+            .addQueryParameter("extend", "editorialVideo")
+            .build().toString()
+        var reply = text(url, token() ?: return null)
+        if (reply.first == 401) {
+            bearer = null
+            reply = text(url, token() ?: return null)
+        }
+        val songs = JSONObject(reply.second ?: return null)
+            .optJSONObject("results")?.optJSONObject("songs")?.optJSONArray("data") ?: return null
+        val must = SearchRank.clean(name)
+        val who = SearchRank.clean(singer)
+        val wantedRecord = album?.let { SearchRank.clean(it) }.orEmpty()
+        val matching = List(songs.length()) { songs.getJSONObject(it) }.filter { song ->
+            val a = song.optJSONObject("attributes") ?: return@filter false
+            SearchRank.clean(a.optString("artistName")).contains(who) && SearchRank.clean(a.optString("name")).contains(must)
+        }.sortedByDescending {
+            wantedRecord.isNotBlank() && SearchRank.clean(it.getJSONObject("attributes").optString("albumName")).contains(wantedRecord)
+        }
+        for (song in matching.take(4)) {
+            val videos = listOfNotNull(
+                song.getJSONObject("attributes").optJSONObject("editorialVideo"),
+                song.optJSONObject("relationships")?.optJSONObject("albums")?.optJSONArray("data")
+                    ?.optJSONObject(0)?.optJSONObject("attributes")?.optJSONObject("editorialVideo"),
+            )
+            videos.forEach { video -> motionOf(video)?.let { return it } }
+        }
+        return null
+    }
+
+    private fun motionOf(video: JSONObject): Motion? {
+        fun of(vararg keys: String) = keys.firstNotNullOfOrNull { key ->
+            video.optJSONObject(key)?.let { link(it, "video") }
+        }
+        val square = of("motionDetailSquare", "motionSquareVideo1x1")
+        val tall = of("motionDetailTall", "motionTallVideo3x4")
+        return if (square == null && tall == null) null else Motion(square, tall)
     }
 
     private fun link(json: JSONObject, name: String): String? = json.optString(name).takeIf { it.startsWith("https://") }

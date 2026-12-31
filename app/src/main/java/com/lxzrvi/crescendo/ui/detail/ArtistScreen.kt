@@ -2,6 +2,7 @@
 
 package com.lxzrvi.crescendo.ui.detail
 
+import com.lxzrvi.crescendo.data.Follows
 import com.lxzrvi.crescendo.ui.motion.MotionClip
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -127,9 +128,15 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
         runCatching { vm.artistDetail(card) }
             .mapCatching { page ->
                 /* some channels have no song shelf: fall back to a search for the name */
-                if (page != null && page.songs.isNotEmpty()) page
+                if (page != null && page.songs.size >= 5) page
                 else {
-                    val songs = vm.searchSongs(card.title)
+                    /* some artist pages arrive with a single song: fill from their full list, then from search */
+                    val name = page?.name ?: card.title
+                    val full = page?.allSongsId?.let { runCatching { vm.songsOf(it) }.getOrNull() }.orEmpty()
+                    val found = if ((page?.songs.orEmpty() + full).distinctBy { it.id }.size >= 5) emptyList()
+                    else runCatching { vm.searchSongs(name) }.getOrDefault(emptyList())
+                        .filter { it.artist.contains(name, ignoreCase = true) }
+                    val songs = (page?.songs.orEmpty() + full + found).distinctBy { it.id }
                     page?.copy(songs = songs)
                         ?: ArtistDetail(card.title, card.thumbnail, null, null, songs, null, null, emptyList(), emptyList())
                 }
@@ -169,14 +176,15 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
     fun openCard(sharing: Boolean, at: Rect) {
         val songs = detail?.songs.orEmpty()
         val name = detail?.name ?: card.title
-        val saved = Saved.has(card.id)
         CoverMenu.show(
             CoverRequest(
                 card.id, name, detail?.audience ?: "Artist", photo, tint,
                 buildList {
                     if (sharing) add(CoverAction(Ios.Share, "Share") { share(context, name, "https://music.youtube.com/channel/${card.id}") })
-                    if (!sharing) add(CoverAction(if (saved) Ios.Check else Ios.Plus, if (saved) "Remove from Library" else "Add to Library") {
-                        toaster.say(if (Saved.toggle(card)) "Added to Library" else "Removed from Library")
+                    val on = Follows.has(card.id)
+                    if (!sharing) add(CoverAction(if (on) Ios.Check else Ios.Plus, if (on) "Following" else "Follow") {
+                        val artist = MediaCard.Artist(card.id, name, detail?.audience.orEmpty(), photo)
+                        toaster.say(if (Follows.toggle(artist)) "Following. Find them in Discover" else "Unfollowed")
                     })
                     add(CoverAction(Ios.ListEnd, "Add to queue") {
                         if (songs.isEmpty()) toaster.say("Songs are still loading") else {
@@ -264,7 +272,7 @@ internal fun ArtistScreen(vm: MusicViewModel, card: MediaCard, close: () -> Unit
                                 tint,
                                 playing = now.playing && playable.any { it.id == now.id },
                                 shuffled = now.shuffled,
-                                added = Saved.has(card.id),
+                                added = com.lxzrvi.crescendo.data.Follows.has(card.id),
                                 onShuffle = {
                                     CRIPlayerManager.toggleShuffle()
                                     toaster.say(if (now.shuffled) "Shuffle off" else "Shuffle enabled")

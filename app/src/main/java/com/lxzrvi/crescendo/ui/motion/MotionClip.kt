@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.motion
 
+import com.lxzrvi.crescendo.data.Options
 import android.graphics.Matrix
 import android.view.TextureView
 import androidx.annotation.OptIn
@@ -34,10 +35,12 @@ import kotlin.math.max
 @Composable
 fun MotionClip(title: String, artist: String, album: String?, modifier: Modifier) {
     var link by remember(title, artist, album) { mutableStateOf<String?>(null) }
-    LaunchedEffect(title, artist, album) {
-        link = MotionClips.find(title, artist, album)?.let { it.tall ?: it.square }
+    /* switching it off takes the video away at once */
+    val on = Options.flag("motion", true)
+    LaunchedEffect(title, artist, album, on) {
+        link = if (!on) null else MotionClips.find(title, artist, album)?.let { it.tall ?: it.square }
     }
-    link?.let { Loop(it, modifier) }
+    if (on) link?.let { Loop(it, modifier) }
 }
 
 @OptIn(UnstableApi::class)

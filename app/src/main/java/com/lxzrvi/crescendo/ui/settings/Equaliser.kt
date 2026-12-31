@@ -1,9 +1,10 @@
 package com.lxzrvi.crescendo.ui.settings
 
+import com.lxzrvi.crescendo.core.cri.player.EqBands
+import com.lxzrvi.crescendo.core.cri.player.EQ_RANGE
+import com.lxzrvi.crescendo.core.cri.player.eqGains
 import com.lxzrvi.crescendo.ui.detail.PopMenu
 import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
-import android.media.AudioManager
-import android.media.audiofx.Equalizer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -57,22 +58,11 @@ object EqPanel {
     var open by mutableStateOf(false)
 }
 
-/** Centre frequencies and range of this phone's equaliser; null if it has none. */
-private fun bands(audio: AudioManager): Pair<List<Float>, Float>? = runCatching {
-    val e = Equalizer(0, audio.generateAudioSessionId())
-    val hz = List(e.numberOfBands.toInt()) { e.getCenterFreq(it.toShort()) / 1000f }
-    val top = e.bandLevelRange[1] / 100f
-    e.release()
-    hz to top
-}.getOrNull()
-
 @Composable
 fun EqPanelHost() {
     if (!EqPanel.open) return
     /* over the open player there is no page to blur, so the card is solid there */
     val haze = if (NowPlayingSheet.progress.value > .5f) NowPlayingSheet.playerHaze else NowPlayingSheet.haze
-    val context = LocalContext.current
-    val found = remember { bands(context.getSystemService(AudioManager::class.java)) }
     PopMenu(haze, null, onGone = { EqPanel.open = false }, wanted = 360.dp) { _ ->
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -82,10 +72,10 @@ fun EqPanelHost() {
                     colors = SwitchDefaults.colors(checkedTrackColor = Green, checkedThumbColor = Color.White, uncheckedThumbColor = Color.White, uncheckedTrackColor = Tile, uncheckedBorderColor = Tile),
                 )
             }
-            if (found == null) Text("This phone has no equaliser", color = Color.White.copy(.6f), fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
-            else {
-                val (hz, top) = found
-                val gains = List(hz.size) { PlaybackPrefs.gains.getOrElse(it) { 0f } }
+            run {
+                val hz = EqBands
+                val top = EQ_RANGE
+                val gains = eqGains()
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
                     PlaybackPrefs.presets.forEach { name ->
                         val wanted = hz.map { PlaybackPrefs.preset(name, it).coerceIn(-top, top) }
@@ -98,7 +88,7 @@ fun EqPanelHost() {
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.SpaceEvenly) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 16.dp), Arrangement.spacedBy(2.dp)) {
                     hz.forEachIndexed { i, f ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("%+d".format(gains[i].roundToInt()), color = Color.White.copy(.6f), fontSize = 11.sp)

@@ -1,5 +1,17 @@
 package com.lxzrvi.crescendo.ui.discover
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.lxzrvi.crescendo.data.Follows
+import com.lxzrvi.crescendo.data.MusicNews
+import com.lxzrvi.crescendo.data.Story
+import com.lxzrvi.crescendo.ui.Footer
+import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,13 +92,14 @@ object Discover {
     var open by mutableStateOf(false)
     internal val posts = mutableStateListOf<Post>()
     internal val faces = mutableStateListOf<MediaCard.Artist>()
+    internal val news = mutableStateListOf<Story>()
     internal var loading by mutableStateOf(false)
     private var loadedFor = ""
 
     /** The artists you play most come first, then the ones you follow. */
     suspend fun load(followed: List<MediaCard>, force: Boolean = false) {
-        var artists = (Reque.artists + followed).filterIsInstance<MediaCard.Artist>()
-            .distinctBy { it.id }.filterNot { Reque.isBlocked(it.id) }.take(8)
+        var artists = (Follows.artists + Reque.artists + followed).filterIsInstance<MediaCard.Artist>()
+            .distinctBy { it.id }.filterNot { Reque.isBlocked(it.id) }.take(10)
         val key = artists.joinToString { it.id }
         if (loading || (!force && key == loadedFor && posts.isNotEmpty())) return
         loading = true
@@ -123,58 +136,112 @@ object Discover {
             posts.clear()
             posts.addAll(mixed)
             loadedFor = key
+            val names = Follows.artists.ifEmpty { artists.filterIsInstance<MediaCard.Artist>() }.map { it.title }
+            val read = MusicNews.about(names)
+            news.clear()
+            news.addAll(read)
         } finally {
             loading = false
         }
     }
 }
 
-/** A feed of the artists you care about: their releases, videos and pictures. */
+/** The artists you follow: their short videos, releases and pictures, with the news around them. */
 @Composable
-fun DiscoverScreen(vm: MusicViewModel, colors: MusicColors, followed: List<MediaCard>) {
-    BackHandler { Discover.open = false }
-    LaunchedEffect(Reque.artists, followed) { Discover.load(followed) }
-    Box(Modifier.fillMaxSize().background(colors.bg).pointerInput(Unit) {}) {
-        WallpaperLayer(colors.dark)
+fun DiscoverScreen(vm: MusicViewModel, colors: MusicColors, followed: List<MediaCard>, state: LazyListState, asTab: Boolean = false) {
+    BackHandler(enabled = !asTab) { Discover.open = false }
+    LaunchedEffect(Follows.artists, Reque.artists, followed) { Discover.load(followed) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var fetching by remember { mutableStateOf<String?>(null) }
+    fun watch(artist: MediaCard.Artist) {
+        if (fetching != null) return
+        fetching = artist.id
+        scope.launch {
+            val videos = Shorts.latest(artist.title)
+            fetching = null
+            if (videos.isEmpty()) Toast.makeText(context, "No videos found for ${artist.title}", Toast.LENGTH_SHORT).show()
+            else Shorts.play(videos)
+        }
+    }
+    Box(Modifier.fillMaxSize().then(if (asTab) Modifier else Modifier.background(colors.bg).pointerInput(Unit) {})) {
+        if (!asTab) WallpaperLayer(colors.dark)
+        val faces = (Follows.artists + Discover.faces).distinctBy { it.id }
+        val posts = Discover.posts.toList()
         LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
+            state = state,
             contentPadding = PaddingValues(top = 8.dp, bottom = 204.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             item(key = "head") {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(38.dp).clip(CircleShape).background(colors.surface).clickable { Discover.open = false },
-                        Alignment.Center,
-                    ) { Icon(Ios.ChevronLeft, "Back", tint = colors.fg, modifier = Modifier.size(20.dp)) }
-                    Spacer(Modifier.width(12.dp))
+                    if (!asTab) {
+                        Box(
+                            Modifier.size(38.dp).clip(CircleShape).background(colors.surface).clickable { Discover.open = false },
+                            Alignment.Center,
+                        ) { Icon(Ios.ChevronLeft, "Back", tint = colors.fg, modifier = Modifier.size(20.dp)) }
+                        Spacer(Modifier.width(12.dp))
+                    }
                     Text("Discover", color = colors.fg, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            if (Discover.faces.isNotEmpty()) item(key = "faces") {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(Discover.faces.toList(), key = { it.id }) { artist ->
-                        Column(Modifier.width(76.dp).clickable { vm.open(artist) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            val ring = Brush.sweepGradient(listOf(Color(0xFF3B82F6), Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF3B82F6)))
-                            Box(Modifier.size(72.dp).border(2.5.dp, ring, CircleShape).padding(5.dp)) {
-                                AsyncImage(artist.thumbnail, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+            if (faces.isNotEmpty()) item(key = "faces") {
+                Column {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(faces, key = { it.id }) { artist ->
+                            Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                val ring = Brush.sweepGradient(listOf(Color(0xFF3B82F6), Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF3B82F6)))
+                                Box(
+                                    Modifier.size(72.dp)
+                                        .then(if (Follows.has(artist.id)) Modifier.border(2.5.dp, ring, CircleShape) else Modifier.border(1.dp, colors.muted.copy(.4f), CircleShape))
+                                        .padding(5.dp).clip(CircleShape).clickable { watch(artist) },
+                                    Alignment.Center,
+                                ) {
+                                    AsyncImage(artist.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                    if (fetching == artist.id) SpinningLoader(Color.White, Modifier.size(24.dp))
+                                }
+                                Text(
+                                    artist.title, color = colors.fg, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable { vm.open(artist) }.padding(vertical = 4.dp),
+                                )
                             }
-                            Text(artist.title, color = colors.fg, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    if (Follows.artists.isEmpty()) Text(
+                        "Hold any artist and choose Follow to keep them here.",
+                        color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp),
+                    )
                 }
             }
-            if (Discover.posts.isEmpty()) item(key = "empty") {
+            if (posts.isEmpty()) item(key = "empty") {
                 Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (Discover.loading) SpinningLoader(colors.fg, Modifier.size(26.dp))
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        if (Discover.loading) "Finding what's new…" else "Play a few songs and your artists will show up here.",
+                        if (Discover.loading) "Finding what's new…" else "Follow an artist or play a few songs to fill this page.",
                         color = colors.muted, fontSize = 13.sp,
                     )
                 }
             }
-            items(Discover.posts.toList(), key = { it.key }) { post -> PostCard(vm, colors, post) }
+            items(posts.take(6), key = { it.key }) { post -> PostCard(vm, colors, post) }
+            if (Discover.news.isNotEmpty()) {
+                item(key = "news-head") {
+                    Text("In the music world", color = colors.fg, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                items(Discover.news.take(12), key = { "news:" + it.link }) { story ->
+                    Column(
+                        Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.surface)
+                            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(story.link))) } }
+                            .padding(14.dp),
+                    ) {
+                        Text(story.title, color = colors.fg, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(story.source, story.date).filter { it.isNotEmpty() }.joinToString(" · "), color = colors.muted, fontSize = 11.sp)
+                    }
+                }
+            }
+            items(posts.drop(6), key = { it.key }) { post -> PostCard(vm, colors, post) }
+            item(key = "footer") { Footer(colors.muted) }
         }
     }
 }
@@ -194,7 +261,10 @@ private fun PostCard(vm: MusicViewModel, colors: MusicColors, post: Post) {
         }
         is Post.Video -> {
             face = post.face; line = "Video"; picture = post.track.thumbnail; title = post.track.title; shape = 16f / 9f
-            tap = { vm.playSong(post.track) }
+            tap = {
+                val videos = Discover.posts.filterIsInstance<Post.Video>().map { it.track }
+                Shorts.play(videos, videos.indexOfFirst { it.id == post.track.id })
+            }
         }
         is Post.Photo -> {
             face = post.picture; line = post.about.ifBlank { "Artist" }; picture = post.picture; title = "See ${post.artist.title}"; shape = .8f

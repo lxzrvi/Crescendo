@@ -1,5 +1,7 @@
 package com.lxzrvi.crescendo.data
 
+import android.os.Handler
+import android.os.Looper
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
@@ -9,6 +11,7 @@ import androidx.compose.runtime.mutableStateMapOf
 object Options {
     private var prefs: SharedPreferences? = null
     private var app: Context? = null
+    private val main by lazy { Handler(Looper.getMainLooper()) }
     private val values = mutableStateMapOf<String, Any>()
 
     fun init(context: Context) {
@@ -34,7 +37,9 @@ object Options {
                 else -> putString(key, value.toString())
             }
         }?.apply()
-        PlaybackPrefs.changed()   // the player applies sound settings at once
+        /* the player applies sound settings at once; it may only be touched from the main thread */
+        if (Looper.myLooper() == Looper.getMainLooper()) PlaybackPrefs.changed()
+        else main.post { PlaybackPrefs.changed() }
     }
 
     /** True on mobile data or any connection the phone counts. */
