@@ -388,6 +388,7 @@ private fun blocks(colors: MusicColors): List<Block> {
         )),
         Block("Home and lyrics", listOf(
             go("home", Ios.Home, "Arrange Home sections"),
+            go("widgets", Ios.PicturePlus, "Home screen widgets", words = "add customize disc player"),
             opt("open app on start tab") {
                 Line(colors, Ios.Library, "Open the app on")
                 Segments(colors, listOf("Home", "Library"), UiPrefs.startTab) { UiPrefs.startTab(it) }
@@ -422,7 +423,7 @@ private fun blocks(colors: MusicColors): List<Block> {
 
 private val Titles = mapOf(
     "accent" to "Accent colour", "ground" to "App background", "crossfade" to "Crossfade", "fade" to "Fade in and out",
-    "downloads" to "Downloads", "storage" to "Storage usage", "home" to "Home sections", "lyrics" to "Lyrics",
+    "downloads" to "Downloads", "storage" to "Storage usage", "home" to "Home sections", "lyrics" to "Lyrics", "widgets" to "Widgets",
     "faq" to "Help and FAQs", "privacy" to "Privacy",
 )
 
@@ -536,6 +537,7 @@ private fun Page(name: String, colors: MusicColors) {
                 Line(colors, Ios.Folder, "Other cache") { Badge(colors, used?.let { mb((it.third - it.second).coerceAtLeast(0)) } ?: "…") }
             }
         }
+        "widgets" -> WidgetSettings(colors)
         "home" -> Card(colors) {
             val order = homeOrder()
             fun move(from: Int, to: Int) {

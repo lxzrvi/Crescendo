@@ -12,6 +12,7 @@ A free music player for Android that streams from YouTube Music, written in Kotl
 - Downloads for offline play and songs already on the phone
 - Follow artists and see their short videos, releases and news
 - Themes, accent colour, custom background and app icon
+- Seven home screen widgets, including a spinning record
 
 ## Engines
 

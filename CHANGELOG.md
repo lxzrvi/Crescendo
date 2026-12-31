@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+- Home screen widgets: square, tall, strip, two round, wide and a spinning record
+- Add and customise them from Settings
+
 ## 1.1.0
 - Discover redesigned: artist stories, full width feed, Liked and Saved, and a video player with gestures
 - Smarter suggestions: learns repeats, skips, mood and turned down artists

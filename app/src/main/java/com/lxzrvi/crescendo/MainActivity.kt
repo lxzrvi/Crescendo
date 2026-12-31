@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
         com.lxzrvi.crescendo.data.Online.init(this)
         clearOldCache()
         com.lxzrvi.crescendo.data.PlaybackPrefs.init(this)
+        com.lxzrvi.crescendo.widget.WidgetHub.start(this)
         UiPrefs.applyFps(this)
         askNotificationPermission()
 
@@ -138,7 +139,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing) PlayerController.disconnect()
+        if (isFinishing && !com.lxzrvi.crescendo.widget.WidgetHub.hasWidgets(this)) PlayerController.disconnect()
         super.onDestroy()
     }
 
