@@ -261,6 +261,7 @@ class CRIMediaSessionService : MediaSessionService() {
         devices?.let { getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(it) }
         crossfader?.release()
         effects.release()
+        runCatching { com.lxzrvi.crescendo.widget.WidgetHub.stopped(this) }
         scope.cancel()
         others().forEach { it.release() }
         others = { emptyList() }

@@ -8,7 +8,7 @@ import android.os.Bundle
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 
-/** What all seven widgets share: drawing themselves when asked, and passing touches on. */
+/** What both widgets share: drawing themselves when asked, and passing touches on. */
 open class CrescendoWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action.orEmpty()
@@ -20,7 +20,7 @@ open class CrescendoWidget : AppWidgetProvider() {
         val held = goAsync()
         MainScope().launch {
             try {
-                WidgetHub.act(context.applicationContext, action, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0))
+                WidgetHub.act(context.applicationContext, action)
             } finally {
                 held.finish()
             }
@@ -39,9 +39,4 @@ open class CrescendoWidget : AppWidgetProvider() {
 }
 
 class DiscWidget : CrescendoWidget()
-class SquareWidget : CrescendoWidget()
-class TallWidget : CrescendoWidget()
-class StripWidget : CrescendoWidget()
-class CircleWidget : CrescendoWidget()
-class DialWidget : CrescendoWidget()
-class WideWidget : CrescendoWidget()
+class StudioWidget : CrescendoWidget()

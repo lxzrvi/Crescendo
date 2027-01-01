@@ -413,7 +413,7 @@ private fun Screen() {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                .padding(start = 12.dp, end = 12.dp, bottom = 18.dp)
+                .padding(start = if (order.size > 3) 6.dp else 12.dp, end = if (order.size > 3) 6.dp else 12.dp, bottom = 18.dp)
         )
 
         val moved by remember {
@@ -433,7 +433,7 @@ private fun Screen() {
         SongZoomHost(vm, haze)
         DismissalHost(haze)
         PlaylistEditorHost(vm)
-        ShortsHost { vm.open(it) }
+        ShortsHost(vm)
         ExitCard(leaving, haze) { leaving = false }
 
         /* with the player fully open, a touch must never reach the pages or the dock behind it */
@@ -924,7 +924,8 @@ private fun Dock(
 ) {
     BoxWithConstraints(modifier.widthIn(max = 420.dp).fillMaxWidth().height(136.dp)) {
         val full = maxWidth
-        val row = minOf(352.dp, full)
+        /* four tabs get more room than three */
+        val row = minOf(if (order.size > 3) 408.dp else 352.dp, full)
         val side = (full - row) / 2
         val top = 72.dp
 

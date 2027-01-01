@@ -80,6 +80,7 @@ import com.lxzrvi.crescendo.ui.WallpaperLayer
 import com.lxzrvi.crescendo.ui.music.MusicColors
 import com.lxzrvi.crescendo.ui.music.MusicViewModel
 import com.lxzrvi.crescendo.ui.settings.dark
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -104,6 +105,16 @@ sealed interface Post {
 
 internal enum class View { Feed, Liked, Saved }
 
+/* a spread of languages and places, to pick from at random */
+private val WorldArtists = listOf(
+    "Taylor Swift", "The Weeknd", "Billie Eilish", "Drake", "Bad Bunny", "BTS", "BLACKPINK", "Ed Sheeran", "Dua Lipa",
+    "Ariana Grande", "Kendrick Lamar", "SZA", "Coldplay", "Imagine Dragons", "Karol G", "Shakira", "Burna Boy", "Rema",
+    "Tyla", "Stromae", "Rosalía", "YOASOBI", "Jay Chou", "Amr Diab", "Arijit Singh", "Shreya Ghoshal", "A.R. Rahman",
+    "Diljit Dosanjh", "AP Dhillon", "Karan Aujla", "Anirudh Ravichander", "Atif Aslam", "Anuv Jain", "Olivia Rodrigo",
+    "Sabrina Carpenter", "Post Malone", "Travis Scott", "Bruno Mars", "Lady Gaga", "Harry Styles", "Linkin Park",
+    "Arctic Monkeys", "Hans Zimmer", "Alan Walker", "Martin Garrix", "NewJeans", "Anitta", "Peso Pluma",
+)
+
 object Discover {
     var open by mutableStateOf(false)
     /* the one post whose video is running inside the feed */
@@ -119,7 +130,7 @@ object Discover {
     /** The artists you play most come first, then the ones you follow. */
     suspend fun load(followed: List<MediaCard>, force: Boolean = false) {
         var artists = (Follows.artists + Reque.artists + followed).filterIsInstance<MediaCard.Artist>()
-            .distinctBy { it.id }.filterNot { Reque.isBlocked(it.id) }.take(10)
+            .distinctBy { it.id }.filterNot { Reque.isBlocked(it.id) }.take(6)
         val key = artists.map { it.id }.sorted().joinToString()
         if (loading || (!force && key == loadedFor && posts.isNotEmpty())) return
         loading = true
@@ -128,8 +139,20 @@ object Discover {
                 artists = LocalStore.history.map { it.artist.split(",", "&").first().trim() }.filter { it.isNotEmpty() }
                     .distinct().take(5).mapNotNull { YouTubeMusic.findArtist(it) }
             }
+            /* not only your own: who is on the charts, and names from all over, new ones every time */
+            val world = coroutineScope {
+                val chart = async {
+                    runCatching { YouTubeMusic.charts() }.getOrDefault(emptyList())
+                        .flatMap { it.items }.filterIsInstance<MediaCard.Artist>().shuffled().take(10)
+                }
+                val named = WorldArtists.shuffled().take(12).map { async { runCatching { YouTubeMusic.findArtist(it) }.getOrNull() } }
+                (chart.await() + named.awaitAll().filterNotNull()).distinctBy { it.id }
+                    .filter { other -> !Reque.isBlocked(other.id) && artists.none { it.id == other.id } }
+                    .shuffled()
+            }
+            val everyone = artists + world
             val found = coroutineScope {
-                artists.map { card ->
+                everyone.take(artists.size + 8).map { card ->
                     async {
                         val detail = runCatching { YouTubeMusic.artist(card.id) }.getOrNull()
                         val videos = runCatching { YouTubeMusic.videos("${card.title} official video") }.getOrDefault(emptyList())
@@ -152,7 +175,7 @@ object Discover {
                 }
             }.distinctBy { it.key }
             faces.clear()
-            faces.addAll(artists)
+            faces.addAll(everyone.filterIsInstance<MediaCard.Artist>())
             posts.clear()
             posts.addAll(mixed)
             loadedFor = key
@@ -211,7 +234,7 @@ fun DiscoverScreen(vm: MusicViewModel, colors: MusicColors, followed: List<Media
             state = state,
             contentPadding = PaddingValues(top = 4.dp, bottom = 204.dp),
         ) {
-            item(key = "head") { Header(colors, asTab) }
+            item(key = "head") { Header(colors, asTab) { scope.launch { Discover.load(followed, force = true) } } }
             if (Discover.view != View.Feed) item(key = "banner") {
                 Row(Modifier.fillMaxWidth().background(colors.fill).padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(if (Discover.view == View.Liked) "Liked posts" else "Saved posts", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -248,7 +271,7 @@ fun DiscoverScreen(vm: MusicViewModel, colors: MusicColors, followed: List<Media
                 }
             }
             val first = if (Discover.view == View.Feed) 4 else marks.size
-            items(marks.take(first), key = { it.key }) { PostCard(colors, it, videos, ::open) }
+            items(marks.take(first), key = { it.key }) { PostCard(vm, colors, it, (cards[it.key] as? Post.Release)?.card, scope, videos, ::open) }
             if (Discover.view == View.Feed && Discover.news.isNotEmpty()) item(key = "news") {
                 Column {
                     Text("In the music world", color = colors.fg, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp))
@@ -259,7 +282,7 @@ fun DiscoverScreen(vm: MusicViewModel, colors: MusicColors, followed: List<Media
                     Line(colors)
                 }
             }
-            items(marks.drop(first), key = { it.key }) { PostCard(colors, it, videos, ::open) }
+            items(marks.drop(first), key = { it.key }) { PostCard(vm, colors, it, (cards[it.key] as? Post.Release)?.card, scope, videos, ::open) }
             if (Discover.view == View.Feed && Discover.news.size > 14) {
                 item(key = "world-head") {
                     Text("Around the world", color = colors.fg, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 4.dp))
@@ -305,7 +328,7 @@ private fun Line(colors: MusicColors) {
 }
 
 @Composable
-private fun Header(colors: MusicColors, asTab: Boolean) {
+private fun Header(colors: MusicColors, asTab: Boolean, refresh: () -> Unit) {
     var filter by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     Column {
@@ -338,6 +361,7 @@ private fun Header(colors: MusicColors, asTab: Boolean) {
                     Icon(Ios.Menu, "Menu", tint = colors.fg, modifier = Modifier.size(23.dp))
                 }
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("Show something new") }, onClick = { Discover.view = View.Feed; menu = false; refresh() })
                     listOf(Triple("All feed", View.Feed, Discover.posts.size), Triple("Liked", View.Liked, Marks.liked.size), Triple("Saved", View.Saved, Marks.saved.size))
                         .forEach { (name, to, n) ->
                             DropdownMenuItem(text = { Text(name) }, trailingIcon = { Text("$n", fontSize = 11.sp) }, onClick = { Discover.view = to; menu = false })
@@ -370,7 +394,10 @@ private fun Face(artist: MediaCard.Artist, colors: MusicColors, busy: Boolean, p
 }
 
 @Composable
-private fun PostCard(colors: MusicColors, mark: Mark, videos: List<Mark>, open: (Mark) -> Unit) {
+private fun PostCard(
+    vm: MusicViewModel, colors: MusicColors, mark: Mark, card: MediaCard?, scope: CoroutineScope,
+    videos: List<Mark>, open: (Mark) -> Unit,
+) {
     val context = LocalContext.current
     val artist = MediaCard.Artist(mark.artistId, mark.artist, "", mark.face)
     val liked = Marks.isLiked(mark.key)
@@ -383,19 +410,20 @@ private fun PostCard(colors: MusicColors, mark: Mark, videos: List<Mark>, open: 
                 Text(mark.artist, color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             FollowPill(artist, colors)
+            PlayMenu(vm, mark, card, colors.fg, scope)
         }
         val inset = Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(18.dp))
         if (mark.video) Box(inset) { VideoPost(mark, watch = { full -> Watch.open(mark, videos, colors, full) }) }
         else {
             val burst = remember { Animatable(0f) }
-            val scope = rememberCoroutineScope()
+            val bursts = rememberCoroutineScope()
             Box(
                 inset.fillMaxWidth().aspectRatio(1f).background(colors.surface).pointerInput(mark.key) {
                     detectTapGestures(
                         onTap = { open(mark) },
                         onDoubleTap = {
                             if (!Marks.isLiked(mark.key)) Marks.like(mark)
-                            scope.launch {
+                            bursts.launch {
                                 burst.snapTo(0f)
                                 burst.animateTo(1f, tween(850))
                                 burst.snapTo(0f)

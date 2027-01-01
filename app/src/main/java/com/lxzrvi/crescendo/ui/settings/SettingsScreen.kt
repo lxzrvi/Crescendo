@@ -237,7 +237,7 @@ private fun blocks(colors: MusicColors): List<Block> {
                 Segments(colors, listOf("Home", "Library"), UiPrefs.startTab) { UiPrefs.startTab(it) }
             },
             go("home", Ios.Home, "Arrange Home sections"),
-            go("widgets", Ios.PicturePlus, "Home screen widgets", words = "add customize disc player"),
+            go("widgets", Ios.PicturePlus, "Home screen widgets", words = "add customize disc player studio layout"),
             flag("discoverTab", false, Ios.Discover, "Add Discover to navbar", "A fourth tab; the card on Home goes away"),
         )),
         Block("Player & Gestures", listOf(

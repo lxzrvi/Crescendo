@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+- Widgets: a smoother spinning disc that pauses into the whole cover, and a new Widget studio to build your own
+- The other six widget shapes are gone
+- No more stutter when coming back to the app
+- Discover: artists from around the world, a menu to play, start radio or queue from posts and stories
+- Wider tab bar when Discover is on it
+
 ## 1.3.0
 - Settings reordered into clear groups; section names follow your font
 - 14 app icons

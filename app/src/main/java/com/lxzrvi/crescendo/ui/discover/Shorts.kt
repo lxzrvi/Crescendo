@@ -30,6 +30,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,7 @@ import com.lxzrvi.crescendo.data.Marks
 import com.lxzrvi.crescendo.data.MediaCard
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.ui.Ios
+import com.lxzrvi.crescendo.ui.music.MusicViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.ServiceList
@@ -110,7 +112,9 @@ internal fun send(context: Context, title: String, videoId: String) {
 
 /** The story viewer and the watch page, above everything else. */
 @Composable
-fun ShortsHost(profile: (MediaCard.Artist) -> Unit) {
+fun ShortsHost(vm: MusicViewModel) {
+    /* outlives the story viewer, which the menu closes before the player opens */
+    val player = rememberCoroutineScope()
     WatchHost()
     val list = Shorts.videos
     val artist = Shorts.artist
@@ -164,6 +168,8 @@ fun ShortsHost(profile: (MediaCard.Artist) -> Unit) {
                             color = Color.White.copy(.8f), fontSize = 11.sp, maxLines = 1,
                         )
                     }
+                    val shown = Mark("video:" + track.id, true, track.title, artist.id, artist.title, artist.thumbnail, track.thumbnail, track.id)
+                    PlayMenu(vm, shown, null, Color.White, player) { Shorts.close() }
                     Box(
                         Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(.45f)).clickable { Shorts.close() },
                         Alignment.Center,
@@ -179,7 +185,7 @@ fun ShortsHost(profile: (MediaCard.Artist) -> Unit) {
             ) {
               Row(
                   Modifier.padding(bottom = 16.dp).clip(CircleShape).background(Color.White.copy(.18f))
-                      .clickable { Shorts.close(); profile(artist) }.padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                      .clickable { Shorts.close(); vm.open(artist) }.padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
                   verticalAlignment = Alignment.CenterVertically,
               ) {
                   AsyncImage(artist.thumbnail, null, Modifier.size(28.dp).clip(CircleShape), contentScale = ContentScale.Crop)

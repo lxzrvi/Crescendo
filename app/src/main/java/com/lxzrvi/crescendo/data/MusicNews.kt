@@ -36,9 +36,11 @@ object MusicNews {
             val names = artists.take(4).joinToString(" OR ") { "\"$it\"" }
             val mine = async { if (names.isEmpty()) emptyList() else google("($names) music").take(8) }
             val home = async { google("music new song OR album OR concert").take(14) }
+            /* what the whole world is reading, whatever this phone's country */
+            val globe = async { google("music tour OR album OR awards OR festival", "US").take(20) }
             val world = magazines.map { (name, url) -> async { feed(url, name).take(10) } }
             val pictured = world.awaitAll().flatten().sortedByDescending { it.at }
-            val rest = (mine.await() + home.await()).sortedByDescending { it.at }
+            val rest = (mine.await() + home.await() + globe.await()).sortedByDescending { it.at }
             /* two with pictures, then one without, so neither crowds the other out */
             val mixed = buildList {
                 val a = pictured.iterator()
@@ -52,8 +54,7 @@ object MusicNews {
         }
     }
 
-    private fun google(query: String): List<Story> {
-        val country = Locale.getDefault().country.ifBlank { "IN" }
+    private fun google(query: String, country: String = Locale.getDefault().country.ifBlank { "IN" }): List<Story> {
         val url = "https://news.google.com/rss/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", "$query when:14d")
             .addQueryParameter("hl", "en-$country")
