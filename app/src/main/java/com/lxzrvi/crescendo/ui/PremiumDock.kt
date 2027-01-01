@@ -433,7 +433,7 @@ private fun Screen() {
         SongZoomHost(vm, haze)
         DismissalHost(haze)
         PlaylistEditorHost(vm)
-        ShortsHost()
+        ShortsHost { vm.open(it) }
         ExitCard(leaving, haze) { leaving = false }
 
         /* with the player fully open, a touch must never reach the pages or the dock behind it */

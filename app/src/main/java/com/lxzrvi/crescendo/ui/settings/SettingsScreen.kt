@@ -1,6 +1,5 @@
 package com.lxzrvi.crescendo.ui.settings
 
-import com.lxzrvi.crescendo.data.AppIcon
 import com.lxzrvi.crescendo.ui.Wallpaper
 import com.lxzrvi.crescendo.ui.WallpaperLayer
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -167,9 +166,6 @@ fun SettingsHome(vm: MusicViewModel, colors: MusicColors) {
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (Options.int("density") == 1) 14.dp else 22.dp)) {
-        val supportMoved = Options.flag("supportMoved")
-        if (query.isBlank() && !supportMoved) SupportCard(colors, closable = true)
-
         if (query.isBlank()) AccountCard(
             if (connected) account?.name ?: "YouTube Music" else "Sign in",
             if (connected) account?.email ?: account?.handle ?: "Connected" else "YouTube Music: your mixes, likes and playlists",
@@ -189,13 +185,8 @@ fun SettingsHome(vm: MusicViewModel, colors: MusicColors) {
                 Label(colors, block.name)
                 Card(colors) { shown.forEach { it.draw() } }
             }
-            /* covers belong with how the app looks */
-            if (query.isBlank() && block.name == "Appearance") Column(Modifier.padding(top = 22.dp)) {
-                Label(colors, "Covers and thumbnails")
-                ArtworkSettingsCard(colors)
-            }
         }
-        if (query.isBlank() && supportMoved) SupportCard(colors, closable = false)
+        if (query.isBlank()) SupportCard(colors, closable = false)
         ConfirmHost(colors)
     }
 }
@@ -212,26 +203,16 @@ private fun blocks(colors: MusicColors): List<Block> {
 
     return listOf(
         Block("Appearance", listOf(
-            opt("now playing player style ios material expressive m3") {
-                Line(colors, Ios.Disc, "Now playing style")
-                Segments(colors, listOf("iOS", "M3 Expressive"), Options.int("npStyle")) { Options.set("npStyle", it) }
-                Unfold(Options.int("npStyle") == 1) {
-                    Column {
-                        Line(colors, Ios.Picture, "Player background")
-                        Segments(colors, listOf("Blurred cover", "Solid colour"), Options.int("m3bg")) { Options.set("m3bg", it) }
-                    }
-                }
-            },
             opt("theme mode light dark system") {
                 Line(colors, Ios.Moon, "Theme")
                 Segments(colors, listOf("Light", "Dark", "System"), listOf(1, 2, 0).indexOf(Options.int("theme")).coerceAtLeast(0)) { Options.set("theme", listOf(1, 2, 0)[it]) }
             },
             opt("app icon launcher black white") {
-                val context = LocalContext.current
                 Line(colors, Ios.Disc, "App icon", "The home screen may take a moment to change")
-                Segments(colors, listOf("Black", "White"), Options.int("appIcon")) { AppIcon.use(context, it) }
+                IconPicker(colors)
             },
             go("accent", Ios.Sparkles, "Accent colour", words = "theme custom hex"),
+            go("ground", Ios.Picture, "App background", words = "solid colour"),
             opt("font typeface") { Go(colors, Ios.Note, "Font", FontSettings.current.label) { FontCard.open = true } },
             opt("font size text") {
                 Slide(colors, "Font size", UiPrefs.textScale * 14f, 12f..20f, 1f, { "${it.toInt()}" }) { UiPrefs.textScale(it / 14f) }
@@ -245,10 +226,40 @@ private fun blocks(colors: MusicColors): List<Block> {
                 Line(colors, Ios.ListMusic, "Layout density")
                 Segments(colors, listOf("Comfortable", "Compact"), Options.int("density")) { Options.set("density", it) }
             },
-            go("ground", Ios.Picture, "App background", words = "solid colour"),
             opt("liquid effect glass blur") { Toggle(colors, Ios.Disc, "Liquid effect", UiPrefs.liquid, "Live blur and glass across the app") { UiPrefs.liquid(it) } },
             opt("home colours glow") { Toggle(colors, Ios.Home, "Home colours", UiPrefs.homeGlow, "Soft colours at the top of Home") { UiPrefs.homeGlow(it) } },
             opt("status bar blur header") { Toggle(colors, Ios.Cloud, "Header blur", UiPrefs.statusBlur, "Blur what scrolls under the clock") { UiPrefs.statusBlur(it) } },
+            opt("skip opening animation reduce") { Toggle(colors, Ios.Sparkles, "Skip opening animation", UiPrefs.skipIntro) { UiPrefs.skipIntro(it) } },
+        )),
+        Block("Home & Navigation", listOf(
+            opt("open app on start tab") {
+                Line(colors, Ios.Library, "Open the app on")
+                Segments(colors, listOf("Home", "Library"), UiPrefs.startTab) { UiPrefs.startTab(it) }
+            },
+            go("home", Ios.Home, "Arrange Home sections"),
+            go("widgets", Ios.PicturePlus, "Home screen widgets", words = "add customize disc player"),
+            flag("discoverTab", false, Ios.Discover, "Add Discover to navbar", "A fourth tab; the card on Home goes away"),
+        )),
+        Block("Player & Gestures", listOf(
+            opt("now playing player style ios material expressive m3") {
+                Line(colors, Ios.Disc, "Now playing style")
+                Segments(colors, listOf("iOS", "M3 Expressive"), Options.int("npStyle")) { Options.set("npStyle", it) }
+                Unfold(Options.int("npStyle") == 1) {
+                    Column {
+                        Line(colors, Ios.Picture, "Player background")
+                        Segments(colors, listOf("Blurred cover", "Solid colour"), Options.int("m3bg")) { Options.set("m3bg", it) }
+                    }
+                }
+            },
+            opt("audio quality line") { Toggle(colors, Ios.Info, "Audio quality line", UiPrefs.qualityLine, "Under the progress bar") { UiPrefs.qualityLine(it) } },
+            opt("keep screen on") { Toggle(colors, Ios.Maximize, "Keep screen on", UiPrefs.keepAwake, "While the player is open") { UiPrefs.keepAwake(it) } },
+            opt("swipe mini player") { Toggle(colors, Ios.ArrowRight, "Swipe mini player", UiPrefs.miniSwipe, "Left or right changes the song") { UiPrefs.miniSwipe(it) } },
+            opt("swipe down to close") { Toggle(colors, Ios.ChevronDown, "Swipe down to close", UiPrefs.miniClose, "Pulling the mini player down stops playback") { UiPrefs.miniClose(it) } },
+            flag("haptics", true, Ios.Accessibility, "Touch vibration", "Tabs, search and settings"),
+            go("lyrics", Ios.Note, "Lyrics", words = "size effect translation source"),
+        )),
+        Block("Covers & Artwork", listOf(
+            opt("cover quality moving covers wi-fi only automatic artwork sharpen thumbnails sources cache limit clear cached") { ArtworkSettingsRows(colors) },
         )),
         Block("Playback", listOf(
             opt("online offline mode") {
@@ -283,19 +294,7 @@ private fun blocks(colors: MusicColors): List<Block> {
             opt("skip silence") { Toggle(colors, Ios.ArrowRight, "Skip silence", PlaybackPrefs.skipSilence, "Jumps over quiet gaps") { PlaybackPrefs.skipSilence(it) } },
             opt("stop when swiped away") { Toggle(colors, Ios.Close, "Stop when app is swiped away", PlaybackPrefs.stopOnClose) { PlaybackPrefs.stopOnClose(it) } },
         )),
-        Block("Spatial audio", listOf(
-            opt("spatial 3d 8d surround headphones sound") {
-                Line(colors, Ios.Disc, "Spatial audio", "Use headphones. Bass stays centred while voices and beats move")
-                Drop(colors, Ios.Sparkles, "Effect", listOf("Off", "Wide stage", "Front room", "8D orbit", "Voices and beats apart"), Options.int("spatial")) { Options.set("spatial", it) }
-                if (Options.int("spatial") != 0) {
-                    Slide(colors, "Width", Options.float("spatialWidth", .7f), 0f..1.5f, .1f, ::percent) { Options.set("spatialWidth", it) }
-                    Slide(colors, "Bass weight", Options.float("spatialBass"), 0f..1f, .1f, ::percent) { Options.set("spatialBass", it) }
-                }
-                if (Options.int("spatial") >= 2) Slide(colors, "Depth", Options.float("spatialDepth", .8f), .1f..1f, .1f, ::percent) { Options.set("spatialDepth", it) }
-                if (Options.int("spatial") >= 3) Slide(colors, "Seconds per turn", Options.float("spatialTurn", 10f), 4f..24f, 1f, ::secs) { Options.set("spatialTurn", it) }
-            },
-        )),
-        Block("Audio", listOf(
+        Block("Audio & Effects", listOf(
             opt("audio quality streaming bitrate") {
                 Line(colors, Ios.Speaker, "Audio quality", "From the next song")
                 Segments(colors, listOf("Data saver", "Normal", "Best"), PlaybackPrefs.quality) { PlaybackPrefs.quality(it) }
@@ -323,12 +322,23 @@ private fun blocks(colors: MusicColors): List<Block> {
             opt("balance left right") {
                 Slide(colors, "Balance", Options.float("balance") * 100f, -100f..100f, 5f, { if (it == 0f) "Centre" else if (it < 0) "L ${-it.toInt()}" else "R ${it.toInt()}" }) { Options.set("balance", it / 100f) }
             },
+            opt("spatial 3d 8d surround headphones sound") {
+                Line(colors, Ios.Disc, "Spatial audio", "Use headphones. Bass stays centred while voices and beats move")
+                Drop(colors, Ios.Sparkles, "Effect", listOf("Off", "Wide stage", "Front room", "8D orbit", "Voices and beats apart"), Options.int("spatial")) { Options.set("spatial", it) }
+                if (Options.int("spatial") != 0) {
+                    Slide(colors, "Width", Options.float("spatialWidth", .7f), 0f..1.5f, .1f, ::percent) { Options.set("spatialWidth", it) }
+                    Slide(colors, "Bass weight", Options.float("spatialBass"), 0f..1f, .1f, ::percent) { Options.set("spatialBass", it) }
+                }
+                if (Options.int("spatial") >= 2) Slide(colors, "Depth", Options.float("spatialDepth", .8f), .1f..1f, .1f, ::percent) { Options.set("spatialDepth", it) }
+                if (Options.int("spatial") >= 3) Slide(colors, "Seconds per turn", Options.float("spatialTurn", 10f), 4f..24f, 1f, ::secs) { Options.set("spatialTurn", it) }
+            },
             opt("reverb room hall studio") {
                 Drop(colors, Ios.Cloud, "Reverb", listOf("Off", "Room", "Hall", "Studio"), Options.int("reverb")) { Options.set("reverb", it) }
                 if (Options.int("reverb") != 0) Slide(colors, "Reverb strength", Options.float("reverbLevel", .5f), 0f..1f, .05f, ::percent) { Options.set("reverbLevel", it) }
             },
+            opt("dolby atmos phone sound effects system equaliser") { PhoneSound(colors) },
         )),
-        Block("Music preferences", listOf(
+        Block("Music Preferences", listOf(
             opt("languages hindi punjabi english") { Chips(colors, "Languages", listOf("Hindi", "Punjabi", "English", "Tamil", "Telugu", "Bengali", "Marathi", "Haryanvi", "Bhojpuri", "Korean"), "langs") },
             opt("genres pop rock lofi") { Chips(colors, "Genres", listOf("Pop", "Hip hop", "Romantic", "Lofi", "Devotional", "Rock", "Classical", "EDM", "Ghazal", "Indie"), "genres") },
             flag("clean", false, Ios.Shield, "Hide explicit songs", "Left out of queues and autoplay"),
@@ -350,7 +360,7 @@ private fun blocks(colors: MusicColors): List<Block> {
                 })
             },
         )),
-        Block("Downloads", listOf(
+        Block("Downloads & Storage", listOf(
             flag("wifiOnly", false, Ios.Wifi, "Download on Wi-Fi only"),
             go("downloads", Ios.Download, "Manage downloads", "${Downloads.tracks.size}"),
             opt("delete all downloads") {
@@ -361,11 +371,7 @@ private fun blocks(colors: MusicColors): List<Block> {
                     }
                 })
             },
-        )),
-        Block("Data and storage", listOf(
             flag("dataSaver", false, Ios.Cloud, "Mobile data saver", "Lowest audio quality on mobile data"),
-            flag("motion", true, Ios.Sparkles, "Moving covers", "Apple Music animated artwork, on records that have it"),
-            flag("motionWifi", false, Ios.Wifi, "Moving covers on Wi-Fi only"),
             go("storage", Ios.HardDrive, "Storage usage"),
             opt("auto delete cache daily weekly monthly") {
                 Drop(colors, Ios.Clock, "Clear image cache", listOf("Never", "Daily", "Weekly", "Monthly"), ClearDays.indexOf(Options.int("clearDays")).coerceAtLeast(0)) { Options.set("clearDays", ClearDays[it]) }
@@ -381,30 +387,12 @@ private fun blocks(colors: MusicColors): List<Block> {
                 })
             },
         )),
-        Block("Calls and devices", listOf(
+        Block("Calls & Devices", listOf(
             opt("pause during calls other apps resume") { Toggle(colors, Ios.Bell, "Pause for calls and other apps", PlaybackPrefs.pauseForOthers, "Comes back after a call") { PlaybackPrefs.pauseForOthers(it) } },
             opt("pause on disconnect headphones") { Toggle(colors, Ios.Speaker, "Pause on disconnect", PlaybackPrefs.pauseOnUnplug, "Headphones or Bluetooth") { PlaybackPrefs.pauseOnUnplug(it) } },
             flag("btPlay", false, Ios.CirclePlay, "Bluetooth auto play", "While the player is still running"),
         )),
-        Block("Home and lyrics", listOf(
-            go("home", Ios.Home, "Arrange Home sections"),
-            go("widgets", Ios.PicturePlus, "Home screen widgets", words = "add customize disc player"),
-            opt("open app on start tab") {
-                Line(colors, Ios.Library, "Open the app on")
-                Segments(colors, listOf("Home", "Library"), UiPrefs.startTab) { UiPrefs.startTab(it) }
-            },
-            flag("discoverTab", false, Ios.Discover, "Add Discover to navbar", "A fourth tab; the card on Home goes away"),
-            go("lyrics", Ios.Note, "Lyrics", words = "size effect translation source"),
-        )),
-        Block("Gestures and accessibility", listOf(
-            opt("swipe mini player") { Toggle(colors, Ios.ArrowRight, "Swipe mini player", UiPrefs.miniSwipe, "Left or right changes the song") { UiPrefs.miniSwipe(it) } },
-            opt("swipe down to close") { Toggle(colors, Ios.ChevronDown, "Swipe down to close", UiPrefs.miniClose, "Pulling the mini player down stops playback") { UiPrefs.miniClose(it) } },
-            flag("haptics", true, Ios.Accessibility, "Touch vibration", "Tabs, search and settings"),
-            opt("audio quality line") { Toggle(colors, Ios.Info, "Audio quality line", UiPrefs.qualityLine, "Under the progress bar") { UiPrefs.qualityLine(it) } },
-            opt("keep screen on") { Toggle(colors, Ios.Maximize, "Keep screen on", UiPrefs.keepAwake, "While the player is open") { UiPrefs.keepAwake(it) } },
-            opt("skip opening animation reduce") { Toggle(colors, Ios.Sparkles, "Skip opening animation", UiPrefs.skipIntro) { UiPrefs.skipIntro(it) } },
-        )),
-        Block("Help and about", listOf(
+        Block("About", listOf(
             opt("battery optimisation background") {
                 Go(colors, Ios.Timer, "Battery optimisation", detail = "Let music keep playing in the background") { open(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             },

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+- Settings reordered into clear groups; section names follow your font
+- 14 app icons
+- Search cards: smaller, steady colours, readable names
+- Discover: newest videos first in stories, artist profile buttons, rounded posts, news with pictures from around the world
+- Sound: softer limiter, phone sound effects (Dolby and others) can attach
+
 ## 1.2.0
 - Home screen widgets: square, tall, strip, two round, wide and a spinning record
 - Add and customise them from Settings

@@ -199,6 +199,8 @@ class CRIStereo : BaseAudioProcessor() {
         val wall2 = (rate * .023f).toInt()
         val echo = when (mode) { 0 -> surround * .14f; 1 -> .12f; 2 -> .26f * depth; else -> .18f * depth }
         val release = exp(-1f / (rate * .18f))
+        /* eased over about half a millisecond: an instant drop is heard as a click */
+        val attack = exp(-1f / (rate * .0005f))
 
         while (inputBuffer.remaining() >= 4) {
             var l = inputBuffer.short * headroom
@@ -278,11 +280,20 @@ class CRIStereo : BaseAudioProcessor() {
             /* limiter: down at once on a peak, back up slowly, the same for both ears */
             val peak = max(abs(l), abs(r))
             val need = if (peak > CEILING) CEILING / peak else 1f
-            held = if (need < held) need else need + (held - need) * release
-            out.putShort((l * held).coerceIn(-32768f, 32767f).toInt().toShort())
-            out.putShort((r * held).coerceIn(-32768f, 32767f).toInt().toShort())
+            held = need + (held - need) * (if (need < held) attack else release)
+            out.putShort(soften(l * held))
+            out.putShort(soften(r * held))
         }
         out.flip()
+    }
+
+    /* what gets past the limiter is rounded off rather than cut flat */
+    private fun soften(x: Float): Short {
+        val size = abs(x)
+        if (size <= KNEE) return x.toInt().toShort()
+        val over = (size - KNEE) / (32767f - KNEE)
+        val y = KNEE + (32767f - KNEE) * (over / (1f + over))
+        return (if (x < 0f) -y else y).toInt().toShort()
     }
 
     override fun onFlush() {
@@ -305,5 +316,6 @@ class CRIStereo : BaseAudioProcessor() {
 
     private companion object {
         const val CEILING = 31_000f
+        const val KNEE = 29_000f
     }
 }

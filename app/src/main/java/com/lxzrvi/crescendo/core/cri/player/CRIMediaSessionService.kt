@@ -74,6 +74,7 @@ class CRIMediaSessionService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        effects.context = applicationContext
         YouTubeMusic.init(this)
         Downloads.init(this)
         PlaybackPrefs.init(this)

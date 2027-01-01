@@ -1,7 +1,6 @@
 package com.lxzrvi.crescendo.ui.settings
 
 import com.lxzrvi.crescendo.ui.Wallpaper
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.EnterExitState
@@ -41,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -110,7 +110,7 @@ internal fun Label(colors: MusicColors, text: String) {
     val ink = if (ground < .4f) Color.White else Color(0xFF111111)
     Text(
         text, color = ink, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.3).sp,
-        style = if (Wallpaper.on) TextStyle(shadow = Shadow(if (ground < .4f) Color.Black.copy(.6f) else Color.White.copy(.7f), blurRadius = 8f)) else TextStyle.Default,
+        style = if (Wallpaper.on) LocalTextStyle.current.copy(shadow = Shadow(if (ground < .4f) Color.Black.copy(.6f) else Color.White.copy(.7f), blurRadius = 8f)) else LocalTextStyle.current,
         modifier = Modifier.padding(start = 14.dp, bottom = 9.dp),
     )
 }

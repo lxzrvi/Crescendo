@@ -1,6 +1,9 @@
 package com.lxzrvi.crescendo.core.cri.player
 
+import android.content.Context
+import android.content.Intent
 import android.os.Build
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.PresetReverb
 import androidx.media3.common.AuxEffectInfo
@@ -11,6 +14,8 @@ import androidx.media3.exoplayer.ExoPlayer
 /** Levelling and reverb on the player's audio session; the rest of the sound is done in [CRIStereo]. */
 @UnstableApi
 class CRIEffects {
+    /** Set by the service, so the phone's own effects can be told where the music is. */
+    var context: Context? = null
     private var session = 0
     private var even: DynamicsProcessing? = null
     private var reverb: PresetReverb? = null
@@ -21,6 +26,8 @@ class CRIEffects {
         if (id != session) {
             release()
             session = id
+            current = id
+            announce(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, id)
         }
         level(id)
         room(player)
@@ -67,10 +74,32 @@ class CRIEffects {
         }
     }
 
+    /* Dolby, Wavelet and phone equalisers attach to players that announce themselves */
+    private fun announce(action: String, id: Int) {
+        val app = context ?: return
+        runCatching {
+            app.sendBroadcast(
+                Intent(action).putExtra(AudioEffect.EXTRA_AUDIO_SESSION, id)
+                    .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, app.packageName)
+                    .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC),
+            )
+        }
+    }
+
     fun release() {
+        if (session != 0) announce(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION, session)
+        session = 0
+        current = 0
         runCatching { even?.release() }
         runCatching { reverb?.release() }
         even = null
         reverb = null
+    }
+
+    companion object {
+        /** The session music plays on; 0 before anything has played. */
+        @Volatile
+        var current = 0
+            private set
     }
 }

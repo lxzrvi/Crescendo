@@ -1,7 +1,10 @@
 package com.lxzrvi.crescendo.ui.music
 
 import androidx.compose.ui.graphics.luminance
-import com.lxzrvi.crescendo.ui.detail.rememberTint
+import com.lxzrvi.crescendo.ui.detail.mainColour
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.material3.LocalTextStyle
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,6 +77,27 @@ object TopicCovers {
     }
 }
 
+/** The five colours of a topic's card, kept so the card looks the same every time it is opened. */
+private object TopicColours {
+    private val found = mutableStateMapOf<String, List<Color>>()
+
+    fun of(context: Context, name: String): List<Color>? = found[name]
+        ?: context.getSharedPreferences("topics", Context.MODE_PRIVATE).getString("tint:$name", null)
+            ?.split(',')?.mapNotNull { it.toIntOrNull()?.let { argb -> Color(argb) } }?.takeIf { it.size == 5 }
+
+    suspend fun load(context: Context, topic: Topic, covers: List<String>) {
+        if (covers.isEmpty() || of(context, topic.name) != null) return
+        val made = (0..4).map { i ->
+            val cover = covers.getOrNull(i)
+            val colour = if (cover == null) null else mainColour(context, cover) ?: return
+            lerp(colour ?: topic.tone, Color.White, .08f)
+        }
+        found[topic.name] = made
+        context.getSharedPreferences("topics", Context.MODE_PRIVATE).edit()
+            .putString("tint:" + topic.name, made.joinToString(",") { it.toArgb().toString() }).apply()
+    }
+}
+
 /* a square standing on its corner, by where its middle is: from the right edge and from the top,
    on a card 124 tall. Back to front they read as one tilted grid, and all five show. */
 private val Places = listOf(19.5f to 34.5f, 57f to 72f, -2f to 88f, 94.5f to 109.5f, 35f to 125f)
@@ -87,17 +111,14 @@ fun TopicCard(topic: Topic, modifier: Modifier = Modifier, search: suspend (Stri
     val context = LocalContext.current
     val covers = TopicCovers.of(context, topic.name)
     LaunchedEffect(topic.name) { TopicCovers.load(context, topic.name, search) }
-    val colours = (0..4).map { i ->
-        val cover = covers.getOrNull(i)
-        val tint = rememberTint(cover)
-        if (cover == null) lerp(topic.tone, Color.White, i * .08f) else lerp(tint.dominant, Color.White, .08f)
-    }
+    LaunchedEffect(topic.name, covers) { TopicColours.load(context, topic, covers) }
+    val colours = TopicColours.of(context, topic.name) ?: List(5) { lerp(topic.tone, Color.White, it * .06f) }
     /* the name sits over the first two colours */
     val under = lerp(colours[0], colours[1], .4f).luminance()
     val ink = if (1.05f / (under + .05f) >= (under + .05f) / .056f) Color.White else Color(0xFF0D0D0D)
     BoxWithConstraints(
-        modifier.fillMaxWidth().aspectRatio(1.33f).clip(RoundedCornerShape(18.dp))
-            .background(Brush.linearGradient(colours))
+        modifier.fillMaxWidth().aspectRatio(1.7f).clip(RoundedCornerShape(18.dp))
+            .background(Brush.horizontalGradient(colours))
             .clickable(onClick = onClick)
     ) {
         val unit = maxHeight / 124f
@@ -114,7 +135,8 @@ fun TopicCard(topic: Topic, modifier: Modifier = Modifier, search: suspend (Stri
             }
         }
         Text(
-            topic.name, color = ink, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2,
+            topic.name, color = ink, fontSize = 17.sp,
+            style = LocalTextStyle.current.copy(shadow = Shadow((if (ink == Color.White) Color.Black else Color.White).copy(.45f), blurRadius = 10f)), lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2,
             modifier = Modifier.align(Alignment.TopStart).padding(start = 13.dp, top = 12.dp).widthIn(max = maxWidth * .62f),
         )
     }

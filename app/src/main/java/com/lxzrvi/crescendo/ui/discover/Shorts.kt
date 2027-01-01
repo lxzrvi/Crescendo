@@ -73,6 +73,9 @@ object Shorts {
         videos = list
     }
 
+    /** How long ago each was put up, in YouTube's own words. */
+    internal val ages = HashMap<String, String>()
+
     fun close() { videos = emptyList() }
 
     /** An artist's newest short videos, newest first. */
@@ -87,12 +90,13 @@ object Shorts {
         val own = found.filter {
             it.name.contains(artist, true) || it.uploaderName.orEmpty().contains(artist, true)
         }.filter { it.duration in 1..360 }
-        /* real shorts lead; each group runs from the newest */
+        /* the newest first, whatever its length; a short wins only between two of the same time */
         own.sortedWith(
-            compareByDescending<StreamInfoItem> { it.isShortFormContent || it.duration <= 90 }
-                .thenByDescending { it.uploadDate?.instant?.epochSecond ?: 0L }
+            compareByDescending<StreamInfoItem> { it.uploadDate?.instant?.epochSecond ?: 0L }
+                .thenByDescending { it.isShortFormContent || it.duration <= 90 }
         ).map {
             val id = if ("v=" in it.url) it.url.substringAfter("v=").substringBefore('&') else it.url.substringAfterLast('/').substringBefore('?')
+            it.textualUploadDate?.let { age -> synchronized(ages) { ages[id] = age } }
             Track(id = id, title = it.name, artist = it.uploaderName.orEmpty().ifBlank { artist }, thumbnail = it.thumbnails.lastOrNull()?.url)
         }.distinctBy { it.id }.take(12)
     }
@@ -106,7 +110,7 @@ internal fun send(context: Context, title: String, videoId: String) {
 
 /** The story viewer and the watch page, above everything else. */
 @Composable
-fun ShortsHost() {
+fun ShortsHost(profile: (MediaCard.Artist) -> Unit) {
     WatchHost()
     val list = Shorts.videos
     val artist = Shorts.artist
@@ -155,7 +159,10 @@ fun ShortsHost() {
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(artist.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text(track.title, color = Color.White.copy(.8f), fontSize = 11.sp, maxLines = 1)
+                        Text(
+                            listOfNotNull(Shorts.ages[track.id], track.title).joinToString(" · "),
+                            color = Color.White.copy(.8f), fontSize = 11.sp, maxLines = 1,
+                        )
                     }
                     Box(
                         Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(.45f)).clickable { Shorts.close() },
@@ -164,17 +171,28 @@ fun ShortsHost() {
                 }
             }
             val mark = Mark("video:" + track.id, true, track.title, artist.id, artist.title, artist.thumbnail, track.thumbnail, track.id)
-            Row(
+            Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.85f))))
                     .navigationBarsPadding().padding(bottom = 18.dp, top = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(36.dp, Alignment.CenterHorizontally),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+              Row(
+                  Modifier.padding(bottom = 16.dp).clip(CircleShape).background(Color.White.copy(.18f))
+                      .clickable { Shorts.close(); profile(artist) }.padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+              ) {
+                  AsyncImage(artist.thumbnail, null, Modifier.size(28.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                  Spacer(Modifier.width(8.dp))
+                  Text("View ${artist.title}'s profile", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(36.dp, Alignment.CenterHorizontally)) {
                 val liked = Marks.isLiked(mark.key)
                 val saved = Marks.isSaved(mark.key)
                 Round(if (liked) Ios.Heart else Ios.HeartLine, "Like", if (liked) Red else Color.White) { Marks.like(mark) }
                 Round(Ios.Share, "Share", Color.White) { send(context, track.title, track.id) }
                 Round(if (saved) Ios.BookmarkFill else Ios.Bookmark, "Save", Color.White) { Marks.save(mark) }
+              }
             }
         }
     }

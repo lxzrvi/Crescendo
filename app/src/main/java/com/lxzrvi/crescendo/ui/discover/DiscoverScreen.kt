@@ -253,23 +253,48 @@ fun DiscoverScreen(vm: MusicViewModel, colors: MusicColors, followed: List<Media
                 Column {
                     Text("In the music world", color = colors.fg, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp))
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(Discover.news.take(12), key = { it.link }) { story ->
-                            Column(
-                                Modifier.width(230.dp).height(112.dp).clip(RoundedCornerShape(16.dp)).background(colors.surface)
-                                    .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(story.link))) } }
-                                    .padding(12.dp),
-                            ) {
-                                Text(story.title, color = colors.fg, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text(listOf(story.source, story.date).filter { it.isNotEmpty() }.joinToString(" · "), color = colors.muted, fontSize = 10.sp, maxLines = 1)
-                            }
-                        }
+                        items(Discover.news.take(14), key = { it.link }) { StoryCard(it, colors, Modifier.width(250.dp), 3) }
                     }
                     Spacer(Modifier.height(14.dp))
                     Line(colors)
                 }
             }
             items(marks.drop(first), key = { it.key }) { PostCard(colors, it, videos, ::open) }
+            if (Discover.view == View.Feed && Discover.news.size > 14) {
+                item(key = "world-head") {
+                    Text("Around the world", color = colors.fg, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 4.dp))
+                }
+                items(Discover.news.drop(14).take(30), key = { "world:" + it.link }) {
+                    StoryCard(it, colors, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), 3)
+                }
+            }
             item(key = "footer") { Footer(colors.muted) }
+        }
+    }
+}
+
+/** A headline under its picture; without one, the paper's name stands on a plain band. */
+@Composable
+private fun StoryCard(story: Story, colors: MusicColors, modifier: Modifier, lines: Int) {
+    val context = LocalContext.current
+    Column(
+        modifier.clip(RoundedCornerShape(18.dp)).background(colors.surface)
+            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(story.link))) } },
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .background(Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF0F172A)))),
+            Alignment.Center,
+        ) {
+            Text(story.source.ifEmpty { "Music news" }, color = Color.White.copy(.85f), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(12.dp))
+            story.picture?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+        Column(Modifier.padding(12.dp)) {
+            Text(story.title, color = colors.fg, fontSize = 13.sp, lineHeight = 17.sp, minLines = lines, maxLines = lines, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(story.source, story.date).filter { it.isNotEmpty() }.joinToString(" · "),
+                color = colors.muted, fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp),
+            )
         }
     }
 }
@@ -359,13 +384,13 @@ private fun PostCard(colors: MusicColors, mark: Mark, videos: List<Mark>, open: 
             }
             FollowPill(artist, colors)
         }
-        if (mark.video) VideoPost(mark,
-            watch = { full -> Watch.open(mark, videos, colors, full) })
+        val inset = Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(18.dp))
+        if (mark.video) Box(inset) { VideoPost(mark, watch = { full -> Watch.open(mark, videos, colors, full) }) }
         else {
             val burst = remember { Animatable(0f) }
             val scope = rememberCoroutineScope()
             Box(
-                Modifier.fillMaxWidth().aspectRatio(1f).background(colors.surface).pointerInput(mark.key) {
+                inset.fillMaxWidth().aspectRatio(1f).background(colors.surface).pointerInput(mark.key) {
                     detectTapGestures(
                         onTap = { open(mark) },
                         onDoubleTap = {
@@ -407,7 +432,12 @@ private fun PostCard(colors: MusicColors, mark: Mark, videos: List<Mark>, open: 
             },
             color = colors.fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().clickable { if (mark.video) Watch.open(mark, videos, colors) else open(mark) }
-                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+        )
+        Text(
+            "View ${mark.artist}'s profile ›", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clickable { open(mark.copy(key = "")) }.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp),
         )
         Line(colors)
     }

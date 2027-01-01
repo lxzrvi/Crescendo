@@ -192,6 +192,9 @@ private suspend fun load(context: Context, model: Any): Tint? = withContext(Disp
     }.getOrNull()
 }
 
+/** A cover's main colour, worked out once; null when the picture cannot be read. */
+internal suspend fun mainColour(context: Context, model: Any): Color? = load(context, model)?.dominant
+
 /**
  * The picture at its own size. Every place that shows the same address then shares one decoded copy,
  * so the flying cover and the page it lands on never decode it again (which showed as a flick).

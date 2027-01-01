@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Lucide
 import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkCache
 import com.lxzrvi.crescendo.core.cri.artwork.CRIArtworkSettings
+import com.lxzrvi.crescendo.data.Options
 import com.lxzrvi.crescendo.ui.music.MusicColors
 import kotlinx.coroutines.launch
 
@@ -46,17 +47,20 @@ private val qualityNames = listOf("Low", "Medium", "High")
 
 /** Covers and thumbnails: built from the same pieces as every other settings card. */
 @Composable
-fun ArtworkSettingsCard(colors: MusicColors) {
+internal fun ArtworkSettingsRows(colors: MusicColors) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var usage by remember { mutableLongStateOf(-1L) }
     LaunchedEffect(Unit) { usage = CRIArtworkCache.diskUsageBytes(ctx) }
     val art = CRIArtworkSettings
-    Card(colors) {
+    Column {
         Line(colors, Ios.Picture, "Cover quality")
         Segments(colors, qualityNames, art.quality) { art.quality = it }
+        Toggle(colors, Ios.Sparkles, "Moving covers", Options.flag("motion", true), "Apple Music animated artwork, on records that have it") { Options.set("motion", it) }
+        Toggle(colors, Ios.Wifi, "Moving covers on Wi-Fi only", Options.flag("motionWifi")) { Options.set("motionWifi", it) }
         Toggle(colors, Ios.Sparkles, "Automatic artwork", art.automatic, "Look up missing or low-res covers") { art.automatic = it }
         Toggle(colors, Ios.PicturePlus, "Sharpen thumbnails", art.sharpen, "Larger copies of blurry pictures, a bit more data") { art.sharpen = it }
+        Line(colors, Ios.Globe, "Artwork sources", "Where missing covers are looked for")
         Toggle(colors, Ios.Picture, "YouTube thumbnails", art.youtube) { art.youtube = it }
         Toggle(colors, Ios.Picture, "iTunes", art.itunes) { art.itunes = it }
         Toggle(colors, Ios.Picture, "MusicBrainz", art.musicBrainz) { art.musicBrainz = it }
