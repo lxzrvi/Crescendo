@@ -88,7 +88,7 @@ half4 main(float2 p) {
 
 /**
  * Suggestions as an endless, self-turning row of covers with curved edges. A tap plays the middle one,
- * a tap beside it turns to that side, and holding a cover lifts it into the song menu.
+ * a tap beside it turns to that side, and holding the middle one lifts it into the song menu.
  */
 @Composable
 fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) -> Unit) {
@@ -132,16 +132,13 @@ fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                 Modifier.size(stage, stage * 1.04f)
                     .pointerInput(list, step) {
                         detectTapGestures(
+                            /* only the middle card lifts into the song menu */
                             onLongPress = { at ->
                                 val near = pos.value.roundToInt()
-                                val half = cardW.toPx() / 2f
-                                val n = when {
-                                    at.x < size.width / 2f - half -> near - 1
-                                    at.x > size.width / 2f + half -> near + 1
-                                    else -> near
+                                if (abs(at.x - size.width / 2f) <= cardW.toPx() / 2f) {
+                                    held = true
+                                    holds[near]?.open(slot(near))
                                 }
-                                held = true
-                                holds[n]?.open(slot(n))
                             },
                             onTap = { at ->
                                 val near = pos.value.roundToInt()

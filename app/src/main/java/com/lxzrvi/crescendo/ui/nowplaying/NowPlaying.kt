@@ -648,6 +648,20 @@ fun NowPlaying(onClose: () -> Unit) {
                 }
         }
 
+        /* where the parts are on their way out of the mini player; the cover and the names both use it */
+        val swellPx = 16.dp.f()
+        val rest = NowPlayingSheet.swollen(pill, swellPx)
+        val grown = with(d) { container(e, Size(w, h)) }.first
+        /* The mini player itself rides up on the growing shape, spaced exactly as it was; its parts
+           only begin to open out once the shape is well on its way. */
+        val part = e * e * (3f - 2f * e)
+        /* they keep their places from left and right and only rise with the shape's top edge */
+        fun ride(r: Rect): Rect = if (pill.isEmpty) r else r.translate(0f, grown.top - rest.top)
+        fun fly(from: Float, to: Float) = lerp(from, to, part)
+        /* from the part's place in the pill to its place on the screen, both measured inside the shape */
+        fun flyX(from: Float, to: Float) = grown.left + lerp(from - grown.left, to, part)
+        fun flyY(from: Float, to: Float) = grown.top + lerp(from - grown.top, to, part)
+        val thumb = ride(NowPlayingSheet.swollen(NowPlayingSheet.thumb, swellPx).takeUnless { it.isEmpty } ?: Rect(20.dp.f(), h, 66.dp.f(), h + 46.dp.f()))
         /* what the menu blurs: the whole player as seen, text and controls included */
         Box(Modifier.fillMaxSize().hazeSource(menuHaze)) {
         /* backdrop and cover: what the Crescendo controls' live glass looks through */
@@ -681,19 +695,6 @@ fun NowPlaying(onClose: () -> Unit) {
         )
 
         /* cover – flies out of the mini player thumbnail */
-        val swellPx = 16.dp.f()
-        val rest = NowPlayingSheet.swollen(pill, swellPx)
-        val grown = with(d) { container(e, Size(w, h)) }.first
-        /* The mini player itself rides up on the growing shape, spaced exactly as it was; its parts
-           only begin to open out once the shape is well on its way. */
-        val part = e * e * (3f - 2f * e)
-        /* they keep their places from left and right and only rise with the shape's top edge */
-        fun ride(r: Rect): Rect = if (pill.isEmpty) r else r.translate(0f, grown.top - rest.top)
-        fun fly(from: Float, to: Float) = lerp(from, to, part)
-        /* from the part's place in the pill to its place on the screen, both measured inside the shape */
-        fun flyX(from: Float, to: Float) = grown.left + lerp(from - grown.left, to, part)
-        fun flyY(from: Float, to: Float) = grown.top + lerp(from - grown.top, to, part)
-        val thumb = ride(NowPlayingSheet.swollen(NowPlayingSheet.thumb, swellPx).takeUnless { it.isEmpty } ?: Rect(20.dp.f(), h, 66.dp.f(), h + 46.dp.f()))
         Box(
             at(
                 flyX(thumb.left, lerp(bx, (if (cr) 18 else 20).dp.f(), v)),
