@@ -11,7 +11,8 @@ A free music player for Android that streams from YouTube Music, written in Kotl
 - Gapless queue, crossfade, 10-band equaliser, spatial audio
 - Downloads for offline play and songs already on the phone
 - Follow artists and see their short videos, releases and news
-- Themes, accent colour, custom background and app icon
+- Three player styles: iOS, Material 3 and Crescendo
+- Themes, accent colour, custom background and 20 app icons
 - Home screen widgets: a spinning record, and a studio to build your own
 
 ## Engines

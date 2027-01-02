@@ -243,8 +243,8 @@ private fun blocks(colors: MusicColors): List<Block> {
         Block("Player & Gestures", listOf(
             opt("now playing player style ios material expressive m3") {
                 Line(colors, Ios.Disc, "Now playing style")
-                Segments(colors, listOf("iOS", "M3 Expressive"), Options.int("npStyle")) { Options.set("npStyle", it) }
-                Unfold(Options.int("npStyle") == 1) {
+                Segments(colors, listOf("iOS", "M3", "Crescendo"), Options.int("playerStyle", 2)) { Options.set("playerStyle", it) }
+                Unfold(Options.int("playerStyle", 2) == 1) {
                     Column {
                         Line(colors, Ios.Picture, "Player background")
                         Segments(colors, listOf("Blurred cover", "Solid colour"), Options.int("m3bg")) { Options.set("m3bg", it) }

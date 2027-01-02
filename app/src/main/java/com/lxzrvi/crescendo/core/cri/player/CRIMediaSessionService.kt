@@ -213,6 +213,11 @@ class CRIMediaSessionService : MediaSessionService() {
         }
         devices = watcher
         audio.registerAudioDeviceCallback(watcher, null)
+        /* the status bar shows the Crescendo mark rather than the stock note */
+        setMediaNotificationProvider(
+            androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build()
+                .apply { setSmallIcon(com.lxzrvi.crescendo.R.drawable.ic_stat_mark) }
+        )
         others = { listOfNotNull(spare) }
 
         val openApp = PendingIntent.getActivity(

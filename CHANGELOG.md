@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0
+- New "Crescendo" player: floating cover card, blurred backdrop, tick scrubber and glass controls (Settings > player style)
+- New logo everywhere: app icon, intro, loading, pull to refresh, notification
+- 20 app icons in two styles, Solid and Glow
+
 ## 1.4.0
 - Widgets: a smoother spinning disc that pauses into the whole cover, and a new Widget studio to build your own
 - The other six widget shapes are gone
