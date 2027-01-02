@@ -58,6 +58,13 @@ import com.lxzrvi.crescendo.ui.nowplaying.NowPlayingSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import com.lxzrvi.crescendo.ui.detail.rememberHold
+import com.lxzrvi.crescendo.ui.detail.SongZoom
+import com.lxzrvi.crescendo.ui.detail.Hold
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import kotlin.math.roundToInt
 
 private val Settle = CubicBezierEasing(.22f, 1f, .36f, 1f)
@@ -81,7 +88,7 @@ half4 main(float2 p) {
 
 /**
  * Suggestions as an endless, self-turning row of covers with curved edges. A tap plays the middle one,
- * a tap beside it turns to that side, and holding lifts the card while its name melts away.
+ * a tap beside it turns to that side, and holding a cover lifts it into the song menu.
  */
 @Composable
 fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) -> Unit) {
@@ -96,6 +103,10 @@ fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) ->
     fun turn(to: Float) = scope.launch { pos.animateTo(to, tween(620, easing = Settle)) }
 
     fun turnSoft(to: Float) = scope.launch { pos.animateTo(to, tween(420, easing = Settle)) }
+
+    /* each card can be lifted into the song menu; the card settles back when that closes */
+    val holds = remember { HashMap<Int, Hold>() }
+    LaunchedEffect(Unit) { snapshotFlow { SongZoom.request != null }.collect { open -> if (!open) held = false } }
 
     LaunchedEffect(held, dragging, NowPlayingSheet.open) {
         if (held || dragging || NowPlayingSheet.open) return@LaunchedEffect
@@ -121,7 +132,17 @@ fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                 Modifier.size(stage, stage * 1.04f)
                     .pointerInput(list, step) {
                         detectTapGestures(
-                            onLongPress = { held = true },
+                            onLongPress = { at ->
+                                val near = pos.value.roundToInt()
+                                val half = cardW.toPx() / 2f
+                                val n = when {
+                                    at.x < size.width / 2f - half -> near - 1
+                                    at.x > size.width / 2f + half -> near + 1
+                                    else -> near
+                                }
+                                held = true
+                                holds[n]?.open(slot(n))
+                            },
                             onTap = { at ->
                                 val near = pos.value.roundToInt()
                                 val half = cardW.toPx() / 2f
@@ -172,6 +193,9 @@ fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                 ) {
                     for (n in middle - 2..middle + 2) key(n) {
                         val track = slot(n)
+                        val hold = rememberHold(colors.fg.luminance() > .5f, stage * .03f)
+                        SideEffect { holds[n] = hold }
+                        DisposableEffect(Unit) { onDispose { holds.remove(n) } }
                         AsyncImage(
                             large(track.thumbnail), track.title,
                             Modifier.size(cardW, cardH)
@@ -181,6 +205,7 @@ fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                                     scaleX = grow
                                     scaleY = grow
                                 }
+                                .then(hold.modifier)
                                 .clip(corner).background(Color(0xFF26262C)),
                             contentScale = ContentScale.Crop,
                         )
