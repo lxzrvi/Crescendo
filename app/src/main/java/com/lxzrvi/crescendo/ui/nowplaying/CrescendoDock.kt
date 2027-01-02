@@ -44,28 +44,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.ui.SpinningLoader
 import com.lxzrvi.crescendo.ui.liquid
+import com.lxzrvi.crescendo.ui.liveBlur
 import com.styropyr0.prismal.PrismalBackdrop
 import kotlinx.coroutines.launch
 import kotlin.math.exp
 
 /* The "Crescendo" player's own pieces: its backdrop, tick scrubber and glass controls. */
-
-private val PREV = Glyph(fill = "M6 6h2v12H6zM9.5 12l8.5 6V6z")
-private val NEXT = Glyph(fill = "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z")
-private val PLAY_FLAT = Glyph(fill = "M7 4L20 12L7 20Z")
-private val PAUSE_FLAT = Glyph(fill = "M6 4h4v16h-4zM14 4h4v16h-4z")
-internal val CHEVRON = Glyph(line = "M6 9l6 6 6-6", w = 2.4f)
-private const val HEART_PATH = "M12 20s-8.5-5-8.5-11A4.5 4.5 0 0 1 12 6.5 4.5 4.5 0 0 1 20.5 9c0 6-8.5 11-8.5 11z"
-internal val LIKE = Glyph(line = HEART_PATH, w = 2f)
-internal val LIKED = Glyph(fill = HEART_PATH, line = HEART_PATH, w = 2f)
-internal val CAST = Glyph(
-    fill = "M12 15L17 21H7Z",
-    line = "M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1", w = 2f,
-)
 
 /** The cover, blurred until only its colours are left, dimmed, darker at the top and foot. */
 @Composable
@@ -90,15 +79,25 @@ internal fun CrescendoBackdrop(image: ImageBitmap, open: () -> Float, visible: (
 
 /** A round pane of the tab bar's live glass with one glyph in it. */
 @Composable
-internal fun GlassRound(glyph: Glyph, size: Int, behind: PrismalBackdrop? = null, on: Boolean = false, glass: Boolean = true, onClick: () -> Unit) {
+internal fun GlassRound(glyph: Glyph, size: Int, behind: PrismalBackdrop? = null, on: Boolean = false, blur: Dp = 6.dp, onClick: () -> Unit) {
     Box(
         Modifier.size(size.dp).press(CircleShape, .9f, flash = true, onClick = onClick)
-            .then(if (!glass) Modifier else Modifier.liquid(behind, CircleShape, Color.White.copy(if (on) .3f else .12f))),
+            .liquid(behind, CircleShape, Color.White.copy(if (on) .3f else .12f), blur),
         Alignment.Center,
     ) { Ico(glyph, Color.White, Modifier.size(22.dp)) }
 }
 
-/** 48 fine ticks; under the finger they swell into a hill. The song seeks when the finger lifts. */
+/** A button for the top of the player: a live blur and nothing else. */
+@Composable
+internal fun BlurRound(behind: PrismalBackdrop, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(40.dp).press(CircleShape, .9f, flash = true, onClick = onClick)
+            .liveBlur(behind, CircleShape, Color.Black.copy(.18f)),
+        Alignment.Center,
+    ) { content() }
+}
+
+/** 48 fine ticks; under the finger they rise into a hill, upwards only. The song seeks when the finger lifts. */
 @Composable
 private fun TickBar(value: () -> Float, set: (Float) -> Unit, modifier: Modifier) {
     var held by remember { mutableStateOf<Float?>(null) }
@@ -140,7 +139,8 @@ private fun TickBar(value: () -> Float, set: (Float) -> Unit, modifier: Modifier
             val tall = 12.dp.toPx() + 26.dp.toPx() * swell * exp(-far * far / 2f)
             drawRoundRect(
                 Color.White.copy(if (i <= head) .68f else .28f),
-                Offset(i * step, (size.height - tall) / 2), Size(wide, tall), CornerRadius(wide / 2),
+                /* every stick stands on one line, so it can only grow upwards */
+                Offset(i * step, size.height - 6.dp.toPx() - tall), Size(wide, tall), CornerRadius(wide / 2),
             )
         }
     }
@@ -148,7 +148,7 @@ private fun TickBar(value: () -> Float, set: (Float) -> Unit, modifier: Modifier
 
 /** The glass pill with previous, play / pause and next; it leans after a sideways finger and wobbles on a tap. */
 @Composable
-private fun TransportPill(model: NowPlayingModel, behind: PrismalBackdrop, skip: (Int) -> Unit, modifier: Modifier) {
+private fun TransportPill(model: NowPlayingModel, behind: PrismalBackdrop, blur: Dp, skip: (Int) -> Unit, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val lean = remember { Animatable(0f) }
     val wobble = remember { Animatable(0f) }
@@ -176,16 +176,24 @@ private fun TransportPill(model: NowPlayingModel, behind: PrismalBackdrop, skip:
                     scope.launch { lean.snapTo((dx * .14f).coerceIn(-most, most)) }
                 }
             }
-            .liquid(behind, CircleShape, Color.White.copy(.12f)),
+            .liquid(behind, CircleShape, Color.White.copy(.12f), blur),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlassRound(PREV, 44, glass = false) { tap { skip(-1) } }
+        SkipKey(back = true) { tap { skip(-1) } }
         Box(Modifier.size(48.dp).press(CircleShape, .86f, flash = true) { tap { model.toggle() } }, Alignment.Center) {
             if (model.buffering) SpinningLoader(Color.White, Modifier.size(26.dp))
-            else Ico(if (model.playing) PAUSE_FLAT else PLAY_FLAT, Color.White, Modifier.size(24.dp))
+            else Ico(if (model.playing) PAUSE else PLAY, Color.White, Modifier.size(34.dp))
         }
-        GlassRound(NEXT, 44, glass = false) { tap { skip(1) } }
+        SkipKey(back = false) { tap { skip(1) } }
+    }
+}
+
+/* the same two triangles the other players skip with */
+@Composable
+private fun SkipKey(back: Boolean, click: () -> Unit) {
+    Box(Modifier.size(44.dp).press(CircleShape, .9f, flash = true, onClick = click), Alignment.Center) {
+        SkipMark(back)
     }
 }
 
@@ -195,21 +203,21 @@ private fun clock(s: Float): String {
 }
 
 @Composable
-internal fun CrescendoDock(model: NowPlayingModel, mode: Sheet, behind: PrismalBackdrop, skip: (Int) -> Unit, open: (Sheet) -> Unit) {
+internal fun CrescendoDock(model: NowPlayingModel, mode: Sheet, behind: PrismalBackdrop, blur: Dp, skip: (Int) -> Unit, open: (Sheet) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(clock(model.time), color = Color.White.copy(.72f), fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(38.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Text(clock(model.time), color = Color.White.copy(.72f), fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 5.dp).width(38.dp))
             TickBar({ model.time / model.dur }, { model.seek(it) }, Modifier.weight(1f).padding(horizontal = 8.dp))
-            Text(clock(model.dur), color = Color.White.copy(.72f), fontSize = 11.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End, modifier = Modifier.width(38.dp))
+            Text(clock(model.dur), color = Color.White.copy(.72f), fontSize = 11.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End, modifier = Modifier.padding(bottom = 5.dp).width(38.dp))
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassRound(QUOTE, 50, behind, on = mode == Sheet.Lyrics) { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }
-            TransportPill(model, behind, skip, Modifier.weight(1f))
-            GlassRound(LIST, 50, behind, on = mode == Sheet.Queue) { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }
+            GlassRound(QUOTE, 50, behind, on = mode == Sheet.Lyrics, blur = blur) { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }
+            TransportPill(model, behind, blur, skip, Modifier.weight(1f))
+            GlassRound(LIST, 50, behind, on = mode == Sheet.Queue, blur = blur) { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }
         }
     }
 }

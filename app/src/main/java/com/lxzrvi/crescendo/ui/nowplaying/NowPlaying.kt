@@ -1,5 +1,8 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.HazeStyle
 import com.styropyr0.prismal.sources.prismalGlassLayer
 import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -511,6 +514,8 @@ fun NowPlaying(onClose: () -> Unit) {
         val ctrlH = (314 * k).dp.f() + navExtra
         /* the Crescendo look: a floating cover card, centred names, glass controls */
         val cr = style() == 2 && !wide
+        /* the cover as the whole background, or as a card */
+        val full = cr && Options.int("cresCover", 1) == 1
         val titleY = when {
             wide -> max(status, h - ctrlH - 78.dp.f())
             cr -> h - navBottom - 170.dp.f()
@@ -522,12 +527,13 @@ fun NowPlaying(onClose: () -> Unit) {
         val square = max(120.dp.f(), min(w - 48.dp.f(), titleY - status - 56.dp.f()))
         /* covers that are whole rounded cards rather than melting into the page */
         val cards = m3 || cr
-        val bx = when { wide -> (cw - side) / 2; cr -> 10.dp.f(); m3 -> (w - square) / 2; else -> 0f }
-        val by = when { wide -> (h - side) / 2; cr -> status + 66.dp.f(); m3 -> status + 32.dp.f() + (titleY - status - 44.dp.f() - square) / 2; else -> 0f }
-        val bw = when { wide -> side; cr -> w - 20.dp.f(); m3 -> square; else -> w }
+        val bx = when { wide -> (cw - side) / 2; full -> 0f; cr -> 10.dp.f(); m3 -> (w - square) / 2; else -> 0f }
+        val by = when { wide -> (h - side) / 2; full -> 0f; cr -> status + 66.dp.f(); m3 -> status + 32.dp.f() + (titleY - status - 44.dp.f() - square) / 2; else -> 0f }
+        val bw = when { wide -> side; full -> w; cr -> w - 20.dp.f(); m3 -> square; else -> w }
         /* the cover runs from the very top down to the song name; it is cropped from the sides, never the top */
         val bh = when {
             wide -> side
+            full -> h
             cr -> max(160.dp.f(), h - status - 66.dp.f() - 204.dp.f() - navBottom)
             m3 -> square
             else -> max(120.dp.f(), titleY + 16.dp.f())
@@ -535,7 +541,7 @@ fun NowPlaying(onClose: () -> Unit) {
         /* how far apart two covers travel: in Material style they come in from the edge of the screen */
         val apart = if (cards) w else bw
         /* how far the cover's foot moves when a sheet opens: the finger and the cover stay together */
-        val travel = max(320.dp.f(), bh - status - 76.dp.f())
+        val travel = max(320.dp.f(), (if (full) h * .7f else bh) - status - 76.dp.f())
         val v = p.value
         val q = v.coerceIn(0f, 1f)
         fun at(x: Float, y: Float, wd: Float, ht: Float) =
@@ -662,10 +668,12 @@ fun NowPlaying(onClose: () -> Unit) {
         fun flyX(from: Float, to: Float) = grown.left + lerp(from - grown.left, to, part)
         fun flyY(from: Float, to: Float) = grown.top + lerp(from - grown.top, to, part)
         val thumb = ride(NowPlayingSheet.swollen(NowPlayingSheet.thumb, swellPx).takeUnless { it.isEmpty } ?: Rect(20.dp.f(), h, 66.dp.f(), h + 46.dp.f()))
+        /* what the controls' blur sees: the cover, and the queue or lyrics passing under them */
+        val under = remember { HazeState() }
         /* what the menu blurs: the whole player as seen, text and controls included */
         Box(Modifier.fillMaxSize().hazeSource(menuHaze)) {
         /* backdrop and cover: what the Crescendo controls' live glass looks through */
-        Box(Modifier.fillMaxSize().then(if (cr) Modifier.prismalGlassLayer(stage) else Modifier)) {
+        Box(Modifier.fillMaxSize().then(if (cr) Modifier.hazeSource(under, 0f).prismalGlassLayer(stage) else Modifier)) {
         if (cr) Crossfade(art.soft, Modifier.fillMaxSize(), tween(600), label = "blurred") { soft ->
             CrescendoBackdrop(
                 soft,
@@ -705,7 +713,7 @@ fun NowPlaying(onClose: () -> Unit) {
                 .graphicsLayer {
                     /* resting in Material style, nothing clips the box: each cover carries its own corners */
                     if (cards && e > .999f && v < .001f) return@graphicsLayer
-                    val open = if (wide) 18.dp.toPx() else if (cr) 20.dp.toPx() else if (m3) 28.dp.toPx() else 0f
+                    val open = if (wide) 18.dp.toPx() else if (full) 0f else if (cr) 20.dp.toPx() else if (m3) 28.dp.toPx() else 0f
                     val own = lerp(open, (if (cr) 14 else 10).dp.toPx(), q)
                     shape = RoundedCornerShape(lerp(thumb.width / 2f, own, part))
                     clip = true
@@ -718,16 +726,16 @@ fun NowPlaying(onClose: () -> Unit) {
                 .playerGestures(true)
         ) {
             val card = if (!cards) Modifier else Modifier.graphicsLayer {
-                shape = RoundedCornerShape(lerp((if (cr) 20 else 28).dp.toPx(), (if (cr) 14 else 10).dp.toPx(), q))
+                shape = RoundedCornerShape(lerp((if (full) 0 else if (cr) 20 else 28).dp.toPx(), (if (cr) 14 else 10).dp.toPx(), q))
                 clip = true
-                if (cr) shadowElevation = 18.dp.toPx() * e
+                if (cr && !full) shadowElevation = 18.dp.toPx() * e
             }.drawWithContent {
                 drawContent()
                 if (cr) {
                     val line = 1.dp.toPx()
                     drawRoundRect(
-                        Color.White.copy(.14f * e), Offset(line / 2, line / 2), Size(size.width - line, size.height - line),
-                        CornerRadius(lerp(20.dp.toPx(), 14.dp.toPx(), q)), style = Stroke(line),
+                        Color.White.copy(.14f * e * (if (full) q else 1f)), Offset(line / 2, line / 2), Size(size.width - line, size.height - line),
+                        CornerRadius(lerp((if (full) 0 else 20).dp.toPx(), 14.dp.toPx(), q)), style = Stroke(line),
                     )
                 }
             }
@@ -794,6 +802,7 @@ fun NowPlaying(onClose: () -> Unit) {
         val titleLine = lerp(26f, 21f, q)
         Row(
             at(flyX(miniTitle.left, textX), flyY(miniTitle.top, textY), fly(miniTitle.width, textW), fly(miniTitle.height, titleLine.dp.f()))
+                .zIndex(2f)
                 .playerGestures(false),
             horizontalArrangement = Arrangement.spacedBy(0.dp, BiasAlignment.Horizontal(lean)),
             verticalAlignment = Alignment.CenterVertically,
@@ -811,7 +820,7 @@ fun NowPlaying(onClose: () -> Unit) {
             at(
                 flyX(miniArtist.left, textX), flyY(miniArtist.top, textY + titleLine.dp.f()),
                 fly(miniArtist.width, textW), fly(miniArtist.height, lerp(22f, 18f, q).dp.f())
-            ).playerGestures(false),
+            ).zIndex(2f).playerGestures(false),
             contentAlignment = BiasAlignment(lean, -1f),
         ) {
             Text(
@@ -852,17 +861,22 @@ fun NowPlaying(onClose: () -> Unit) {
         if (cr) {
             /* top bar: close at the left; output and menu at the right */
             Box(at(12.dp.f(), status + 8.dp.f(), 40.dp.f(), 40.dp.f()).then(content)) {
-                GlassRound(CHEVRON, 40, glass = false) { if (mode != Sheet.None) open(Sheet.None) else onClose() }
+                BlurRound(stage, { if (mode != Sheet.None) open(Sheet.None) else onClose() }) {
+                    Icon(Ios.ChevronDown, "Close", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
             }
             Box(at(w - 100.dp.f(), status + 8.dp.f(), 40.dp.f(), 40.dp.f()).then(content)) {
-                GlassRound(CAST, 40, glass = false) { output = true }
+                val out = deviceName()
+                BlurRound(stage, { output = true }) {
+                    Ico(if (out == "This device") AIRPLAY else HEADPHONES, Color.White, Modifier.size(22.dp))
+                }
             }
             Box(at(dotsX, dotsY, 40.dp.f(), 40.dp.f()).then(content)) {
-                GlassRound(DOTS, 40, glass = false) { menu = true }
+                BlurRound(stage, { menu = true }) { Ico(DOTS, Color.White, Modifier.size(24.dp)) }
             }
             /* like, at the right of the name wherever the name goes */
-            Box(at(lerp(w - 64.dp.f(), w - 62.dp.f(), q), lerp(titleY + 2.dp.f(), status + 81.dp.f(), v), 44.dp.f(), 44.dp.f()).then(content)) {
-                GlassRound(if (fav) LIKED else LIKE, 44, stage) {
+            Box(at(lerp(w - 64.dp.f(), w - 62.dp.f(), q), lerp(titleY + 2.dp.f(), status + 81.dp.f(), v), 44.dp.f(), 44.dp.f()).then(content).zIndex(2f)) {
+                GlassRound(if (fav) STAR_ON else STAR, 44, stage, blur = if (full) 22.dp else 6.dp) {
                     if (track.id.isNotBlank()) say(if (Favorites.toggle(track)) "Added to favourites" else "Removed from favourites")
                 }
             }
@@ -886,11 +900,15 @@ fun NowPlaying(onClose: () -> Unit) {
         }
         /* lyrics / queue */
         val sheetTop = status + (if (cr) 146 else 92).dp.f()
-        val full = h - sheetTop
-        val foot = if (cr) 128.dp.f() + navBottom else ctrlH + 4.dp.f()
+        val whole = h - sheetTop
+        val foot = ctrlH + 4.dp.f()
+        /* Crescendo's lists run to the foot of the screen and show, blurred, behind its controls */
         val sheetH by animateFloatAsState(
-            if (wide) full else if (hidden && mode != Sheet.None) full else max(80.dp.f(), h - foot - sheetTop), spring(stiffness = 300f), label = "sheet"
+            if (wide || cr || hidden && mode != Sheet.None) whole else max(80.dp.f(), h - foot - sheetTop), spring(stiffness = 300f), label = "sheet"
         )
+        val tucked = hidden && mode != Sheet.None && !wide
+        val hide by animateFloatAsState(if (tucked) 1f else 0f, tween(420), label = "hide")
+        val beneath = if (cr) (132.dp.f() + navBottom).dp_() * (1f - hide) else 0.dp
         val scrollHide = remember {
             object : NestedScrollConnection {
                 var run = 0f
@@ -917,6 +935,7 @@ fun NowPlaying(onClose: () -> Unit) {
         }
         /* the list is built while the player rests, so the first swipe up never stalls on it */
         val ready = NowPlayingSheet.open && !growing
+        Box(Modifier.fillMaxSize().then(if (cr) Modifier.hazeSource(under, 1f) else Modifier)) {
         listOf(Sheet.Lyrics, Sheet.Queue).forEach { sheet ->
             key(sheet) {
                 val current = shown == sheet
@@ -927,19 +946,39 @@ fun NowPlaying(onClose: () -> Unit) {
                         translationY = if (!current || q <= .01f || (mode == Sheet.None && !touching && q < .35f)) h * 2 else (1 - q) * 70.dp.toPx() + rise
                     }.nestedScroll(scrollHide)
                 ) {
-                    if (sheet == Sheet.Lyrics) Lyrics(model, sheetH.dp_(), current && q > .01f) else QueueList(model, ::say)
+                    if (sheet == Sheet.Lyrics) Lyrics(model, sheetH.dp_(), current && q > .01f, beneath) else QueueList(model, ::say, beneath)
                 }
             }
         }
+        }
+
+        /* the live blur under the controls: always there over a full cover, and behind the queue and lyrics */
+        if (cr && (full || q > .01f)) {
+            val top = lerp(titleY - 56.dp.f(), h - navBottom - 176.dp.f(), q)
+            val tall = max(1f, h - top)
+            val soften = (64.dp.f() / tall).coerceIn(0f, 1f)
+            Box(
+                at(0f, top, w, tall).zIndex(1f)
+                    .graphicsLayer { alpha = ((e - .85f) / .15f).coerceIn(0f, 1f) * (if (full) 1f else q) * (1f - hide) }
+                    .hazeEffect(
+                        under,
+                        HazeStyle(
+                            backgroundColor = Color.Black,
+                            tints = listOf(HazeTint(Color.Black.copy(if (UiPrefs.liquid) .34f else .74f))),
+                            blurRadius = if (UiPrefs.liquid) 30.dp else 0.dp,
+                            noiseFactor = 0f,
+                            fallbackTint = HazeTint(Color.Black.copy(.72f)),
+                        ),
+                    ) { mask = Brush.verticalGradient(0f to Color.Transparent, soften to Color.Black) }
+            )
+        }
 
         /* controls – absolute slots measured from the bottom, scaled by k */
-        val tucked = hidden && mode != Sheet.None && !wide
-        val hide by animateFloatAsState(if (tucked) 1f else 0f, tween(420), label = "hide")
         if (cr) {
             if (!(tucked && hide == 1f)) Box(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().then(content)
+                Modifier.align(Alignment.BottomCenter).zIndex(3f).navigationBarsPadding().then(content)
                     .graphicsLayer { translationY = hide * size.height * .6f; alpha = 1 - hide; scaleX = 1 - .08f * hide; scaleY = scaleX }
-            ) { CrescendoDock(model, mode, stage, ::skip) { open(it) } }
+            ) { CrescendoDock(model, mode, stage, if (full) 22.dp else 6.dp, ::skip) { open(it) } }
         } else if (!(tucked && hide == 1f)) Box(
             Modifier.align(Alignment.BottomEnd).width(cw.dp_())
                 .padding(bottom = navExtra.dp_())
@@ -1450,13 +1489,13 @@ private fun keyed(upcoming: List<Track>): List<Pair<String, Track>> {
 }
 
 /** Soft top (20dp) and bottom (15%) edges, like the reference mask. */
-private fun Modifier.fadingEdges() = this
+private fun Modifier.fadingEdges(runOn: Boolean) = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
         val top = (20.dp.toPx() / size.height).coerceIn(0f, .5f)
         drawRect(
-            Brush.verticalGradient(0f to Color.Transparent, top to Color.Black, .85f to Color.Black, 1f to Color.Transparent),
+            Brush.verticalGradient(0f to Color.Transparent, top to Color.Black, (if (runOn) .96f else .85f) to Color.Black, 1f to Color.Transparent),
             blendMode = BlendMode.DstIn
         )
     }
@@ -1467,7 +1506,7 @@ private fun Modifier.fadingEdges() = this
  * moves, so the finger position stays exact while rows swap underneath it.
  */
 @Composable
-fun QueueList(model: NowPlayingModel, say: (String) -> Unit) {
+fun QueueList(model: NowPlayingModel, say: (String) -> Unit, under: Dp = 0.dp) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val state = rememberLazyListState()
@@ -1479,6 +1518,7 @@ fun QueueList(model: NowPlayingModel, say: (String) -> Unit) {
     var moved by remember { mutableStateOf(false) }
     var settling by remember { mutableStateOf(false) }
     var committing by remember { mutableStateOf(false) }
+    val covered by rememberUpdatedState(with(LocalDensity.current) { under.toPx() })
 
     val live = keyed(model.queue.drop(model.index + 1))
     val items = if (dragKey != null || committing) local else live
@@ -1537,7 +1577,7 @@ fun QueueList(model: NowPlayingModel, say: (String) -> Unit) {
         if (dragKey == null || settling) return@LaunchedEffect
         while (true) {
             withFrameNanos { }
-            val height = state.layoutInfo.viewportSize.height.toFloat()
+            val height = state.layoutInfo.viewportSize.height - covered
             val edge = height * .16f
             val push = when {
                 !moved -> 0f
@@ -1590,8 +1630,8 @@ fun QueueList(model: NowPlayingModel, say: (String) -> Unit) {
         }
         LazyColumn(
             state = state,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            modifier = Modifier.fillMaxSize().fadingEdges().pointerInput(Unit) {
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp + under),
+            modifier = Modifier.fillMaxSize().fadingEdges(under > 0.dp).pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (dragKey != null || committing) return@awaitEachGesture
@@ -2047,6 +2087,15 @@ fun NextGlyph(color: Color) {
     Canvas(Modifier.size(26.dp, 22.dp)) {
         roundTriangle(2.dp.toPx(), 10.dp.toPx(), 13.dp.toPx(), color)
         roundTriangle(13.dp.toPx(), 10.dp.toPx(), 13.dp.toPx(), color)
+    }
+}
+
+/** The other players' skip triangles, for a button of Crescendo's. */
+@Composable
+internal fun SkipMark(back: Boolean) {
+    Canvas(Modifier.size(30.dp, 26.dp).graphicsLayer { scaleX = if (back) -.8f else .8f; scaleY = .8f }) {
+        triangle(0f, 1f)
+        triangle(13.dp.toPx(), 1f)
     }
 }
 

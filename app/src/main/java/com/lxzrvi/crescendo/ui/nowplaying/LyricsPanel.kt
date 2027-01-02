@@ -114,7 +114,7 @@ internal fun Modifier.softBlur(radius: Density.() -> Float) = graphicsLayer {
 }
 
 @Composable
-fun Lyrics(model: NowPlayingModel, height: Dp, shown: Boolean = true) {
+fun Lyrics(model: NowPlayingModel, height: Dp, shown: Boolean = true, under: Dp = 0.dp) {
     var tool by remember { mutableStateOf(Tool.None) }
     LaunchedEffect(model.wantTiming) {
         if (model.wantTiming) { tool = Tool.Timing; model.wantTiming = false }
@@ -142,7 +142,7 @@ fun Lyrics(model: NowPlayingModel, height: Dp, shown: Boolean = true) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }) {
                 if (model.lyricsLoading) Box(Modifier.fillMaxSize(), Alignment.Center) { SpinningLoader(Color.White, Modifier.size(46.dp)) }
-                else Styled { LyricLines(model, height, trackId) }
+                else Styled { LyricLines(model, height, trackId, under) }
             }
             androidx.compose.animation.AnimatedVisibility(
                 tool == Tool.Timing, Modifier.align(Alignment.TopCenter),
@@ -155,7 +155,7 @@ fun Lyrics(model: NowPlayingModel, height: Dp, shown: Boolean = true) {
                 exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 10 },
             ) {
                 /* a tap beside the card puts it away */
-                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { tool = Tool.None } }) { LyricsSettings(trackId) }
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { tool = Tool.None } }.padding(bottom = under)) { LyricsSettings(trackId) }
             }
         }
     }
@@ -198,7 +198,7 @@ private fun Chip(label: String, on: Boolean = false, click: () -> Unit) {
 }
 
 @Composable
-private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
+private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String, under: Dp) {
     val lines = model.lines
     val state = rememberLazyListState()
     val line by remember(lines) { derivedStateOf { model.lineAt() } }
@@ -229,8 +229,8 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
 
     if (!model.synced && model.lyrics != null) {
         LazyColumn(
-            state = state, modifier = Modifier.fillMaxSize().softEdges(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 80.dp),
+            state = state, modifier = Modifier.fillMaxSize().softEdges(under > 0.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 80.dp + under),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (failed) item { Text("Translation is not available right now", fontSize = 12.sp, color = Color.White.copy(.6f)) }
@@ -248,7 +248,7 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
     }
 
     LazyColumn(
-        state = state, modifier = Modifier.fillMaxSize().softEdges(),
+        state = state, modifier = Modifier.fillMaxSize().softEdges(under > 0.dp),
         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = height * .16f, bottom = height * .7f),
     ) {
         if (failed) item { Text("Translation is not available right now", fontSize = 12.sp, color = Color.White.copy(.6f)) }
@@ -511,7 +511,7 @@ private fun Stepper(title: String, value: String, down: () -> Unit, up: () -> Un
 }
 
 /** Soft top and bottom edges. */
-private fun Modifier.softEdges() = this
+private fun Modifier.softEdges(runOn: Boolean) = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
@@ -519,7 +519,7 @@ private fun Modifier.softEdges() = this
         drawRect(
             Brush.verticalGradient(
                 0f to Color.Transparent, top * .5f to Color.Black.copy(.45f), top to Color.Black,
-                .76f to Color.Black, .9f to Color.Black.copy(.4f), 1f to Color.Transparent,
+                (if (runOn) .94f else .76f) to Color.Black, (if (runOn) .98f else .9f) to Color.Black.copy(.4f), 1f to Color.Transparent,
             ),
             blendMode = BlendMode.DstIn,
         )

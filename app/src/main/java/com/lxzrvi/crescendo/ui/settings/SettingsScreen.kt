@@ -291,9 +291,15 @@ private fun blocks(colors: MusicColors): List<Block> {
         )),
         Block("Player & Gestures", Ios.CirclePlay, listOf(
             head("Now playing", Ios.Disc),
-            opt("now playing player style ios material expressive m3") {
+            opt("now playing player style ios material expressive m3 crescendo cover small full background bg") {
                 Line(colors, Ios.Disc, "Now playing style")
                 Segments(colors, listOf("Crescendo", "iOS", "M3"), listOf(2, 0, 1).indexOf(Options.int("playerStyle", 2)).coerceAtLeast(0)) { Options.set("playerStyle", listOf(2, 0, 1)[it]) }
+                Unfold(Options.int("playerStyle", 2) == 2) {
+                    Column {
+                        Line(colors, Ios.Picture, "Cover")
+                        Segments(colors, listOf("Cover Small", "Cover Full BG"), Options.int("cresCover", 1)) { Options.set("cresCover", it) }
+                    }
+                }
                 Unfold(Options.int("playerStyle", 2) == 1) {
                     Column {
                         Line(colors, Ios.Picture, "Player background")

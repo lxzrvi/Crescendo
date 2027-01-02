@@ -47,6 +47,18 @@ internal fun Modifier.liquid(glass: PrismalBackdrop?, shape: CornerBasedShape, t
         onDrawSurface = { drawRect(tint) },
     ).clip(shape)
 
+/** Only a live blur of what lies behind: no lens, no rim, none of the glass look. */
+internal fun Modifier.liveBlur(glass: PrismalBackdrop?, shape: CornerBasedShape, tint: Color, blur: Dp = 18.dp): Modifier =
+    if (glass == null || !UiPrefs.liquid) clip(shape).background(tint.solid())
+    else drawPrismalGlass(
+        backdrop = glass,
+        shape = { shape },
+        effects = { prismalBlur(blur.toPx()) },
+        specular = { null },
+        depthShadow = null,
+        onDrawSurface = { drawRect(tint) },
+    ).clip(shape)
+
 /** With glass switched off a see-through fill needs more body to stay readable. */
 internal fun Color.solid(): Color = if (UiPrefs.liquid) this else copy(alpha = (alpha * 2.2f).coerceAtMost(.96f))
 

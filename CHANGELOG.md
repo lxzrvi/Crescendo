@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- Crescendo player: cover as the full background, or small (Settings > Now playing style).
+- A live blur under its controls, with the queue and lyrics passing behind it.
+- Top buttons are plain live blur; icons are the ones the other players use.
+- The progress sticks rise only upwards.
+
 ## 1.7.0
 
 - Loading and pull to refresh always use the classic mark.
