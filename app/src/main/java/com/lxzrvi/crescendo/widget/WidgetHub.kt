@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.PowerManager
 import android.view.View
 import android.widget.RemoteViews
-import android.widget.Toast
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -46,9 +45,6 @@ object WidgetHub {
     private const val TOGGLE = PREFIX + "TOGGLE"
     private const val NEXT = PREFIX + "NEXT"
     private const val PREVIOUS = PREFIX + "PREVIOUS"
-    private const val LIKE = PREFIX + "LIKE"
-    private const val ADD = PREFIX + "ADD"
-    private const val PICKS = "Widget picks"
 
     private val scope = MainScope()
     private val drawing = Mutex()
@@ -59,7 +55,6 @@ object WidgetHub {
     /* what the widgets are showing, so a change can be animated from it */
     private var shownId: String? = null
     private var shownPlaying = false
-    private var shownIndex = -1
 
     private data class Key(val id: String?, val playing: Boolean, val liked: Boolean)
 
@@ -128,41 +123,35 @@ object WidgetHub {
             store.cover = it.thumbnail.orEmpty()
         }
         val discs = manager.getAppWidgetIds(WidgetStyle.Disc.component(app))
-        val studios = manager.getAppWidgetIds(WidgetStyle.Studio.component(app))
-        if (discs.isEmpty() && studios.isEmpty()) return@withLock
+        if (discs.isEmpty()) return@withLock
 
         val playing = s.playing || s.buffering
         val id = s.track?.id
         val changed = animate && shownId != null && id != null && id != shownId
-        val way = if (s.index < shownIndex) 1 else -1
         load(app, store.cover)
         val now = scene(app, cover, playing)
 
         withContext(Dispatchers.Default) {
-            if (discs.isNotEmpty()) {
-                /* the old record leaves to one side and the new one comes in from the other */
-                if (changed && playing && shownPlaying) for (step in 1..5) {
-                    discs.forEach { slide(app, manager, it, way * step / 5f) }
+            /* the old record shrinks away and the new one grows in, without ever leaving its place */
+            if (changed && playing && shownPlaying) for (step in 4 downTo 1) {
+                discs.forEach { grow(app, manager, it, step / 5f) }
+                delay(22)
+            }
+            if (animate && shownId != null && playing != shownPlaying) for (step in 1..9) {
+                val t = step / 10f
+                discs.forEach { morph(app, manager, it, now, if (playing) 1f - t else t) }
+                delay(28)
+            }
+            if (changed && playing && shownPlaying) {
+                discs.forEach { pushDisc(app, manager, it, now, .2f) }
+                for (step in 2..5) {
+                    discs.forEach { grow(app, manager, it, step / 5f) }
                     delay(22)
                 }
-                if (animate && shownId != null && playing != shownPlaying) for (step in 1..9) {
-                    val t = step / 10f
-                    discs.forEach { morph(app, manager, it, now, if (playing) 1f - t else t) }
-                    delay(28)
-                }
-                if (changed && playing && shownPlaying) {
-                    discs.forEach { pushDisc(app, manager, it, now, -way * 1f) }
-                    for (step in 4 downTo 0) {
-                        discs.forEach { slide(app, manager, it, -way * step / 5f) }
-                        delay(22)
-                    }
-                } else discs.forEach { pushDisc(app, manager, it, now) }
-            }
-            studios.forEach { pushStudio(app, manager, it, now, whole = true) }
+            } else discs.forEach { pushDisc(app, manager, it, now) }
         }
         shownId = id
         shownPlaying = playing
-        shownIndex = s.index
     }
 
     private suspend fun tick(app: Context) = drawing.withLock {
@@ -172,10 +161,9 @@ object WidgetHub {
             manager.getAppWidgetIds(WidgetStyle.Disc.component(app)).forEach { id ->
                 val size = size(app, manager, WidgetStyle.Disc, id)
                 val views = RemoteViews(app.packageName, R.layout.widget_disc_view)
-                views.setImageViewBitmap(R.id.art, card(app, now, size, 0f, false))
+                views.setImageViewBitmap(R.id.art, card(app, now, size, 0f, !WidgetStore(app).spin))
                 runCatching { manager.partiallyUpdateAppWidget(id, views) }
             }
-            manager.getAppWidgetIds(WidgetStyle.Studio.component(app)).forEach { pushStudio(app, manager, it, now, whole = false) }
         }
     }
 
@@ -207,6 +195,14 @@ object WidgetHub {
     private fun size(app: Context, manager: AppWidgetManager, style: WidgetStyle, id: Int): Pair<Int, Int> {
         val options = manager.getAppWidgetOptions(id)
         val density = app.resources.displayMetrics.density
+        /* newer phones say exactly how big the widget is; the tallest of them is the upright one */
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            @Suppress("DEPRECATION")
+            val exact = options.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            exact?.maxByOrNull { it.height / it.width }?.let {
+                return max(1, (it.width * density).roundToInt()) to max(1, (it.height * density).roundToInt())
+            }
+        }
         val w = (options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: style.width) * density
         val h = (options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: style.height) * density
         return max(1, w.roundToInt()) to max(1, h.roundToInt())
@@ -222,18 +218,18 @@ object WidgetHub {
     }
 
     /* the turning view is laid exactly where the record belongs, by padding its holder */
-    private fun place(views: RemoteViews, size: Pair<Int, Int>, shift: Float) {
-        val (cx, cy, r) = WidgetArt.record(size.first.toFloat(), size.second.toFloat())
-        val x = cx + shift * size.first
+    private fun place(views: RemoteViews, size: Pair<Int, Int>, scale: Float) {
+        val (cx, cy, full) = WidgetArt.record(size.first.toFloat(), size.second.toFloat())
+        val r = full * scale
         views.setViewPadding(
-            R.id.holder, (x - r).roundToInt(), (cy - r).roundToInt(),
-            (size.first - x - r).roundToInt(), (size.second - cy - r).roundToInt(),
+            R.id.holder, (cx - r).roundToInt(), (cy - r).roundToInt(),
+            (size.first - cx - r).roundToInt(), (size.second - cy - r).roundToInt(),
         )
     }
 
-    private fun slide(app: Context, manager: AppWidgetManager, id: Int, shift: Float) {
+    private fun grow(app: Context, manager: AppWidgetManager, id: Int, scale: Float) {
         val views = RemoteViews(app.packageName, R.layout.widget_disc_view)
-        place(views, size(app, manager, WidgetStyle.Disc, id), shift)
+        place(views, size(app, manager, WidgetStyle.Disc, id), scale)
         runCatching { manager.partiallyUpdateAppWidget(id, views) }
     }
 
@@ -245,14 +241,14 @@ object WidgetHub {
         runCatching { manager.partiallyUpdateAppWidget(id, views) }
     }
 
-    private fun pushDisc(app: Context, manager: AppWidgetManager, id: Int, scene: Scene, shift: Float = 0f) {
+    private fun pushDisc(app: Context, manager: AppWidgetManager, id: Int, scene: Scene, scale: Float = 1f) {
         val size = size(app, manager, WidgetStyle.Disc, id)
         val spinning = scene.playing && WidgetStore(app).spin
         val views = RemoteViews(app.packageName, R.layout.widget_disc_view)
         views.setImageViewBitmap(R.id.art, card(app, scene, size, if (scene.playing) 0f else 1f, scene.playing && !spinning))
         views.setViewVisibility(R.id.holder, if (spinning) View.VISIBLE else View.INVISIBLE)
         if (spinning) {
-            place(views, size, shift)
+            place(views, size, scale)
             val (_, _, r) = WidgetArt.record(size.first.toFloat(), size.second.toFloat())
             /* one picture for all the frames: it is sent to the home screen only once */
             val disc = WidgetArt.disc(scene.cover, scene.accent, (2 * r).toInt().coerceIn(64, 420))
@@ -269,42 +265,6 @@ object WidgetHub {
     private fun frame(app: Context, i: Int): Int {
         if (frames[i] == 0) frames[i] = app.resources.getIdentifier("f$i", "id", app.packageName)
         return frames[i]
-    }
-
-    private fun pushStudio(app: Context, manager: AppWidgetManager, id: Int, scene: Scene, whole: Boolean) {
-        val size = size(app, manager, WidgetStyle.Studio, id)
-        val config = WidgetStore(app).studio
-        val density = app.resources.displayMetrics.density
-        val k = shrink(size, 400_000f)
-        val w = max(1, (size.first * k).toInt())
-        val h = max(1, (size.second * k).toInt())
-        val views = RemoteViews(app.packageName, R.layout.widget_studio_view)
-        views.setImageViewBitmap(R.id.art, WidgetArt.studio(scene, config, w, h, density * k))
-        if (!whole) {
-            runCatching { manager.partiallyUpdateAppWidget(id, views) }
-            return
-        }
-        views.setOnClickPendingIntent(R.id.root, opening(app))
-        val places = WidgetArt.places(scene, config, size.first.toFloat(), size.second.toFloat(), density)
-        val holders = intArrayOf(R.id.h0, R.id.h1, R.id.h2, R.id.h3, R.id.h4, R.id.h5)
-        val touches = intArrayOf(R.id.t0, R.id.t1, R.id.t2, R.id.t3, R.id.t4, R.id.t5)
-        listOf(
-            Part.Previous to PREVIOUS, Part.Cover to TOGGLE, Part.Like to LIKE,
-            Part.Add to ADD, Part.Play to TOGGLE, Part.Next to NEXT,
-        ).forEachIndexed { i, (part, action) ->
-            val r = places[part]
-            views.setViewVisibility(holders[i], if (r == null) View.GONE else View.VISIBLE)
-            if (r != null) {
-                /* a little larger than what is drawn, so small buttons are easy to hit */
-                val extra = 8 * density
-                views.setViewPadding(
-                    holders[i], max(0f, r.left - extra).toInt(), max(0f, r.top - extra).toInt(),
-                    max(0f, size.first - r.right - extra).toInt(), max(0f, size.second - r.bottom - extra).toInt(),
-                )
-                views.setOnClickPendingIntent(touches[i], send(app, WidgetStyle.Studio, id, action))
-            }
-        }
-        runCatching { manager.updateAppWidget(id, views) }
     }
 
     private fun opening(app: Context) = PendingIntent.getActivity(
@@ -331,12 +291,6 @@ object WidgetHub {
             TOGGLE -> CRIPlayerManager.toggle()
             NEXT -> CRIPlayerManager.next()
             PREVIOUS -> CRIPlayerManager.previous()
-            LIKE -> CRIPlayerManager.state.value.track?.let { Favorites.toggle(it) }
-            ADD -> CRIPlayerManager.state.value.track?.let { track ->
-                val list = LocalStore.playlists.firstOrNull { it.name == PICKS } ?: LocalStore.create(PICKS)
-                val added = LocalStore.add(list.id, track)
-                Toast.makeText(app, if (added) "Added to $PICKS" else "Already in $PICKS", Toast.LENGTH_SHORT).show()
-            }
         }
         delay(400)
     }

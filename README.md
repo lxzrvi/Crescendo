@@ -13,7 +13,7 @@ A free music player for Android that streams from YouTube Music, written in Kotl
 - Follow artists and see their short videos, releases and news
 - Three player styles: iOS, Material 3 and Crescendo
 - Themes, accent colour, custom background and 20 app icons
-- Home screen widgets: a spinning record, and a studio to build your own
+- Home screen widget: a spinning record that fits any size
 
 ## Engines
 

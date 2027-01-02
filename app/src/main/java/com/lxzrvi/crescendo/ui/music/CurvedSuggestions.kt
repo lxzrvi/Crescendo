@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.lxzrvi.crescendo.data.Options
 import com.lxzrvi.crescendo.data.Track
 import com.lxzrvi.crescendo.ui.bleed
 import com.lxzrvi.crescendo.ui.detail.large
@@ -122,14 +123,16 @@ fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) ->
             val stage = if (maxWidth > 520.dp) 520.dp else maxWidth
             val px = with(LocalDensity.current) { stage.toPx() }
             val cardW = stage * .485f
-            val cardH = stage * .858f
-            val step = px * .545f
+            /* chosen in Settings */
+            val cardH = stage * .858f * Options.float("curveHeight", 1f)
+            val tall = cardH + stage * .182f
+            val step = px * .505f
             val corner = RoundedCornerShape(stage * .03f)
             val middle by remember { derivedStateOf { pos.value.roundToInt() } }
             val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LENS) else null }
 
             Box(
-                Modifier.size(stage, stage * 1.04f)
+                Modifier.size(stage, tall)
                     .pointerInput(list, step) {
                         detectTapGestures(
                             /* only the middle card lifts into the song menu */
@@ -178,7 +181,7 @@ fun CurvedSuggestions(tracks: List<Track>, colors: MusicColors, play: (Track) ->
                 Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(stage, stage * 1.04f).graphicsLayer {
+                    Modifier.size(stage, tall).graphicsLayer {
                         if (Build.VERSION.SDK_INT >= 33 && shader != null) {
                             shader.setFloatUniform("size", size.width, size.height)
                             shader.setFloatUniform("speed", (abs(pos.value - pos.value.roundToInt()) * 2f).coerceAtMost(1f))

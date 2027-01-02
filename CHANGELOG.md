@@ -1,6 +1,14 @@
 # Changelog
 
+## 1.7.0
+
+- Loading and pull to refresh always use the classic mark.
+- Curved suggestions: side cards sit closer, and their height can be set in Settings.
+- Settings is now categories, each opening its own pages.
+- Widgets: only the spinning disc remains; it fits itself to any size and stays in the upper part.
+
 ## 1.6.0
+
 - Classic logo is back beside the new one: 40 icons on their own page; loading and the opening animation follow the chosen logo
 - Crescendo player: like button, live glass controls, clear lyrics and queue view
 - Lyrics blur grows with distance from the current line

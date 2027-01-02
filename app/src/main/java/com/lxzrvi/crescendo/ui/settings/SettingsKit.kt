@@ -156,6 +156,26 @@ internal fun Badge(colors: MusicColors, text: String) {
     )
 }
 
+/** A category or heading: the arrow leads, on the left. */
+@Composable
+internal fun Step(colors: MusicColors, title: String, detail: String?, icon: ImageVector, open: () -> Unit) {
+    val tick = rememberTick()
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { tick(); open() }
+            .padding(horizontal = 12.dp, vertical = if (compact) 11.dp else 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(34.dp).clip(CircleShape).background(colors.fill), Alignment.Center) {
+            Icon(Ios.ChevronRight, null, tint = colors.fg, modifier = Modifier.size(15.dp))
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(title, color = colors.fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (detail != null) Text(detail, color = Grey, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(icon, null, tint = Grey, modifier = Modifier.size(21.dp))
+    }
+}
+
 /** Opens a page of its own. */
 @Composable
 internal fun Go(colors: MusicColors, icon: ImageVector, title: String, value: String? = null, detail: String? = null, open: () -> Unit) {

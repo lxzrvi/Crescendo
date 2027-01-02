@@ -44,10 +44,10 @@ private const val THRESHOLD = 76f
 private const val MAX_PULL = 132f
 private val Ease = CubicBezierEasing(.22f, 1f, .36f, 1f)
 
-/** The Crescendo mark, new or classic. */
+/** The classic Crescendo mark: loading looks the same whatever icon is picked. */
 @Composable
 fun Loader(color: Color, modifier: Modifier = Modifier.size(58.dp)) {
-    val mark = Marks.path
+    val mark = Marks.loading
     val path = remember(mark) { PathParser().parsePathString(mark).toPath() }
     Canvas(modifier) {
         scale(size.minDimension / 940f, pivot = Offset.Zero) {

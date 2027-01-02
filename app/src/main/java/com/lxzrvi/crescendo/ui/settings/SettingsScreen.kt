@@ -20,7 +20,9 @@ import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -56,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -87,7 +91,17 @@ import kotlinx.coroutines.withContext
 
 /** The sub-page that is open, by name. */
 object SettingsNav {
-    var open by mutableStateOf<String?>(null)
+    private val trail = mutableStateListOf<String>()
+    /** The page on top. Setting a name steps into it; null leaves every page. */
+    var open: String?
+        get() = trail.lastOrNull()
+        set(page) {
+            if (page == null) trail.clear() else if (trail.lastOrNull() != page) trail.add(page)
+        }
+    val path: List<String> get() = trail
+    fun back() {
+        if (trail.isNotEmpty()) trail.removeAt(trail.lastIndex)
+    }
     var query by mutableStateOf("")
 }
 
@@ -119,8 +133,24 @@ internal fun SettingsSearchBar(colors: MusicColors, haze: HazeState) {
     }
 }
 
-private class Opt(val words: String, val draw: @Composable () -> Unit)
-private class Block(val name: String, val opts: List<Opt>)
+private class Opt(val words: String, val head: Pair<String, ImageVector>? = null, val draw: @Composable () -> Unit)
+
+/** The options under one heading inside a category. */
+private class Group(val name: String, val icon: ImageVector, val opts: List<Opt>)
+
+private class Block(val name: String, val icon: ImageVector, val items: List<Opt>) {
+    val opts = items.filter { it.head == null }
+    val groups: List<Group> = buildList {
+        var head: Pair<String, ImageVector>? = null
+        val held = mutableListOf<Opt>()
+        fun close() {
+            head?.let { add(Group(it.first, it.second, held.toList())) }
+            held.clear()
+        }
+        items.forEach { if (it.head != null) { close(); head = it.head } else held.add(it) }
+        close()
+    }
+}
 
 internal fun say(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
@@ -179,11 +209,16 @@ fun SettingsHome(vm: MusicViewModel, colors: MusicColors) {
         }
 
         val q = query.trim()
-        blocks(colors).forEach { block ->
-            val shown = if (q.isEmpty() || block.name.contains(q, true)) block.opts else block.opts.filter { it.words.contains(q, true) }
-            if (shown.isNotEmpty()) Column {
+        if (q.isEmpty()) blocks(colors).forEach { block ->
+            Card(colors) {
+                val inside = block.groups.joinToString(", ") { it.name }
+                Step(colors, block.name, inside.ifEmpty { null }, block.icon) { SettingsNav.open = "cat:${block.name}" }
+            }
+        } else blocks(colors).forEach { block ->
+            val found = if (block.name.contains(q, true)) block.opts else block.opts.filter { it.words.contains(q, true) }
+            if (found.isNotEmpty()) Column {
                 Label(colors, block.name)
-                Card(colors) { shown.forEach { it.draw() } }
+                Card(colors) { found.forEach { it.draw() } }
             }
         }
         if (query.isBlank()) SupportCard(colors, closable = false)
@@ -194,7 +229,8 @@ fun SettingsHome(vm: MusicViewModel, colors: MusicColors) {
 @Composable
 private fun blocks(colors: MusicColors): List<Block> {
     val context = LocalContext.current
-    fun opt(words: String, draw: @Composable () -> Unit) = Opt(words, draw)
+    fun opt(words: String, draw: @Composable () -> Unit) = Opt(words, draw = draw)
+    fun head(name: String, icon: ImageVector) = Opt(name, name to icon) {}
     fun go(page: String, icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String? = null, words: String = "") =
         opt("$title $words") { Go(colors, icon, title, value) { SettingsNav.open = page } }
     fun flag(key: String, default: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String? = null) =
@@ -202,14 +238,18 @@ private fun blocks(colors: MusicColors): List<Block> {
     val sleep = SleepTimer.label
 
     return listOf(
-        Block("Appearance", listOf(
+        Block("Appearance", Ios.Sparkles, listOf(
+            head("Theme and colours", Ios.Moon),
             opt("theme mode light dark system") {
                 Line(colors, Ios.Moon, "Theme")
                 Segments(colors, listOf("Light", "Dark", "System"), listOf(1, 2, 0).indexOf(Options.int("theme")).coerceAtLeast(0)) { Options.set("theme", listOf(1, 2, 0)[it]) }
             },
-            go("icons", Ios.Disc, "App icon and logo", words = "launcher new classic old black white"),
             go("accent", Ios.Sparkles, "Accent colour", words = "theme custom hex"),
             go("ground", Ios.Picture, "App background", words = "solid colour"),
+            opt("home colours glow") { Toggle(colors, Ios.Home, "Home colours", UiPrefs.homeGlow, "Soft colours at the top of Home") { UiPrefs.homeGlow(it) } },
+            head("App icon and logo", Ios.Disc),
+            go("icons", Ios.Disc, "App icon and logo", words = "launcher new classic old black white"),
+            head("Text and size", Ios.Maximize),
             opt("font typeface") { Go(colors, Ios.Note, "Font", FontSettings.current.label) { FontCard.open = true } },
             opt("font size text") {
                 Slide(colors, "Font size", UiPrefs.textScale * 14f, 12f..20f, 1f, { "${it.toInt()}" }) { UiPrefs.textScale(it / 14f) }
@@ -223,25 +263,34 @@ private fun blocks(colors: MusicColors): List<Block> {
                 Line(colors, Ios.ListMusic, "Layout density")
                 Segments(colors, listOf("Comfortable", "Compact"), Options.int("density")) { Options.set("density", it) }
             },
+            head("Effects", Ios.Cloud),
             opt("liquid effect glass blur") { Toggle(colors, Ios.Disc, "Liquid effect", UiPrefs.liquid, "Live blur and glass across the app") { UiPrefs.liquid(it) } },
-            opt("home colours glow") { Toggle(colors, Ios.Home, "Home colours", UiPrefs.homeGlow, "Soft colours at the top of Home") { UiPrefs.homeGlow(it) } },
             opt("status bar blur header") { Toggle(colors, Ios.Cloud, "Header blur", UiPrefs.statusBlur, "Blur what scrolls under the clock") { UiPrefs.statusBlur(it) } },
             opt("skip opening animation reduce") { Toggle(colors, Ios.Sparkles, "Skip opening animation", UiPrefs.skipIntro) { UiPrefs.skipIntro(it) } },
         )),
-        Block("Home & Navigation", listOf(
+        Block("Home & Navigation", Ios.Home, listOf(
+            head("Suggestions carousel", Ios.Picture),
+            opt("suggestions carousel style curved gallery cards") {
+                Line(colors, Ios.Picture, "Suggestions on Home")
+                Segments(colors, listOf("Curved", "Gallery"), Options.int("suggestStyle")) { Options.set("suggestStyle", it) }
+            },
+            opt("suggestions carousel height size tall short") {
+                if (Options.int("suggestStyle") == 0) Slide(colors, "Carousel height", Options.float("curveHeight", 1f), .7f..1.25f, .05f, ::percent) { Options.set("curveHeight", it) }
+                else Line(colors, Ios.Info, "Carousel height", "Choose the Curved style to change it")
+            },
+            head("Home screen widget", Ios.PicturePlus),
+            go("widgets", Ios.PicturePlus, "Home screen widgets", words = "add customize disc player studio layout"),
+            head("Home page", Ios.ListMusic),
             opt("open app on start tab") {
                 Line(colors, Ios.Library, "Open the app on")
                 Segments(colors, listOf("Home", "Library"), UiPrefs.startTab) { UiPrefs.startTab(it) }
             },
             go("home", Ios.Home, "Arrange Home sections"),
-            opt("suggestions carousel style curved gallery cards") {
-                Line(colors, Ios.Picture, "Suggestions on Home")
-                Segments(colors, listOf("Curved", "Gallery"), Options.int("suggestStyle")) { Options.set("suggestStyle", it) }
-            },
-            go("widgets", Ios.PicturePlus, "Home screen widgets", words = "add customize disc player studio layout"),
+            head("Navigation bar", Ios.Discover),
             flag("discoverTab", false, Ios.Discover, "Add Discover to navbar", "A fourth tab; the card on Home goes away"),
         )),
-        Block("Player & Gestures", listOf(
+        Block("Player & Gestures", Ios.CirclePlay, listOf(
+            head("Now playing", Ios.Disc),
             opt("now playing player style ios material expressive m3") {
                 Line(colors, Ios.Disc, "Now playing style")
                 Segments(colors, listOf("Crescendo", "iOS", "M3"), listOf(2, 0, 1).indexOf(Options.int("playerStyle", 2)).coerceAtLeast(0)) { Options.set("playerStyle", listOf(2, 0, 1)[it]) }
@@ -254,15 +303,19 @@ private fun blocks(colors: MusicColors): List<Block> {
             },
             opt("audio quality line") { Toggle(colors, Ios.Info, "Audio quality line", UiPrefs.qualityLine, "Under the progress bar") { UiPrefs.qualityLine(it) } },
             opt("keep screen on") { Toggle(colors, Ios.Maximize, "Keep screen on", UiPrefs.keepAwake, "While the player is open") { UiPrefs.keepAwake(it) } },
+            head("Mini player", Ios.ArrowRight),
             opt("swipe mini player") { Toggle(colors, Ios.ArrowRight, "Swipe mini player", UiPrefs.miniSwipe, "Left or right changes the song") { UiPrefs.miniSwipe(it) } },
             opt("swipe down to close") { Toggle(colors, Ios.ChevronDown, "Swipe down to close", UiPrefs.miniClose, "Pulling the mini player down stops playback") { UiPrefs.miniClose(it) } },
-            flag("haptics", true, Ios.Accessibility, "Touch vibration", "Tabs, search and settings"),
+            head("Lyrics", Ios.Note),
             go("lyrics", Ios.Note, "Lyrics", words = "size effect translation source"),
+            head("Touch", Ios.Accessibility),
+            flag("haptics", true, Ios.Accessibility, "Touch vibration", "Tabs, search and settings"),
         )),
-        Block("Covers & Artwork", listOf(
+        Block("Covers & Artwork", Ios.Picture, listOf(
             opt("cover quality moving covers wi-fi only automatic artwork sharpen thumbnails sources cache limit clear cached") { ArtworkSettingsRows(colors) },
         )),
-        Block("Playback", listOf(
+        Block("Playback", Ios.Shuffle, listOf(
+            head("Queue and start", Ios.History),
             opt("online offline mode") {
                 Line(colors, Ios.Wifi, "Mode", "Offline plays only what is on this phone")
                 Segments(colors, listOf("Online", "Offline"), if (Options.flag("offlineMode")) 1 else 0) { Options.set("offlineMode", it == 1) }
@@ -273,8 +326,10 @@ private fun blocks(colors: MusicColors): List<Block> {
                 Toggle(colors, Ios.Radio, "Autoplay", state.endless, "Similar songs when the queue runs low") { if (it != state.endless) CRIPlayerManager.toggleEndless() }
             },
             opt("gapless") { Line(colors, Ios.ArrowRight, "Gapless playback", "Albums run on without a break") { Badge(colors, "Always on") } },
+            head("Transitions", Ios.Shuffle),
             go("crossfade", Ios.Shuffle, "Crossfade", PlaybackPrefs.crossfade.let { if (it == 0) "Off" else "${it}s" }),
             go("fade", Ios.Speaker, "Fade in and out", if (Options.flag("fade")) "On" else "Off"),
+            head("Speed and timer", Ios.Timer),
             opt("sleep timer") {
                 val names = listOf("Off") + SleepChoices.map { "$it min" } + "End of song"
                 val chosen = when {
@@ -295,11 +350,13 @@ private fun blocks(colors: MusicColors): List<Block> {
             opt("skip silence") { Toggle(colors, Ios.ArrowRight, "Skip silence", PlaybackPrefs.skipSilence, "Jumps over quiet gaps") { PlaybackPrefs.skipSilence(it) } },
             opt("stop when swiped away") { Toggle(colors, Ios.Close, "Stop when app is swiped away", PlaybackPrefs.stopOnClose) { PlaybackPrefs.stopOnClose(it) } },
         )),
-        Block("Audio & Effects", listOf(
+        Block("Audio & Effects", Ios.Speaker, listOf(
+            head("Quality", Ios.Speaker),
             opt("audio quality streaming bitrate") {
                 Line(colors, Ios.Speaker, "Audio quality", "From the next song")
                 Segments(colors, listOf("Data saver", "Normal", "Best"), PlaybackPrefs.quality) { PlaybackPrefs.quality(it) }
             },
+            head("Equaliser", Ios.Radio),
             opt("equaliser equalizer eq") { Go(colors, Ios.Radio, "Equaliser", if (PlaybackPrefs.eq) "On" else "Off") { EqPanel.open = true } },
             opt("my eq preset save custom") {
                 Line(colors, Ios.Plus, "Save equaliser as my preset", click = {
@@ -312,6 +369,7 @@ private fun blocks(colors: MusicColors): List<Block> {
                     say(context, "Applied")
                 })
             },
+            head("Sound", Ios.Sparkles),
             opt("sound bass treble surround boost") {
                 Slide(colors, "Bass boost", PlaybackPrefs.bass, 0f..1f, .05f, ::percent) { PlaybackPrefs.bass(it) }
                 Slide(colors, "Treble boost", Options.float("treble"), 0f..1f, .05f, ::percent) { Options.set("treble", it) }
@@ -323,6 +381,7 @@ private fun blocks(colors: MusicColors): List<Block> {
             opt("balance left right") {
                 Slide(colors, "Balance", Options.float("balance") * 100f, -100f..100f, 5f, { if (it == 0f) "Centre" else if (it < 0) "L ${-it.toInt()}" else "R ${it.toInt()}" }) { Options.set("balance", it / 100f) }
             },
+            head("Space and reverb", Ios.Cloud),
             opt("spatial 3d 8d surround headphones sound") {
                 Line(colors, Ios.Disc, "Spatial audio", "Use headphones. Bass stays centred while voices and beats move")
                 Drop(colors, Ios.Sparkles, "Effect", listOf("Off", "Wide stage", "Front room", "8D orbit", "Voices and beats apart"), Options.int("spatial")) { Options.set("spatial", it) }
@@ -339,9 +398,11 @@ private fun blocks(colors: MusicColors): List<Block> {
             },
             opt("dolby atmos phone sound effects system equaliser") { PhoneSound(colors) },
         )),
-        Block("Music Preferences", listOf(
+        Block("Music Preferences", Ios.Note, listOf(
+            head("Languages and genres", Ios.Note),
             opt("languages hindi punjabi english") { Chips(colors, "Languages", listOf("Hindi", "Punjabi", "English", "Tamil", "Telugu", "Bengali", "Marathi", "Haryanvi", "Bhojpuri", "Korean"), "langs") },
             opt("genres pop rock lofi") { Chips(colors, "Genres", listOf("Pop", "Hip hop", "Romantic", "Lofi", "Devotional", "Rock", "Classical", "EDM", "Ghazal", "Indie"), "genres") },
+            head("Filters", Ios.Shield),
             flag("clean", false, Ios.Shield, "Hide explicit songs", "Left out of queues and autoplay"),
             flag("personal", true, Ios.Sparkles, "Personal recommendations", "Built from what you listen to"),
             opt("reset preferences") {
@@ -352,7 +413,7 @@ private fun blocks(colors: MusicColors): List<Block> {
                 })
             },
         )),
-        Block("Search", listOf(
+        Block("Search", Ios.Search, listOf(
             flag("suggest", true, Ios.Search, "Search suggestions", "Words offered while you type"),
             opt("save search history") { Toggle(colors, Ios.History, "Save search history", UiPrefs.saveSearches) { UiPrefs.saveSearches(it) } },
             opt("clear search history") {
@@ -361,7 +422,8 @@ private fun blocks(colors: MusicColors): List<Block> {
                 })
             },
         )),
-        Block("Downloads & Storage", listOf(
+        Block("Downloads & Storage", Ios.Download, listOf(
+            head("Downloads", Ios.Download),
             flag("wifiOnly", false, Ios.Wifi, "Download on Wi-Fi only"),
             go("downloads", Ios.Download, "Manage downloads", "${Downloads.tracks.size}"),
             opt("delete all downloads") {
@@ -372,6 +434,7 @@ private fun blocks(colors: MusicColors): List<Block> {
                     }
                 })
             },
+            head("Storage and data", Ios.HardDrive),
             flag("dataSaver", false, Ios.Cloud, "Mobile data saver", "Lowest audio quality on mobile data"),
             go("storage", Ios.HardDrive, "Storage usage"),
             opt("auto delete cache daily weekly monthly") {
@@ -388,12 +451,12 @@ private fun blocks(colors: MusicColors): List<Block> {
                 })
             },
         )),
-        Block("Calls & Devices", listOf(
+        Block("Calls & Devices", Ios.Bell, listOf(
             opt("pause during calls other apps resume") { Toggle(colors, Ios.Bell, "Pause for calls and other apps", PlaybackPrefs.pauseForOthers, "Comes back after a call") { PlaybackPrefs.pauseForOthers(it) } },
             opt("pause on disconnect headphones") { Toggle(colors, Ios.Speaker, "Pause on disconnect", PlaybackPrefs.pauseOnUnplug, "Headphones or Bluetooth") { PlaybackPrefs.pauseOnUnplug(it) } },
             flag("btPlay", false, Ios.CirclePlay, "Bluetooth auto play", "While the player is still running"),
         )),
-        Block("About", listOf(
+        Block("About", Ios.Info, listOf(
             opt("battery optimisation background") {
                 Go(colors, Ios.Timer, "Battery optimisation", detail = "Let music keep playing in the background") { open(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             },
@@ -422,7 +485,7 @@ fun SettingsSubPage(colors: MusicColors, visible: Boolean) {
     val target = SettingsNav.open.takeIf { visible }
     var last by remember { mutableStateOf("accent") }
     if (target != null) last = target
-    BackHandler(target != null) { SettingsNav.open = null }
+    BackHandler(target != null) { SettingsNav.back() }
     AnimatedVisibility(
         visible = target != null,
         enter = slideInHorizontally(tween(320)) { it / 3 } + fadeIn(tween(220)),
@@ -430,26 +493,62 @@ fun SettingsSubPage(colors: MusicColors, visible: Boolean) {
     ) {
         Box(Modifier.fillMaxSize().background(colors.bg).pointerInput(Unit) {}) {
         WallpaperLayer(colors.dark)
+        /* each level slides over the one it came from */
+        AnimatedContent(
+            last, transitionSpec = { fadeIn(tween(240)) + slideInHorizontally(tween(300)) { it / 5 } togetherWith fadeOut(tween(160)) }, label = "page",
+        ) { page ->
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .statusBarsPadding().padding(PaddingValues(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 204.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(colors.card).clickable { SettingsNav.open = null }, Alignment.Center) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(colors.card).clickable { SettingsNav.back() }, Alignment.Center) {
                     Icon(Ios.ChevronLeft, "Back", tint = colors.fg, modifier = Modifier.size(20.dp))
                 }
                 Column(Modifier.padding(start = 12.dp)) {
-                    Text(Titles[last].orEmpty(), color = colors.fg, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("Settings › ${Titles[last].orEmpty()}", color = colors.muted, fontSize = 11.5.sp)
+                    val trail = SettingsNav.path.take(SettingsNav.path.indexOf(page) + 1).ifEmpty { listOf(page) }
+                    Text(title(page), color = colors.fg, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("Settings › " + trail.joinToString(" › ") { title(it) }, color = colors.muted, fontSize = 11.5.sp)
                 }
             }
-            Page(last, colors)
+            when {
+                page.startsWith("cat:") -> Category(page.removePrefix("cat:"), colors)
+                page.startsWith("grp:") -> GroupPage(page.removePrefix("grp:"), colors)
+                else -> Page(page, colors)
+            }
             ConfirmHost(colors)
+        }
         }
         }
     }
 }
+
+private fun title(page: String) =
+    if (page.startsWith("cat:") || page.startsWith("grp:")) page.drop(4).substringAfter('/') else Titles[page].orEmpty()
+
+/** One category: a card for each heading, or the options themselves when it has none. */
+@Composable
+private fun Category(name: String, colors: MusicColors) {
+    val block = blocks(colors).firstOrNull { it.name == name } ?: return
+    if (block.groups.isEmpty()) Card(colors) { block.opts.forEach { it.draw() } }
+    else block.groups.forEach { group ->
+        Card(colors) {
+            /* a heading with a page of its own needs no page before it */
+            Step(colors, group.name, null, group.icon) { SettingsNav.open = Direct[group.name] ?: "grp:$name/${group.name}" }
+        }
+    }
+}
+
+@Composable
+private fun GroupPage(at: String, colors: MusicColors) {
+    val group = blocks(colors).firstOrNull { it.name == at.substringBefore('/') }
+        ?.groups?.firstOrNull { it.name == at.substringAfter('/') } ?: return
+    Card(colors) { group.opts.forEach { it.draw() } }
+}
+
+/* headings that only lead to one page */
+private val Direct = mapOf("App icon and logo" to "icons", "Home screen widget" to "widgets", "Lyrics" to "lyrics")
 
 @Composable
 private fun Page(name: String, colors: MusicColors) {
@@ -505,7 +604,7 @@ private fun Page(name: String, colors: MusicColors) {
             }
         }
         "icons" -> Card(colors) {
-            Line(colors, Ios.Info, "Icon and logo", "Loading and the opening animation follow it. The home screen may take a moment.")
+            Line(colors, Ios.Info, "Icon and logo", "The opening animation follows it. The home screen may take a moment.")
             IconPicker(colors)
         }
         "downloads" -> Card(colors) {

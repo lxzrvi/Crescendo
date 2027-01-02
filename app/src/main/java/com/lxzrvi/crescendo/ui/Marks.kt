@@ -8,4 +8,6 @@ internal object Marks {
     private const val CLASSIC = "M830.5 701.5A135.5 135.5 0 1 1 966 837A163.5 163.5 0 1 0 1129.5 1000.5A135.5 135.5 0 1 1 1265 1136A163.5 163.5 0 0 0 1101.5 1299.5A135.5 135.5 0 0 1 830.5 1299.5A163.5 163.5 0 0 0 667 1136A135.5 135.5 0 0 1 667 865A163.5 163.5 0 0 0 830.5 701.5Z"
     val classic: Boolean get() = AppIcon.classic
     val path: String get() = if (classic) CLASSIC else NEW
+    /** Loading always wears the first mark, whatever the icon. */
+    val loading: String get() = CLASSIC
 }
