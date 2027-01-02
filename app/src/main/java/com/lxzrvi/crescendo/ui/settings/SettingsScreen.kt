@@ -207,10 +207,7 @@ private fun blocks(colors: MusicColors): List<Block> {
                 Line(colors, Ios.Moon, "Theme")
                 Segments(colors, listOf("Light", "Dark", "System"), listOf(1, 2, 0).indexOf(Options.int("theme")).coerceAtLeast(0)) { Options.set("theme", listOf(1, 2, 0)[it]) }
             },
-            opt("app icon launcher black white") {
-                Line(colors, Ios.Disc, "App icon", "The home screen may take a moment to change")
-                IconPicker(colors)
-            },
+            go("icons", Ios.Disc, "App icon and logo", words = "launcher new classic old black white"),
             go("accent", Ios.Sparkles, "Accent colour", words = "theme custom hex"),
             go("ground", Ios.Picture, "App background", words = "solid colour"),
             opt("font typeface") { Go(colors, Ios.Note, "Font", FontSettings.current.label) { FontCard.open = true } },
@@ -237,13 +234,17 @@ private fun blocks(colors: MusicColors): List<Block> {
                 Segments(colors, listOf("Home", "Library"), UiPrefs.startTab) { UiPrefs.startTab(it) }
             },
             go("home", Ios.Home, "Arrange Home sections"),
+            opt("suggestions carousel style curved gallery cards") {
+                Line(colors, Ios.Picture, "Suggestions on Home")
+                Segments(colors, listOf("Curved", "Gallery"), Options.int("suggestStyle")) { Options.set("suggestStyle", it) }
+            },
             go("widgets", Ios.PicturePlus, "Home screen widgets", words = "add customize disc player studio layout"),
             flag("discoverTab", false, Ios.Discover, "Add Discover to navbar", "A fourth tab; the card on Home goes away"),
         )),
         Block("Player & Gestures", listOf(
             opt("now playing player style ios material expressive m3") {
                 Line(colors, Ios.Disc, "Now playing style")
-                Segments(colors, listOf("iOS", "M3", "Crescendo"), Options.int("playerStyle", 2)) { Options.set("playerStyle", it) }
+                Segments(colors, listOf("Crescendo", "iOS", "M3"), listOf(2, 0, 1).indexOf(Options.int("playerStyle", 2)).coerceAtLeast(0)) { Options.set("playerStyle", listOf(2, 0, 1)[it]) }
                 Unfold(Options.int("playerStyle", 2) == 1) {
                     Column {
                         Line(colors, Ios.Picture, "Player background")
@@ -412,7 +413,7 @@ private fun blocks(colors: MusicColors): List<Block> {
 private val Titles = mapOf(
     "accent" to "Accent colour", "ground" to "App background", "crossfade" to "Crossfade", "fade" to "Fade in and out",
     "downloads" to "Downloads", "storage" to "Storage usage", "home" to "Home sections", "lyrics" to "Lyrics", "widgets" to "Widgets",
-    "faq" to "Help and FAQs", "privacy" to "Privacy",
+    "faq" to "Help and FAQs", "privacy" to "Privacy", "icons" to "App icon and logo",
 )
 
 /** The open sub-page, over the whole screen. */
@@ -502,6 +503,10 @@ private fun Page(name: String, colors: MusicColors) {
                 Toggle(colors, null, "Fade in on start", Options.flag("fadeStart", true)) { Options.set("fadeStart", it) }
                 Toggle(colors, null, "Fade out on pause and song end", Options.flag("fadeStop", true)) { Options.set("fadeStop", it) }
             }
+        }
+        "icons" -> Card(colors) {
+            Line(colors, Ios.Info, "Icon and logo", "Loading and the opening animation follow it. The home screen may take a moment.")
+            IconPicker(colors)
         }
         "downloads" -> Card(colors) {
             if (Downloads.tracks.isEmpty()) Line(colors, Ios.Download, "Nothing downloaded yet")

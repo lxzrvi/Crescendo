@@ -628,7 +628,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeItems(
                 val standIn = remember(quick.isNotEmpty()) { quick }
                 val picks = Reque.picks.ifEmpty { standIn }.filterNot { Reque.isBlocked(it.id) }
                 if (picks.isNotEmpty() && Options.flag("personal", true)) Box(Modifier.padding(bottom = 12.dp)) {
-                    SuggestionGallery(picks, LocalPalette.current.music()) { vm.playSong(it, picks) }
+                    if (Options.int("suggestStyle") == 0) com.lxzrvi.crescendo.ui.music.CurvedSuggestions(picks, LocalPalette.current.music()) { vm.playSong(it, picks) }
+                    else SuggestionGallery(picks, LocalPalette.current.music()) { vm.playSong(it, picks) }
                 }
             }
         }

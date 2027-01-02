@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0
+- Classic logo is back beside the new one: 40 icons on their own page; loading and the opening animation follow the chosen logo
+- Crescendo player: like button, live glass controls, clear lyrics and queue view
+- Lyrics blur grows with distance from the current line
+- Home suggestions: new curved carousel (Settings > Suggestions on Home to switch back)
+
 ## 1.5.0
 - New "Crescendo" player: floating cover card, blurred backdrop, tick scrubber and glass controls (Settings > player style)
 - New logo everywhere: app icon, intro, loading, pull to refresh, notification

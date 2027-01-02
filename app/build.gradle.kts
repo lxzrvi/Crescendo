@@ -14,8 +14,8 @@ android {
         applicationId = "com.lxzrvi.crescendo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.0"
+        versionCode = 8
+        versionName = "1.6.0"
     }
 
     /* the release key never lives in the repository: CI hands it over through the environment */

@@ -1,5 +1,6 @@
 package com.lxzrvi.crescendo.ui.nowplaying
 
+import kotlin.math.abs
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.TextUnit
@@ -253,7 +254,9 @@ private fun LyricLines(model: NowPlayingModel, height: Dp, trackId: String) {
         if (failed) item { Text("Translation is not available right now", fontSize = 12.sp, color = Color.White.copy(.6f)) }
         itemsIndexed(lines) { i, item ->
             val on = i == line
-            val blur by animateDpAsState(if (on || free) 0.dp else 2.2.dp, tween(760, easing = Flow), label = "blur")
+            /* sharp where it is sung, soft beside it, softer the further away */
+            val far = (abs(i - line) - 1).coerceAtLeast(0)
+            val blur by animateDpAsState(if (on || free) 0.dp else (2.2f + 1.5f * far).coerceAtMost(7f).dp, tween(760, easing = Flow), label = "blur")
             val alpha by animateFloatAsState(if (on) 1f else if (free) .6f else .36f, tween(680, easing = Flow), label = "alpha")
             val scale by animateFloatAsState(if (on) 1f else rest, spring(.82f, 90f), label = "scale")
             /* 1 → 0 as this line takes over */

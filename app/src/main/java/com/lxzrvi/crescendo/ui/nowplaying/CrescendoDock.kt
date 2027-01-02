@@ -6,7 +6,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -33,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -49,6 +47,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lxzrvi.crescendo.ui.SpinningLoader
+import com.lxzrvi.crescendo.ui.liquid
+import com.styropyr0.prismal.PrismalBackdrop
 import kotlinx.coroutines.launch
 import kotlin.math.exp
 
@@ -59,6 +59,9 @@ private val NEXT = Glyph(fill = "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z")
 private val PLAY_FLAT = Glyph(fill = "M7 4L20 12L7 20Z")
 private val PAUSE_FLAT = Glyph(fill = "M6 4h4v16h-4zM14 4h4v16h-4z")
 internal val CHEVRON = Glyph(line = "M6 9l6 6 6-6", w = 2.4f)
+private const val HEART_PATH = "M12 20s-8.5-5-8.5-11A4.5 4.5 0 0 1 12 6.5 4.5 4.5 0 0 1 20.5 9c0 6-8.5 11-8.5 11z"
+internal val LIKE = Glyph(line = HEART_PATH, w = 2f)
+internal val LIKED = Glyph(fill = HEART_PATH, line = HEART_PATH, w = 2f)
 internal val CAST = Glyph(
     fill = "M12 15L17 21H7Z",
     line = "M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1", w = 2f,
@@ -85,16 +88,12 @@ internal fun CrescendoBackdrop(image: ImageBitmap, open: () -> Float, visible: (
     }
 }
 
-/** A round pane of glass with one glyph in it. */
+/** A round pane of the tab bar's live glass with one glyph in it. */
 @Composable
-internal fun GlassRound(glyph: Glyph, size: Int, on: Boolean = false, glass: Boolean = true, onClick: () -> Unit) {
+internal fun GlassRound(glyph: Glyph, size: Int, behind: PrismalBackdrop? = null, on: Boolean = false, glass: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier.size(size.dp).press(CircleShape, .9f, flash = true, onClick = onClick)
-            .then(
-                if (!glass) Modifier else Modifier
-                    .background(Color.White.copy(if (on) .28f else .14f), CircleShape)
-                    .border(1.dp, Color.White.copy(if (on) .45f else .18f), CircleShape)
-            ),
+            .then(if (!glass) Modifier else Modifier.liquid(behind, CircleShape, Color.White.copy(if (on) .3f else .12f))),
         Alignment.Center,
     ) { Ico(glyph, Color.White, Modifier.size(22.dp)) }
 }
@@ -149,7 +148,7 @@ private fun TickBar(value: () -> Float, set: (Float) -> Unit, modifier: Modifier
 
 /** The glass pill with previous, play / pause and next; it leans after a sideways finger and wobbles on a tap. */
 @Composable
-private fun TransportPill(model: NowPlayingModel, skip: (Int) -> Unit, modifier: Modifier) {
+private fun TransportPill(model: NowPlayingModel, behind: PrismalBackdrop, skip: (Int) -> Unit, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val lean = remember { Animatable(0f) }
     val wobble = remember { Animatable(0f) }
@@ -177,9 +176,7 @@ private fun TransportPill(model: NowPlayingModel, skip: (Int) -> Unit, modifier:
                     scope.launch { lean.snapTo((dx * .14f).coerceIn(-most, most)) }
                 }
             }
-            .background(Color.White.copy(.14f), CircleShape)
-            .border(1.dp, Color.White.copy(.18f), CircleShape)
-            .clip(CircleShape),
+            .liquid(behind, CircleShape, Color.White.copy(.12f)),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -198,7 +195,7 @@ private fun clock(s: Float): String {
 }
 
 @Composable
-internal fun CrescendoDock(model: NowPlayingModel, mode: Sheet, skip: (Int) -> Unit, open: (Sheet) -> Unit) {
+internal fun CrescendoDock(model: NowPlayingModel, mode: Sheet, behind: PrismalBackdrop, skip: (Int) -> Unit, open: (Sheet) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(clock(model.time), color = Color.White.copy(.72f), fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(38.dp))
@@ -210,9 +207,9 @@ internal fun CrescendoDock(model: NowPlayingModel, mode: Sheet, skip: (Int) -> U
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassRound(QUOTE, 50, on = mode == Sheet.Lyrics) { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }
-            TransportPill(model, skip, Modifier.weight(1f))
-            GlassRound(LIST, 50, on = mode == Sheet.Queue) { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }
+            GlassRound(QUOTE, 50, behind, on = mode == Sheet.Lyrics) { open(if (mode == Sheet.Lyrics) Sheet.None else Sheet.Lyrics) }
+            TransportPill(model, behind, skip, Modifier.weight(1f))
+            GlassRound(LIST, 50, behind, on = mode == Sheet.Queue) { open(if (mode == Sheet.Queue) Sheet.None else Sheet.Queue) }
         }
     }
 }
